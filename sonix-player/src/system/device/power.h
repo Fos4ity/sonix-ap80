@@ -220,6 +220,20 @@ void power_set_standby_enabled(bool enabled);
 // [power] standby_mem_seconds). Never less than 15.
 void power_set_standby_after(uint32_t seconds);
 
+// Energy Saver (Settings > Power, [power] energy_saver, off by default). While
+// it is on and the screen is dark the player wakes less often: the power tick
+// and the main loop's longest sleep go from 250 ms to a second, the playback
+// health line from every 10 s to every minute (each one is a write to the
+// card), unused radios go off after 15 s instead of a minute, Wi-Fi is put in
+// power-save mode when nothing listens for inbound traffic, and the card is
+// read in bigger pieces. Nothing about sound changes.
+void power_set_energy_saver(bool enabled);
+bool power_energy_saver(void);
+
+// The longest the main loop may sleep right now, in ms: 250 normally, 1000
+// with Energy Saver on and the screen dark.
+uint32_t power_main_loop_max_sleep_ms(void);
+
 // Powers the Bluetooth radio and its daemons down, in order, through
 // bluetooth_power_down_stack(). The stock init script starts the whole stack at
 // every boot -- rfkill on, patchram, bluetoothd, bluealsa -- and with the
