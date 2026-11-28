@@ -14,6 +14,7 @@
 #include "src/gui/settings/wallpaperpage.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/iconpack.h"
+#include "src/gui/shell/motion.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/lookpicker.h"
 #include "src/gui/shell/settingsrow.h"
@@ -274,6 +275,14 @@ static void whole_toggle_cb(lv_event_t *e) {
 	refresh_iconpack_row();
 }
 
+
+static lv_obj_t *motion_toggle;
+
+static void motion_toggle_cb(lv_event_t *e) {
+	(void)e;
+	motion_set_enabled(lv_obj_has_state(motion_toggle, LV_STATE_CHECKED));
+	player_motion_refresh();
+}
 
 static lv_obj_t *splash_value;
 static lv_obj_t *splash_toggle;
@@ -643,6 +652,13 @@ void appearance_init(gui_config_t *cfg) {
 	settingsrow_add(container, "Menu & bar style", NULL, switch_screen_cb, menustylepage_screen);
 	add_note(container, cz ? "Karty, stavový řádek, poloha hodin, procenta baterie a zaoblené rohy."
 						   : "Cards, the status bar, clock position, battery percentage and rounded corners.");
+	settingsrow_toggle(container, cz ? "Plynul\xC3\xA9 animace" : "Smooth animations", &motion_toggle,
+					   motion_toggle_cb);
+	if (motion_enabled()) {
+		lv_obj_add_state(motion_toggle, LV_STATE_CHECKED);
+	}
+	add_note(container, cz ? "Stránky při otevření plynule vyjedou ze strany, obal alba při pauze vyjede dopředu se značkou pauzy a při přehrávání zapadne zpět, při přeskočení skladby obal odjede a nový přijede. Vypnuto: pohyb jako dřív."
+						   : "Pages glide in from the side, the album cover comes forward with a pause sign when paused and settles back on play, and on a skip the cover drifts out and the new one drifts in. Off: motion as before.");
 
 	// ---- Wallpaper and start -----------------------------------------------
 	settingsrow_heading(container, cz ? "Tapeta a spuštění" : "Wallpaper and start");
