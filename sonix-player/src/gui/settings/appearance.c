@@ -213,6 +213,32 @@ static void skin_asset(const char *skin, bool (*have)(const char *), char *out, 
 // Sonix's own dark and light (the built-in font and icons), the Nothing skins,
 // and any skin the card holds an icon pack or a font of the same name for. The
 // colour themes and the other skins are colours only.
+// For the theme list (lookpicker.c): which of the skins on the card have a
+// whole look, flags[i] for skin i. The pack and font folders are read once
+// here, not once per skin.
+void appearance_skins_whole_look(bool *flags, int n) {
+	static char packs[ICONPACK_MAX][64];
+	static char fonts[FONTS_CUSTOM_MAX][64];
+	int np = iconpack_count(), nf = fonts_custom_count();
+	if (np > ICONPACK_MAX) np = ICONPACK_MAX;
+	if (nf > FONTS_CUSTOM_MAX) nf = FONTS_CUSTOM_MAX;
+	for (int i = 0; i < np; i++) snprintf(packs[i], sizeof(packs[i]), "%s", iconpack_name(i));
+	for (int i = 0; i < nf; i++) snprintf(fonts[i], sizeof(fonts[i]), "%s", fonts_custom_name(i));
+	bool nothing_font = false;
+	for (int i = 0; i < nf; i++) nothing_font |= strcmp(fonts[i], NOTHING_FONT) == 0;
+	for (int s = 0; s < n && s < theme_skin_count(); s++) {
+		const char *skin = theme_skin_name(s);
+		char base[64];
+		snprintf(base, sizeof(base), "%s", skin);
+		size_t len = strlen(base), k = strlen(" Light");
+		if (len > k && strcmp(base + len - k, " Light") == 0) base[len - k] = '\0';
+		bool on = (strcmp(skin, NOTHING_SKIN) == 0 || strcmp(skin, NOTHING_SKIN_LIGHT) == 0) && nothing_font;
+		for (int i = 0; i < np && !on; i++) on = strcmp(packs[i], skin) == 0 || strcmp(packs[i], base) == 0;
+		for (int i = 0; i < nf && !on; i++) on = strcmp(fonts[i], skin) == 0 || strcmp(fonts[i], base) == 0;
+		flags[s] = on;
+	}
+}
+
 static bool theme_has_whole_look(void) {
 	int idx = theme_get_skin();
 	if (idx < 0) {
