@@ -1,4 +1,5 @@
 # Sonix Player, ported to the Hidizs AP80 Pro Max
+https://github.com/user-attachments/assets/0696cef4-4f2b-4466-b268-2802ee65116c
 
 A port of [Sonix Player](https://github.com/Tartarus6/sonix-player), the modern
 open-source music player, to the **Hidizs AP80 Pro Max**. It is fitted to the
