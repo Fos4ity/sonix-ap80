@@ -10,6 +10,7 @@
 
 #include "src/gui/shell/gui.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/browser.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/device/clock.h"
@@ -18,8 +19,10 @@
 #include "src/system/device/power.h"
 #include "src/system/device/system.h"
 #include "src/system/streaming/qobuzcache.h"
+#include "src/system/streaming/subsoniccache.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/tidalcache.h"
+#include "src/system/streaming/ytmcache.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/streaming/radio.h"
 
@@ -30,7 +33,9 @@
 // take a deliberate gesture, not a stray tap.
 // ---------------------------------------------------------------------------
 
-#define SLIDE_WIDTH 380
+// 380 on the 480 px panels; narrower screens (AP80 Pro Max, 360 px) get a
+// pill that fits, set in powermenu_init().
+static int SLIDE_WIDTH = 380;
 #define SLIDE_HEIGHT 76
 #define SLIDE_KNOB 64
 // How far along (as a fraction of the track) the knob has to be on release.
@@ -104,10 +109,13 @@ static void do_power_off(void) {
 static void do_reboot(void) {
 	printf("power: rebooting\n");
 	device_state_remember_flush();
+	browser_state_flush();
 	clock_shutdown();
 	radio_store_close();
 	qobuzcache_clear_on_exit();
+	subsoniccache_clear_on_exit();
 	tidalcache_clear_on_exit();
+	ytmcache_clear_on_exit();
 	podcastcache_clear_on_exit();
 	dlna_clear_on_exit();
 	power_screen_off(); // same instant-feedback trick as the shutdown
@@ -126,6 +134,14 @@ static void do_reboot(void) {
 	sleep(8);
 	reboot(RB_AUTOBOOT);
 	execl("/bin/sh", "sh", "-c", "reboot", (char *)NULL);
+}
+
+void powermenu_reboot(void) {
+#ifdef HOST_BUILD
+	printf("power: reboot requested (host build: not done)\n");
+#else
+	do_reboot();
+#endif
 }
 
 static void cancel_cb(lv_event_t *e) {
@@ -198,7 +214,7 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 	// The instruction, centred on the pill; it fades as the knob advances.
 	s->label = lv_label_create(s->pill);
 	lv_label_set_text(s->label, tr(text));
-	lv_obj_set_style_text_font(s->label, &font_ui_24, 0);
+	lv_obj_set_style_text_font(s->label, SLIDE_WIDTH < 380 ? &font_ui_20 : &font_ui_24, 0);
 	lv_obj_set_style_text_color(s->label, lv_color_white(), 0);
 	lv_obj_center(s->label);
 
@@ -254,6 +270,9 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 }
 
 void powermenu_init(gui_config_t *cfg) {
+	if (cfg->screen_width - 2 * cfg->padding < 380) {
+		SLIDE_WIDTH = cfg->screen_width - 2 * cfg->padding;
+	}
 	panel = lv_obj_create(lv_layer_top());
 	lv_obj_set_size(panel, cfg->screen_width, cfg->screen_height);
 	lv_obj_align(panel, LV_ALIGN_TOP_LEFT, 0, 0);

@@ -18,12 +18,13 @@
 //                 matched to MiSans
 //   thai.otf      MiSans Thai
 //   arabic.otf    MiSans Arabic
+//   hebrew.otf    Noto Sans Hebrew
 //   japanese.otf  FOT-Rodin, for kana, kanji and CJK punctuation when the
 //                 interface is in Japanese
 //
-// The last four each have a -bold file for the bold sizes, optional like
+// The last five each have a -bold file for the bold sizes, optional like
 // bold.otf. fonts_init() opens them once and builds one fallback chain per
-// size: default answers first, Korean, Thai and Arabic fill in what it lacks.
+// size: default answers first, Korean, Thai, etc. fill in what it lacks.
 // In Japanese, Rodin answers the CJK letters ahead of default (see fonts.c).
 // FreeType maps the files -- nothing is decoded up front -- and rendered
 // glyphs live in the shared FTC cache (LV_FREETYPE_CACHE_FT_GLYPH_CNT), so
@@ -67,6 +68,13 @@ bool fonts_init(void);
 #define FONTS_TEXT_NORMAL 0
 #define FONTS_TEXT_LARGE 1
 
+// Settings -> Appearance -> UI font: built-in default, or a .ttf/.otf font
+// file picked from the microSD card (stored as [ui] font_path).
+void fonts_set_card_root(const char *sd_root);
+void fonts_update_card_root_only(const char *sd_root);
+const char *fonts_get_custom_file(void);
+bool fonts_set_custom_file(const char *path);
+
 // Whether the small sizes are drawn larger (see fonts.c).
 bool fonts_large_text(void);
 
@@ -87,6 +95,25 @@ void fonts_register_change(void (*cb)(void));
 // as lang_set() takes it). Call before lang_set(), so the relabelled pages are
 // measured with the right faces.
 void fonts_set_language(const char *name);
+
+// Your own fonts (Settings -> Appearance -> Font). Each one is a folder in
+// SONIX_RESOURCE_DIR "/fonts/custom/<name>/" holding a .ttf or .otf (a file
+// with "bold" in its name is used for the bold sizes), or a single
+// .ttf/.otf file put straight into fonts/custom. The scripts it lacks still
+// come from the Korean, Thai, Arabic and Japanese faces. Stored as [ui] font;
+// empty is the built-in MiSans.
+#define FONTS_CUSTOM_MAX 24
+int fonts_custom_count(void);			 // rescans the folder
+const char *fonts_custom_name(int index); // valid until the next rescan
+const char *fonts_get_custom(void);		 // "" for the built-in font
+// Switches the running interface to `name` ("" = built-in) and saves it.
+// False, changing nothing, when the file cannot be opened.
+bool fonts_set_custom(const char *name);
+
+// For the font picker: `name`'s regular face ("" = built-in) at `size`, apart
+// from the interface's fonts. Close it once nothing draws with it any more.
+lv_font_t *fonts_preview_open(const char *name, int size);
+void fonts_preview_close(lv_font_t *font);
 
 // For the developer options page: which font files are in use, e.g.
 // "default.otf, bold.otf, Korean + Thai + Arabic". Never NULL.

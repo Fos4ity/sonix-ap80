@@ -54,6 +54,17 @@ bool audiobookdb_scan_running(void);
 int audiobookdb_scan_found(void);
 void audiobookdb_scan_stop(void);
 
+// Called once, on the scan thread, for every scan that ran through to the end
+// (a cancelled one never rebuilt a settled index). `generation` is the
+// audiobookdb revision the scan's commit produced. The listener runs instead
+// of a reader API: scanning stays where it is (the reader pages still poll
+// audiobookdb_scan_running()), and the one system-level consumer -- §8.3's
+// scan-completion import coordinator -- registers itself. One listener at a
+// time; NULL removes. Nothing calls it before the index is settled (§8.5
+// line 592: added only because no existing scan callback could supply this).
+typedef void (*audiobookdb_scan_done_cb)(void *user, unsigned generation);
+void audiobookdb_set_scan_done_listener(audiobookdb_scan_done_cb listener, void *user);
+
 // --- Reading ---
 typedef enum {
 	AUDIOBOOK_LIST_ALL,		 // every book
@@ -168,6 +179,26 @@ bool audiobookdb_is_finished(const char *path);
 void audiobookdb_save_position(const char *book_path, const char *file, double seconds);
 void audiobookdb_queue_position(const char *book_path, const char *file, double seconds);
 bool audiobookdb_get_position(const char *book_path, char *file_out, size_t file_size, double *seconds_out);
+
+// The saved checkpoint is the durable upload queue; this table only remembers
+// which snapshot the server acknowledged. No network call holds db_lock.
+typedef struct {
+	char book[512], file[512], server[512];
+	double seconds;
+	bool finished, known, linked, synced, failed;
+	long long updated_ms, revision, server_updated_ms;
+	int sync_error;
+	unsigned generation;
+} audiobookdb_abs_checkpoint_t;
+bool audiobookdb_abs_get(const char *book, audiobookdb_abs_checkpoint_t *out);
+bool audiobookdb_abs_next(const char *server, audiobookdb_abs_checkpoint_t *out);
+void audiobookdb_abs_result(const audiobookdb_abs_checkpoint_t *sent, const char *server,
+						   bool linked, bool success, bool failed);
+void audiobookdb_abs_retry(const char *book);
+void audiobookdb_abs_reset(const char *book);
+void audiobookdb_abs_reconnect(void);
+bool audiobookdb_abs_import(const audiobookdb_abs_checkpoint_t *expected, const char *server,
+	const char *file, double seconds, bool finished, long long updated_ms);
 
 // Which book a file belongs to, copying the book's path into `book_out`: the
 // file itself for a single-file book, the folder for a part of a folder book.

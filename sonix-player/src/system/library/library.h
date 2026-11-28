@@ -398,6 +398,10 @@ typedef enum {
 // guess: no badge is better than a wrong one.
 library_quality_t library_track_quality(const char *path, int *rate_out, int *bits_out);
 
+// The length of one indexed track in seconds, by path, as the scan stored it.
+// -1 when it is not indexed or the scan could not read it.
+long library_track_duration(const char *path);
+
 // --- Favourites ---
 //
 // A small table of starred tracks, in its own right rather than a view over
@@ -554,6 +558,11 @@ bool library_index_buckets(const library_index_t *ix, int counts[LIBRARY_INDEX_B
 // with a `path` (a track to take the cover from) and an `artist` (the album's).
 int library_index_window(const library_index_t *ix, int offset, int count, library_row_cb cb, void *user);
 
+// Artist and album artist rows come with a `path` as well while this is on:
+// one of the artist's tracks, for the album grid to take a cover from. Off by
+// default, since it is two lookups a row that a list of names does not need.
+void library_index_set_covers(library_index_t *ix, bool on);
+
 // A second handle over the same rows, without asking the database for the
 // sort again: the row ids are simply copied. What the playback queue is given
 // when a list is started, so the queue does not have to be a second copy of the
@@ -625,6 +634,12 @@ int library_search(const char *query, int per_category, library_search_cb_t cb, 
 // ---------------------------------------------------------------------------
 
 #define LIBRARY_PLAYLIST_PREFIX "M3U_"
+
+// The tables mirroring the .m3u files in the card's Playlists folder, when the
+// player is set to use those instead of its own. Every library_playlist_*()
+// call below acts on one set or the other, never both: this switches which.
+#define LIBRARY_CARD_PLAYLIST_PREFIX "SDM3U_"
+void library_playlists_use_card_folder(bool on);
 
 typedef struct {
 	char path[1024];
@@ -709,6 +724,10 @@ bool library_playlist_move(const char *name, int from, int to);
 // How many entries are shown (see above). No card is touched.
 int library_playlist_count(const char *name);
 
+// The path of the first entry shown, for a cover to be taken from. False, with
+// `out` empty, when the playlist shows nothing. No card is touched.
+bool library_playlist_first_path(const char *name, char *out, size_t size);
+
 // True once per card: whether the .m3u files that were the playlists have
 // already been taken into the index. See playlists_init().
 bool library_playlists_migrated(void);
@@ -722,7 +741,8 @@ void library_playlists_set_migrated(void);
 // returns -1 unless they still match, so an edited playlist is counted again
 // rather than answered from a stale row.
 //
-// Unused, since a playlist in the index answers its count from a column.
+// Used for the files in the card's Playlists folder; a playlist in the index
+// answers its count from a column instead.
 int library_playlist_count_get(const char *path, long mtime, long size);
 void library_playlist_count_save(const char *path, long mtime, long size, int tracks);
 
@@ -781,5 +801,10 @@ int library_queue_load_extra(char ***paths_out, int **slots_out);
 // library_queue_free() -- plus the position and the custom flag if asked.
 int library_queue_load(char ***paths_out, int *index_out, bool *custom_out);
 void library_queue_free(char **paths, int count);
+
+// A hand correction of a track's synced lyrics in milliseconds (positive shows
+// the words sooner). A track with none reads 0; saving 0 removes it.
+int library_lyrics_offset(const char *path);
+bool library_set_lyrics_offset(const char *path, int ms);
 
 #endif /* LIBRARY_H */

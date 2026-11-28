@@ -1,4 +1,5 @@
 #include "bootlogo.h"
+#include "src/system/device/factoryreset.h"
 
 #include "src/system/core/utils.h"
 #include "src/system/image/art_shrink.h"
@@ -138,6 +139,12 @@ static void kick(void) {
 	if (access(MTD_DEVICE, W_OK) != 0) {
 		return;
 	}
+	// Beside the stock firmware (AP80 Pro Max) the flash belongs to HiBy OS:
+	// its /dev/mtd5 is not the R3 Pro II's and nothing of Sonix is written
+	// into the player's memory.
+	if (factoryreset_beside_stock()) {
+		return;
+	}
 
 	pthread_mutex_lock(&lock);
 	if (!have_state) {
@@ -195,7 +202,7 @@ bool bootlogo_show_now(bool dark, int accent) {
 	}
 	char path[160];
 	snprintf(path, sizeof(path), LOGO_DIR "/%s-theme-%s.jpeg", dark ? "dark" : "light", ACCENT_NAMES[accent]);
-	return show_file(path) || show_file(STOCK_LOGO_FILE);
+	return show_file(path) || show_file(LOGO_DIR "/default.jpeg") || show_file(STOCK_LOGO_FILE);
 }
 
 void bootlogo_clear_custom(void) {

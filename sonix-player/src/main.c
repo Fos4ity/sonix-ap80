@@ -8,6 +8,7 @@
 #include <linux/input.h>
 #include <signal.h>
 #include <stdint.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,11 @@
 #include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/theme.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/settings/fwupdate.h"
+#include "src/gui/shell/splash.h"
+#include "src/system/device/sonixpkg.h"
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/settings/settings.h"
 #include "src/system/device/adb.h"
@@ -39,9 +44,16 @@
 #include "src/system/core/lang.h"
 #include "src/system/device/led.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/pbe.h"
+#include "src/gui/shell/iconpack.h"
 #include "src/system/audio/headset.h"
 #include "src/system/input/keymap.h"
+#include "src/system/streaming/abs_cover.h"
+#include "src/system/streaming/abs_profiles.h"
+#include "src/system/streaming/abs_download.h"
+#include "src/system/streaming/audiobookshelf.h"
 #include "src/system/streaming/qobuz.h"
+#include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/tidal.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/gearboy/gbdb.h"
@@ -49,14 +61,22 @@
 #include "src/system/remote/sonixlink.h"
 #include "src/system/core/panel.h"
 #include "src/system/streaming/qobuzcache.h"
+#include "src/system/streaming/subsoniccache.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcastsubs.h"
 #include "src/system/streaming/podcaststate.h"
 #include "src/system/streaming/tidalcache.h"
+#include "src/system/streaming/ytmcache.h"
+#include "src/system/streaming/ytm.h"
+#include "src/gui/streaming/streaming.h"
+#include "src/gui/streaming/ytmpage.h"
 #include "src/system/streaming/streamkeys.h"
 #include "src/system/lastfm/lastfm.h"
+#include "src/system/listenbrainz/listenbrainz.h"
 #include "src/system/library/library.h"
+#include "src/system/library/playcount.h"
 #include "src/system/core/logging.h"
+#include "src/system/playback/audiobook.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/library/playlists.h"
 #include "src/system/device/power.h"
@@ -69,6 +89,11 @@
 #include "src/system/core/utils.h"
 #include "src/system/net/webcgi.h"
 #include "src/system/net/wifi.h"
+
+#ifdef HOST_BUILD
+#include "src/gui/library/browser.h"
+#include "src/gui/shell/switcher.h"
+#endif
 
 
 static volatile sig_atomic_t running = 1;
@@ -84,6 +109,55 @@ static void host_shot_poll_cb(lv_timer_t *timer) {
 		screenshot_request();
 	}
 }
+
+// Opens the file browser on the simulator without a finger, for the headless
+// tests: SONIX_OPEN_BROWSER=1 switches to it once "remember track" has had its
+// moment, exactly as tapping Browse would. SONIX_BROWSER_OPEN_DIR goes on to
+// open a folder as a tap would, and SONIX_BROWSER_SCROLL scrolls the listing a
+// second later, so the debounced write can be checked too.
+static void host_browser_scroll_cb(lv_timer_t *timer) {
+	lv_timer_delete(timer);
+	const char *scroll = getenv("SONIX_BROWSER_SCROLL");
+	if (scroll) {
+		browser_test_scroll(atoi(scroll));
+	}
+	// Entering the child right after the scroll builds the same ancestor stack
+	// a real tap on a folder row would build.
+	const char *child = getenv("SONIX_BROWSER_OPEN_CHILD");
+	if (child && child[0]) {
+		browser_test_open_child(child);
+	}
+}
+static void host_browser_refresh_cb(lv_timer_t *timer) {
+	lv_timer_delete(timer);
+	browser_refresh();
+}
+static void host_browser_go_up_cb(lv_timer_t *timer) {
+	lv_timer_delete(timer);
+	browser_go_up();
+}
+static void host_open_browser_cb(lv_timer_t *timer) {
+	lv_timer_delete(timer);
+	switch_screen(browser_screen);
+	const char *dir = getenv("SONIX_BROWSER_OPEN_DIR");
+	if (dir && dir[0]) {
+		browser_open_dir_public(dir);
+	}
+	if (getenv("SONIX_BROWSER_SCROLL")) {
+		lv_timer_create(host_browser_scroll_cb, 1500, NULL);
+	}
+	// Walk back up without a finger: the back button and the swipe both call
+	// the same public function.
+	const char *go_up = getenv("SONIX_BROWSER_GO_UP_MS");
+	if (go_up) {
+		lv_timer_create(host_browser_go_up_cb, atoi(go_up), NULL);
+	}
+	// Re-read the page without a user action: what a late-mounted card does.
+	const char *refresh = getenv("SONIX_BROWSER_REFRESH_MS");
+	if (refresh) {
+		lv_timer_create(host_browser_refresh_cb, atoi(refresh), NULL);
+	}
+}
 #endif
 
 // "Remember track", deferred: restoring the remembered track kicks off a cover
@@ -96,6 +170,16 @@ static bool restore_saved_track(void) {
 	if (!library_playback_state_load(saved_track, sizeof(saved_track), &saved_pos) ||
 		access(saved_track, R_OK) != 0) {
 		return false;
+	}
+	// A paused decoder's remembered position can predate a server import.
+	// The per-book checkpoint, not the generic last-track record, is authoritative.
+	char book[512], resume_file[512];
+	double resume_pos;
+	if (audiobookdb_book_for_file(saved_track, book, sizeof(book)) &&
+		audiobook_resume_point(book, resume_file, sizeof(resume_file), &resume_pos) &&
+		access(resume_file, R_OK) == 0) {
+		snprintf(saved_track, sizeof(saved_track), "%s", resume_file);
+		saved_pos = resume_pos;
 	}
 
 	// The queue is saved next to the track, so a library list or a shuffled
@@ -1107,9 +1191,12 @@ static lv_display_t *host_display;
 static const struct {
 	SDL_Keycode key;
 	int code;
+	bool headset;
 } HOST_BUTTONS[] = {
-	{SDLK_p, KEY_POWER},		{SDLK_u, KEY_VOLUMEUP},		{SDLK_i, KEY_VOLUMEDOWN},
-	{SDLK_b, KEY_NEXTSONG},		{SDLK_n, KEY_PLAYPAUSE},	{SDLK_m, KEY_PREVIOUSSONG},
+	{SDLK_p, KEY_POWER, false},		  {SDLK_u, KEY_VOLUMEUP, false},   {SDLK_i, KEY_VOLUMEDOWN, false},
+	{SDLK_b, KEY_NEXTSONG, false},	  {SDLK_n, KEY_PLAYPAUSE, false},  {SDLK_m, KEY_PREVIOUSSONG, false},
+	{SDLK_h, KEY_PLAYPAUSE, true},	  {SDLK_j, KEY_NEXTSONG, true},	   {SDLK_k, KEY_PREVIOUSSONG, true},
+	{SDLK_r, KEY_REWIND, true},		  {SDLK_f, KEY_FASTFORWARD, true},
 };
 
 static int host_key_watch(void *userdata, SDL_Event *event) {
@@ -1122,7 +1209,11 @@ static int host_key_watch(void *userdata, SDL_Event *event) {
 	}
 	for (size_t i = 0; i < sizeof(HOST_BUTTONS) / sizeof(HOST_BUTTONS[0]); i++) {
 		if (HOST_BUTTONS[i].key == event->key.keysym.sym) {
-			input_host_button(HOST_BUTTONS[i].code, event->type == SDL_KEYDOWN);
+			if (HOST_BUTTONS[i].headset) {
+				input_host_headset_button(HOST_BUTTONS[i].code, event->type == SDL_KEYDOWN);
+			} else {
+				input_host_button(HOST_BUTTONS[i].code, event->type == SDL_KEYDOWN);
+			}
 			break;
 		}
 	}
@@ -1165,6 +1256,7 @@ static lv_display_t *init_host_display(void) {
 
 	SDL_AddEventWatch(host_key_watch, NULL);
 	fprintf(stderr, "input: keyboard buttons -- p power, u vol+, i vol-, b prev, n play/pause, m next\n");
+	fprintf(stderr, "input: headset -- h play/pause, j next, k previous, r rewind, f fast-forward\n");
 
 	return disp;
 }
@@ -1228,10 +1320,10 @@ static void host_card_root(char *out, size_t size) {
 	if (access(out, F_OK) == 0) {
 		return;
 	}
-	char italian[1024];
-	snprintf(italian, sizeof(italian), "%s/Documenti", home);
-	if (access(italian, F_OK) == 0) {
-		snprintf(out, size, "%s", italian);
+	char documents_italian[1024];
+	snprintf(documents_italian, sizeof(documents_italian), "%s/Documenti", home);
+	if (access(documents_italian, F_OK) == 0) {
+		snprintf(out, size, "%s", documents_italian);
 	}
 }
 
@@ -1338,6 +1430,16 @@ static uint8_t *rot_page;		   // the RAM page LVGL draws into while rotated
 static lv_area_t rot_frame_dirty;
 static lv_area_t rot_page_pending[2];
 
+// AP80 Pro Max: /dev/fb0 is 480 columns wide but only the centre 360 are on
+// the glass (the Rockbox port says the same: FB_STRIDE_MISMATCH 480). LVGL
+// then draws a 360-wide picture into its own RAM page, and the flush copies
+// it into the framebuffer FB_XOFF columns in, the same way the rotated path
+// copies. fb_xoff 0 everywhere else.
+static int32_t fb_xoff;
+static int32_t disp_w; // the width LVGL draws: fb_var.xres, or 360 on the AP80
+static uint8_t *off_page;
+static int32_t fb_stride_px; // framebuffer line length in pixels
+
 static void area_clear(lv_area_t *a) {
 	a->x1 = 1;
 	a->y1 = 1;
@@ -1372,7 +1474,7 @@ static void area_merge(lv_area_t *into, const lv_area_t *add) {
 static void area_set_full(lv_area_t *a) {
 	a->x1 = 0;
 	a->y1 = 0;
-	a->x2 = (int32_t)fb_var.xres - 1;
+	a->x2 = disp_w - 1;
 	a->y2 = (int32_t)fb_var.yres - 1;
 }
 
@@ -1394,10 +1496,33 @@ static void blit_rotated_180(uint16_t *dst, const uint16_t *src, const lv_area_t
 	}
 }
 
+// Copies one dirty rectangle of a disp_w-wide RAM page into a framebuffer
+// page whose lines are fb_var.xres wide, fb_xoff columns in, turned through
+// 180 degrees when rotated.
+static void blit_offset(uint16_t *dst, const uint16_t *src, const lv_area_t *area, bool rotated) {
+	int32_t width = disp_w, height = (int32_t)fb_var.yres, stride = fb_stride_px;
+	int32_t x1 = area->x1 < 0 ? 0 : area->x1;
+	int32_t y1 = area->y1 < 0 ? 0 : area->y1;
+	int32_t x2 = area->x2 >= width ? width - 1 : area->x2;
+	int32_t y2 = area->y2 >= height ? height - 1 : area->y2;
+
+	for (int32_t y = y1; y <= y2; y++) {
+		const uint16_t *src_row = src + (size_t)y * width;
+		if (rotated) {
+			uint16_t *dst_row = dst + (size_t)(height - 1 - y) * stride + fb_xoff;
+			for (int32_t x = x1; x <= x2; x++) {
+				dst_row[width - 1 - x] = src_row[x];
+			}
+		} else {
+			memcpy(dst + (size_t)y * stride + fb_xoff + x1, src_row + x1, (size_t)(x2 - x1 + 1) * 2);
+		}
+	}
+}
+
 static void fb_pan_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
 	bool second_page;
 
-	if (fb_rotated) {
+	if (fb_rotated || fb_xoff) {
 		// Collect this frame's damage; the copy happens once, on the last
 		// area, into the page that is NOT on screen.
 		area_merge(&rot_frame_dirty, area);
@@ -1414,8 +1539,13 @@ static void fb_pan_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *
 		area_merge(&redraw, &rot_frame_dirty);
 
 		if (!area_is_empty(&redraw)) {
-			blit_rotated_180((uint16_t *)(fb_mem + (second_page ? fb_page_size : 0)), (const uint16_t *)px, &redraw,
-							 (int32_t)fb_var.xres, (int32_t)fb_var.yres);
+			if (fb_xoff) {
+				blit_offset((uint16_t *)(fb_mem + (second_page ? fb_page_size : 0)), (const uint16_t *)px, &redraw,
+							fb_rotated);
+			} else {
+				blit_rotated_180((uint16_t *)(fb_mem + (second_page ? fb_page_size : 0)), (const uint16_t *)px,
+								 &redraw, (int32_t)fb_var.xres, (int32_t)fb_var.yres);
+			}
 		}
 
 		area_clear(&rot_page_pending[target]);
@@ -1464,7 +1594,12 @@ static lv_display_t *try_panned_display(void) {
 	// LVGL renders with a stride of xres * bytespp; a padded framebuffer line
 	// would shear the picture, so refuse and fall back.
 	uint32_t bytespp = fb_var.bits_per_pixel / 8;
-	if (bytespp != 2 || fix.line_length != fb_var.xres * bytespp) {
+	// AP80 Pro Max: 480-pixel lines, of which the centre 360 are visible,
+	// whether the driver reports xres 480 or 360.
+	bool ap80_fb = bytespp == 2 && fix.line_length == 480 * 2 && fb_var.yres == 640 &&
+				   (fb_var.xres == 480 || fb_var.xres == 360);
+	fb_stride_px = bytespp ? (int32_t)(fix.line_length / bytespp) : 0;
+	if (!ap80_fb && (bytespp != 2 || fix.line_length != fb_var.xres * bytespp)) {
 		printf("fb: not 16 bits with a tight stride, so no page flipping\n");
 		close(fb_fd);
 		fb_fd = -1;
@@ -1473,7 +1608,9 @@ static lv_display_t *try_panned_display(void) {
 
 	// Ask for two pages.
 	fb_var.yres_virtual = fb_var.yres * 2;
-	fb_var.xres_virtual = fb_var.xres;
+	if (!ap80_fb) {
+		fb_var.xres_virtual = fb_var.xres;
+	}
 	fb_var.yoffset = 0;
 	if (ioctl(fb_fd, FBIOPUT_VSCREENINFO, &fb_var) < 0) {
 		close(fb_fd);
@@ -1498,7 +1635,22 @@ static lv_display_t *try_panned_display(void) {
 		return NULL;
 	}
 
-	lv_display_t *disp = lv_display_create((int32_t)fb_var.xres, (int32_t)fb_var.yres);
+	fb_stride_px = (int32_t)(fix.line_length / bytespp);
+	disp_w = (int32_t)fb_var.xres;
+	fb_xoff = 0;
+	if (ap80_fb) {
+		disp_w = 360;
+		fb_xoff = (fb_stride_px - disp_w) / 2; // 60: the visible centre
+		const char *xo = getenv("SONIX_FB_XOFF");
+		if (xo) {
+			int v = atoi(xo);
+			if (v >= 0 && v + disp_w <= fb_stride_px) {
+				fb_xoff = v;
+			}
+		}
+	}
+
+	lv_display_t *disp = lv_display_create(disp_w, (int32_t)fb_var.yres);
 	if (!disp) {
 		munmap(fb_mem, fb_page_size * 2);
 		close(fb_fd);
@@ -1507,8 +1659,27 @@ static lv_display_t *try_panned_display(void) {
 	}
 
 	lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
-	lv_display_set_buffers(disp, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
-						   LV_DISPLAY_RENDER_MODE_DIRECT);
+	if (fb_xoff) {
+		size_t off_size = (size_t)disp_w * fb_var.yres * 2;
+		off_page = calloc(1, off_size);
+		if (!off_page) {
+			fprintf(stderr, "fb: no memory for the offset page\n");
+			lv_display_delete(disp);
+			munmap(fb_mem, fb_page_size * 2);
+			close(fb_fd);
+			fb_fd = -1;
+			return NULL;
+		}
+		memset(fb_mem, 0, fb_page_size * 2);
+		area_clear(&rot_frame_dirty);
+		area_set_full(&rot_page_pending[0]);
+		area_set_full(&rot_page_pending[1]);
+		lv_display_set_buffers(disp, off_page, NULL, (uint32_t)off_size, LV_DISPLAY_RENDER_MODE_DIRECT);
+		printf("fb: drawing %dx%u, copied %d columns in\n", (int)disp_w, fb_var.yres, (int)fb_xoff);
+	} else {
+		lv_display_set_buffers(disp, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
+							   LV_DISPLAY_RENDER_MODE_DIRECT);
+	}
 	lv_display_set_flush_cb(disp, fb_pan_flush_cb);
 	fb_display = disp;
 
@@ -1632,7 +1803,13 @@ void display_set_rotated(bool rotated) {
 		return;
 	}
 
-	if (rotated) {
+	if (fb_xoff) {
+		// Already drawing into a RAM page: only the copy changes.
+		fb_rotated = rotated;
+		area_clear(&rot_frame_dirty);
+		area_set_full(&rot_page_pending[0]);
+		area_set_full(&rot_page_pending[1]);
+	} else if (rotated) {
 		if (!rot_page) {
 			rot_page = malloc(fb_page_size);
 		}
@@ -1661,9 +1838,9 @@ void display_set_rotated(bool rotated) {
 	// the top-left corner of the glass to the bottom-right of the screen.
 	if (fb_touch) {
 		if (fb_rotated) {
-			lv_evdev_set_calibration(fb_touch, (int)fb_var.xres - 1, (int)fb_var.yres - 1, 0, 0);
+			lv_evdev_set_calibration(fb_touch, (int)disp_w - 1, (int)fb_var.yres - 1, 0, 0);
 		} else {
-			lv_evdev_set_calibration(fb_touch, 0, 0, (int)fb_var.xres - 1, (int)fb_var.yres - 1);
+			lv_evdev_set_calibration(fb_touch, 0, 0, (int)disp_w - 1, (int)fb_var.yres - 1);
 		}
 	}
 
@@ -1829,6 +2006,128 @@ static void limit_realtime_share(void) {
 }
 #endif
 
+#ifdef HOST_BUILD
+#include "src/gui/flappybird/flappybird.h"
+#include "src/gui/shell/switcher.h"
+static void test_switch_cb(lv_timer_t *t) {
+	(void)t;
+	char buf[200];
+	snprintf(buf, sizeof(buf), "%s", getenv("SONIX_TEST_SWITCH"));
+	char *bar = strchr(buf, '|');
+	if (bar) *bar = 0;
+	fprintf(stderr, "test: fonts_custom_count=%d\n", fonts_custom_count());
+	fprintf(stderr, "test: fonts_set_custom(%s)=%d\n", buf, fonts_set_custom(buf));
+	fprintf(stderr, "test: iconpack_count=%d\n", iconpack_count());
+	if (bar) fprintf(stderr, "test: iconpack_set(%s)=%d\n", bar + 1, iconpack_set(bar + 1));
+}
+static void test_screen_cb(lv_timer_t *t) {
+	(void)t;
+	const char *which = getenv("SONIX_TEST_SCREEN");
+	// SONIX_TEST_PRESET=<n> picks a colour theme first, as a tap would.
+	if (getenv("SONIX_TEST_PRESET")) {
+		theme_set_preset(atoi(getenv("SONIX_TEST_PRESET")));
+	}
+	// SONIX_TEST_SCREEN=page:<name> opens any screen exported as <name>_screen
+	// (looked up in the program itself, so new pages need no hook here).
+	if (which && strncmp(which, "page:", 5) == 0) {
+		char sym[96];
+		snprintf(sym, sizeof(sym), "%s_screen", which + 5);
+		lv_obj_t **scr = (lv_obj_t **)dlsym(RTLD_DEFAULT, sym);
+		if (scr && *scr) {
+			switch_screen(*scr);
+			return;
+		}
+		fprintf(stderr, "test: no screen %s\n", sym);
+	}
+	if (which && strcmp(which, "ytm") == 0) {
+		switch_screen(ytm_screen);
+	} else if (which && strcmp(which, "ytm_search") == 0) {
+		extern void ytmpage_test_open_search(void);
+		ytmpage_test_open_search();
+	} else if (which && strcmp(which, "flappy") == 0) {
+		flappybird_open();
+	} else if (which && strcmp(which, "appearance") == 0) {
+		extern lv_obj_t *appearance_screen;
+		switch_screen(appearance_screen);
+	} else if (which && strcmp(which, "settings") == 0) {
+		switch_screen(settings_screen);
+	} else if (which && strcmp(which, "player") == 0) {
+		switch_screen(player_screen);
+	} else if (which && strcmp(which, "about") == 0) {
+		extern lv_obj_t *sysinfo_screen;
+		switch_screen(sysinfo_screen);
+	} else if (which && strcmp(which, "quick") == 0) {
+		extern void quickpanel_open(void);
+		quickpanel_open();
+	} else if (which && strcmp(which, "system") == 0) {
+		extern lv_obj_t *systempage_screen;
+		switch_screen(systempage_screen);
+	} else {
+		switch_screen(streaming_screen);
+	}
+}
+#endif
+
+#ifndef HOST_BUILD
+// The folder the running program sits in, when that is on the SD card
+// (/data/mnt/sd_0/sonix on the AP80). False anywhere else.
+static bool sonix_dir_on_card(char *out, size_t size) {
+	// Not readlink("/proc/self/exe") alone: on the AP80 it reads
+	// "/sonix/sonix_player" for a program on the card (see sonixpkg_exe_path),
+	// and the settings silently stayed in /usr/data.
+	char exe[512];
+	if (!sonixpkg_exe_path(exe, sizeof(exe))) {
+		return false;
+	}
+	char *slash = strrchr(exe, '/');
+	if (!slash || strstr(exe, "/mnt/") == NULL) {
+		return false;
+	}
+	*slash = '\0';
+	snprintf(out, size, "%s", exe);
+	return true;
+}
+
+// Earlier AP80 builds kept the settings in /usr/data. The first start with
+// the settings on the card copies them over once, so nothing is lost; the
+// originals are only read, never changed or deleted.
+static void adopt_internal_settings(const char *card_config) {
+	struct stat st;
+	if (stat(card_config, &st) == 0) {
+		return;
+	}
+	char dir[512];
+	snprintf(dir, sizeof(dir), "%s", card_config);
+	char *slash = strrchr(dir, '/');
+	if (!slash) {
+		return;
+	}
+	*slash = '\0';
+	static const char *const NAMES[] = {"device_config.ini", "ebook_config.ini", "tidal_session.ini",
+										"ytmusic_session.ini", "lastfm.session"};
+	for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+		char from[128], to[640];
+		snprintf(from, sizeof(from), "/usr/data/%s", NAMES[i]);
+		snprintf(to, sizeof(to), "%s/%s", dir, NAMES[i]);
+		FILE *in = fopen(from, "rb");
+		if (!in) {
+			continue;
+		}
+		FILE *out = fopen(to, "wb");
+		if (out) {
+			char buf[4096];
+			size_t got;
+			while ((got = fread(buf, 1, sizeof(buf), in)) > 0) {
+				fwrite(buf, 1, got, out);
+			}
+			fclose(out);
+			printf("settings: copied %s to the card\n", from);
+		}
+		fclose(in);
+	}
+}
+#endif
+
 int main(int argc, char **argv) {
 	// Before anything at all -- before the signal guards, before the allocator
 	// is tuned, before a display is opened. thttpd runs this same binary as the
@@ -1838,6 +2137,8 @@ int main(int argc, char **argv) {
 	if (webcgi_should_run(argc, argv)) {
 		return webcgi_main();
 	}
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	fprintf(stderr, "MARK main\n");
 
 	// On this device dying means rebooting (see above).
 	install_signal_guards();
@@ -1887,6 +2188,21 @@ int main(int argc, char **argv) {
 	// SONIX_CONFIG points it somewhere else for the host build and for testing.
 	const char *config_file = getenv("SONIX_CONFIG");
 #ifndef HOST_BUILD
+	// Beside the stock firmware (AP80 Pro Max, started from the card by the
+	// boot menu) nothing goes into the player's memory: the settings, the
+	// reader's file and the streaming sessions live in the program's own folder
+	// on the card. The card is there, since the program itself is on it.
+	static char card_config[512], card_ebook[560];
+	if (!config_file && factoryreset_beside_stock() && sonix_dir_on_card(card_config, sizeof(card_config))) {
+		snprintf(card_ebook, sizeof(card_ebook), "%s/ebook_config.ini", card_config);
+		size_t n = strlen(card_config);
+		snprintf(card_config + n, sizeof(card_config) - n, "/device_config.ini");
+		adopt_internal_settings(card_config);
+		config_file = card_config;
+		if (!getenv("SONIX_EBOOK_CONFIG")) {
+			setenv("SONIX_EBOOK_CONFIG", card_ebook, 0);
+		}
+	}
 	if (!config_file) {
 		config_file = "/usr/data/device_config.ini";
 	}
@@ -1934,9 +2250,13 @@ int main(int argc, char **argv) {
 	playlist_set_mode((playback_mode_t)config_get_int("player", "playback_mode", 0));
 	// The equalizer's bands and switch, before any playback can start.
 	eq_init();
+	pbe_init();
 	// Gapless playback, before anything can start: the engine reads this at
 	// the end of every track.
 	audio_set_gapless(config_get_int("audio", "gapless", 0) != 0);
+	// True crossfade, off by default. It builds on gapless and only overlaps
+	// streams the decoder path can mix (see audio.h and crossfade.c).
+	audio_set_crossfade(config_get_bool("audio", "crossfade", false), (int)config_get_int("audio", "crossfade_seconds", 6));
 	clock_init();
 	adb_apply_saved_state();
 	// The buttons on the headset cable: the kernel module starts disabled and
@@ -1957,9 +2277,21 @@ int main(int argc, char **argv) {
 	// the GUI builds its pages, because the Qobuz page is drawn one way or
 	// the other depending on whether the keys are there.
 	streamkeys_init();
+	// The profile store before the streaming credentials load (§11.6): it
+	// migrates the legacy [audiobookshelf] pair into profile p1 and clears
+	// those keys on success, so audiobookshelf_init() reads what is actually
+	// authoritative. It reads SONIX_AUDIOBOOKSHELF_PROFILES itself for host
+	// and test injection; on the device the fixed userdata path applies.
+	abs_profiles_init();
 	qobuz_init();
 	tidal_init();
+	ytm_init();
+	audiobookshelf_init();
+	subsonic_init();
+	// Upstream switched Last.fm off for lack of keys; here it stays, it only
+	// does anything once the user's own keys are in streaming-keys.ini.
 	lastfm_init();
+	listenbrainz_init();
 
 	lv_init();
 
@@ -1975,6 +2307,7 @@ int main(int argc, char **argv) {
 	// interface points at is filled in here, from /usr/resource/sonix/fonts through
 	// FreeType -- the stock player's own mechanism. Without default.otf there
 	// is no drawing so much as an error message, so that is fatal.
+	fprintf(stderr, "MARK fonts_init\n");
 	if (!fonts_init()) {
 #ifdef HOST_BUILD
 		fprintf(stderr, "fonts: no default.otf in usr/resource/sonix/fonts or assets/fonts --\n"
@@ -2006,6 +2339,15 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 #endif
+	// The start screen instead of a black one while the rest comes up.
+	splash_show();
+
+	// The saved icon pack, before any other widget takes an icon. After the
+	// start screen and not before the fonts as it used to be: reading a pack
+	// of ~190 pictures from the card takes about three seconds on the AP80,
+	// and those were three seconds of black screen.
+	iconpack_init();
+	splash_step(25);
 
 	// Nothing in HiBy OS mounts the microSD on its own: mdev has no rule for
 	// mmcblk, and sys_server -- the daemon that does the mounting -- only acts
@@ -2103,6 +2445,7 @@ int main(int argc, char **argv) {
 	// browsing a library only ever decodes each cover once -- the same trick
 	// the stock player uses with its own .hiby/.../cache folder.
 	cover_set_cache_dir(gui_cfg.sd_root_path);
+	theme_set_card_root(gui_cfg.sd_root_path);
 
 	// The shapes of tracks, for the player's alternative layout. The worker
 	// sleeps until a page asks for one, so starting it costs a thread and
@@ -2110,8 +2453,10 @@ int main(int argc, char **argv) {
 	waveform_set_cache_dir(gui_cfg.sd_root_path);
 	waveform_start();
 
-	// User playlists: plain .m3u files in <card>/Playlist.
+	// User playlists: tables in the index, or the .m3u files in <card>/Playlists
+	// when the Music settings say to use those.
 	playlists_init(gui_cfg.sd_root_path);
+	playlists_set_card_folder_mode(config_get_bool("music", "card_playlists", false));
 
 	// And the tree "play by folder" is allowed to walk: the same card, so the
 	// walk cannot wander off it.
@@ -2143,7 +2488,10 @@ int main(int argc, char **argv) {
 
 		char db_path[600];
 		snprintf(db_path, sizeof(db_path), "%s/.local/library.db", db_root);
+		fprintf(stderr, "MARK library_open\n");
 		library_open(db_path);
+		fprintf(stderr, "MARK library_open done\n");
+		splash_step(55);
 		// The same file the app downloads: one index, served as it is.
 		sonixlink_set_db_path(db_path);
 
@@ -2159,6 +2507,42 @@ int main(int argc, char **argv) {
 
 		// And the radio's own: the starred stations and the last few played.
 		radio_store_open(db_root);
+
+		// §8.5 main.c row: the Audiobookshelf download queue starts here, at
+		// the same lifecycle boundary as the storage it shares -- not from any
+		// stream/settings page, which would order it after the very first
+		// frame and after every other card database. With the real media ops
+		// and the worker enabled it is fully live this early: a job left
+		// QUEUED by the last session resumes before the interface has drawn
+		// anything, exactly like the scan and the caches, and every page that
+		// enqueues later on finds the queue already running.
+		//
+		// The root is the card itself, not the library databases' fallback:
+		// their /tmp park exists so a READ-ONLY card keeps browsing, while
+		// the queue needs the card for both halves of its contract -- the
+		// durable intent database AND the media it writes there. init refuses
+		// when the card cannot host it, the queue stays disarmed, and every
+		// entry point reports "not available" until a card-attach re-init.
+		abs_download_config_t queue_cfg = {
+			.sd_root = gui_cfg.sd_root_path,
+			.ops = audiobookshelf_queue_media_ops(),
+			.enable_worker_thread = true,
+		};
+		if (!abs_download_init(&queue_cfg)) {
+			// One unstartable queue must not take the player's boot down with
+			// it: init disarms, every entry point reports "not available"
+			// until a reopen (a re-init after quiesce, or the next card-attach)
+			// can repair it, and the device keeps everything else it has.
+			fprintf(stderr, "main: the Audiobookshelf download queue did not start on %s\n",
+					gui_cfg.sd_root_path);
+		}
+		// §8.3 line 556: with the queue armed (or after any card-attach
+		// re-init below), every completed Audiobooks scan runs the queue's
+		// import coordinator from the scan-completion notification — DONE
+		// rows carry their own resume values, so nothing imports from a page
+		// or a shared pending-import cell. Idempotent; registered once for
+		// the process lifetime.
+		audiobookshelf_queue_import_install();
 	}
 
 	// TLS, so an https:// station can be opened at all. Warmed up here rather
@@ -2174,8 +2558,24 @@ int main(int argc, char **argv) {
 	// cache and the code that cleans it must agree on one root.
 	const char *card_root = storage_sd_root();
 	qobuzcache_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
+	subsoniccache_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
 	tidalcache_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
+	ytmcache_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
 	podcastcache_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
+	// §9.3: the authenticated Audiobookshelf cover cache lives beside the
+	// other streaming caches, on the same card with the same lifecycle.
+#ifdef HOST_BUILD
+	// The simulator's card is gui_cfg.sd_root_path (SONIX_SD_ROOT); the device
+	// mount candidate /mnt/sd_0 that storage_sd_root() resolves is never
+	// attached on the host, so pointing the cache there failed every cover
+	// fetch's directory creation and every GUI smoke silently ran text-only
+	// detail covers. On the device the two are the same (see how gui_cfg is
+	// filled in above), so this branch differs from the device one only on
+	// the simulator -- which is the point.
+	abs_cover_set_root(gui_cfg.sd_root_path);
+#else
+	abs_cover_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
+#endif
 	podcastsubs_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
 	podcaststate_set_root(card_root && card_root[0] ? card_root : gui_cfg.sd_root_path);
 	// And where a track arriving over DLNA lands: same card, same reason.
@@ -2194,6 +2594,7 @@ int main(int argc, char **argv) {
 	// rather than to the local database.
 	library_forget_under(qobuzcache_dir());
 	library_forget_under(tidalcache_dir());
+	library_forget_under(ytmcache_dir());
 	if (!tls_available()) {
 		fprintf(stderr, "tls: unavailable; https radio stations cannot be opened\n");
 	}
@@ -2217,7 +2618,31 @@ int main(int argc, char **argv) {
 	// they are built, and read before this they all say off, 0 minutes.
 	sleeptimer_init();
 
+	splash_step(75);
+	fprintf(stderr, "MARK gui_init\n");
 	gui_init(&gui_cfg);
+	fprintf(stderr, "MARK gui_init done\n");
+	splash_finish();
+	// Beside the stock firmware: look for a newer Sonix once Wi-Fi is up.
+	fwupdate_autocheck_init();
+#ifdef HOST_BUILD
+	// Test hook: SONIX_TEST_SWITCH="font|pack" switches both a few seconds in,
+	// the way a tap in Appearance does, so the live change can be checked.
+	if (getenv("SONIX_TEST_SWITCH")) {
+		lv_timer_t *tt = lv_timer_create(test_switch_cb, getenv("SONIX_TEST_SWITCH_MS") ? (uint32_t)atoi(getenv("SONIX_TEST_SWITCH_MS")) : 4000, NULL);
+		lv_timer_set_repeat_count(tt, 1);
+	}
+	// Test hook: SONIX_TEST_SCREEN=streaming|ytm opens that page a few seconds
+	// in, so a screenshot shows it without clicking.
+	if (getenv("SONIX_TEST_SCREEN")) {
+		lv_timer_t *ts = lv_timer_create(test_screen_cb, 3000, NULL);
+		lv_timer_set_repeat_count(ts, 1);
+	}
+#endif
+
+	// Following what is played, for the play counts and the scrobblers. Its
+	// own timer, so it runs whichever settings pages are built.
+	playcount_init();
 
 	// "Rotate screen", as it was left. After gui_init so there are screens to
 	// redraw, and before the first frame the user sees.
@@ -2286,6 +2711,9 @@ int main(int argc, char **argv) {
 
 #ifdef HOST_BUILD
 	lv_timer_create(host_shot_poll_cb, 200, NULL); // see host_shot_poll_cb
+	if (getenv("SONIX_OPEN_BROWSER")) {
+		lv_timer_create(host_open_browser_cb, 1500, NULL);
+	}
 #endif
 
 	// The media player bluez shows to the headphones. After gui_init, because
@@ -2390,6 +2818,13 @@ int main(int argc, char **argv) {
 	while (running) {
 		ui_heartbeat++;
 		uint32_t time_till_next = lv_timer_handler();
+		{
+			static int marked;
+			if (marked < 2) {
+				marked++;
+				fprintf(stderr, "MARK frame %d\n", marked);
+			}
+		}
 		power_keep_animations_paused();
 		if (time_till_next > MAIN_LOOP_MAX_SLEEP_MS) {
 			time_till_next = MAIN_LOOP_MAX_SLEEP_MS; // also catches LV_NO_TIMER_READY
@@ -2402,6 +2837,18 @@ int main(int argc, char **argv) {
 			gui_post_service();
 		}
 	}
+
+	// The loop exit is the host simulator's stop path (on the device the
+	// power goes while the process is still running), so this is the formal
+	// matching shutdown boundary for the queue lifecycle opened at the DB
+	// block above: the worker acknowledges and joins, the queue database
+	// closes, and nothing of the queue keeps running into process exit --
+	// the same teardown card_databases_detach() and storage_export() run on
+	// their paths (§8.5). Idempotent and safe when the queue was never
+	// armed, or was already taken down by a card detach; a killed process
+	// loses this step by definition, which is what the §8.2 recovery table
+	// is for.
+	abs_download_quiesce_storage();
 
 	printf("\n");
 

@@ -39,6 +39,7 @@
 #include "src/system/core/lang.h"
 #include "src/system/library/library.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/pbe.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/device/power.h"
@@ -58,8 +59,10 @@
 // against the roughly 400 px the card leaves inside its padding, so a fifth
 // does not fit however tight the gap gets: the extra controls wrap onto a
 // second line rather than shrinking.
-#define CIRCLE_BUTTON_SIZE 88
-#define CIRCLE_BUTTON_GAP 14
+// 88/14 on the 480+ px panels; a 360 px panel (AP80 Pro Max) gets smaller ones
+// so four still fit on a line and two lines fit the card.
+static int CIRCLE_BUTTON_SIZE = 88;
+static int CIRCLE_BUTTON_GAP = 14;
 #define QP_BUTTONS_PER_LINE 4
 
 // How the sheet divides the screen up: a strip for the close hint at the
@@ -72,7 +75,7 @@
 #define CARD_GAP 16	   // between the two cards
 #define CARD_ROW_GAP 12 // between the blocks inside the controls card
 #define HANDLE_ROOM 24	// added under the slider when the card has a handle
-#define BRIGHT_ROW_H 44
+#define BRIGHT_ROW_H 58
 // The dimmest backlight level on the slider: 0 would put the backlight out.
 #define BRIGHTNESS_FLOOR 1
 
@@ -98,6 +101,8 @@ static lv_obj_t *sleep_audiobook_btn;
 static lv_obj_t *sleep_podcast_btn;
 static lv_obj_t *wifi_transfer_btn;
 static lv_obj_t *gapless_btn;
+static lv_obj_t *rockbox_btn;
+static lv_obj_t *bit_perfect_btn;
 
 // ---------------------------------------------------------------------------
 // Which buttons the panel carries, and where
@@ -132,6 +137,8 @@ static const char *const button_key[QP_BTN_COUNT] = {
 	[QP_BTN_SLEEP_PODCAST] = "sleep_podcast",
 	[QP_BTN_WIFI_TRANSFER] = "wifi_transfer",
 	[QP_BTN_GAPLESS] = "gapless",
+	[QP_BTN_ROCKBOX] = "rockbox",
+	[QP_BTN_BIT_PERFECT] = "bit_perfect",
 };
 
 static const char *const button_tag[QP_BTN_COUNT] = {
@@ -151,6 +158,9 @@ static const char *const button_tag[QP_BTN_COUNT] = {
 	[QP_BTN_SLEEP_PODCAST] = "quickpanel_sleep_podcast",
 	[QP_BTN_WIFI_TRANSFER] = "wifitransfer_title",
 	[QP_BTN_GAPLESS] = "musicsettings_gapless_playback",
+	// The page's own name, which no language translates.
+	[QP_BTN_ROCKBOX] = "Rockbox DSP",
+	[QP_BTN_BIT_PERFECT] = "musicsettings_bit_perfect",
 };
 
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
@@ -267,6 +277,10 @@ static void refresh_repeat_icon(void) {
 		break;
 	case PLAYBACK_MODE_SHUFFLE_REPEAT:
 		glyph = &icon_shuffle_repeat;
+		color = active;
+		break;
+	case PLAYBACK_MODE_STOP_AFTER:
+		glyph = &icon_repeat_stop;
 		color = active;
 		break;
 	default:
@@ -1055,7 +1069,8 @@ static void order_load(void) {
 		// panel nobody asked to change, so they wait among the unused ones, where
 		// the settings page shows them.
 		bool waits = i == QP_BTN_DLNA || i == QP_BTN_SLEEP_MUSIC || i == QP_BTN_SLEEP_AUDIOBOOK ||
-					 i == QP_BTN_SLEEP_PODCAST || i == QP_BTN_WIFI_TRANSFER || i == QP_BTN_GAPLESS;
+					 i == QP_BTN_SLEEP_PODCAST || i == QP_BTN_WIFI_TRANSFER || i == QP_BTN_GAPLESS ||
+					 i == QP_BTN_ROCKBOX || i == QP_BTN_BIT_PERFECT;
 		if ((saved_version < 2 && i == QP_BTN_FADE) || waits) {
 			hidden[hidden_n++] = (uint8_t)i;
 		} else {
@@ -1174,6 +1189,10 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return wifi_transfer_btn;
 	case QP_BTN_GAPLESS:
 		return gapless_btn;
+	case QP_BTN_ROCKBOX:
+		return rockbox_btn;
+	case QP_BTN_BIT_PERFECT:
+		return bit_perfect_btn;
 	default:
 		return NULL;
 	}
@@ -1388,6 +1407,10 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_wifi_transfer_quick;
 	case QP_BTN_GAPLESS:
 		return &icon_gapless_on_quick;
+	case QP_BTN_ROCKBOX:
+		return &icon_rockbox_dsp_quick;
+	case QP_BTN_BIT_PERFECT:
+		return &icon_bit_perfect_quick;
 	default:
 		return &icon_wifi;
 	}
@@ -1475,11 +1498,13 @@ static void refresh_audio_buttons(void) {
 	circle_button_set_on(sleep_audiobook_btn, sleep_timer_armed(SLEEPTIMER_AUDIOBOOK));
 	circle_button_set_on(sleep_podcast_btn, sleep_timer_armed(SLEEPTIMER_PODCAST));
 	circle_button_set_on(wifi_transfer_btn, wifitransfer_get_enabled());
+	circle_button_set_on(rockbox_btn, rbdsp_enabled());
+	circle_button_set_on(bit_perfect_btn, audio_get_bit_perfect());
 
 	// Bit-perfect holds the effects off (musicsettings.c): their buttons are
 	// greyed out and take no touch, the press that opens their page included.
 	bool pure = audio_get_bit_perfect();
-	lv_obj_t *effects[] = {eq_btn, mseb_btn, peq_btn, fade_btn};
+	lv_obj_t *effects[] = {eq_btn, mseb_btn, peq_btn, fade_btn, rockbox_btn};
 	for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); i++) {
 		if (effects[i]) {
 			lv_obj_set_state(effects[i], LV_STATE_DISABLED, pure);
@@ -1663,6 +1688,33 @@ static void mseb_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	musicsettings_set_mseb_enabled(!mseb_get_enabled());
+	toggled();
+}
+
+// Bit-perfect itself: the same switch as the one at the top of Music settings
+// > Sound, with everything that switch holds off and puts back.
+static void bit_perfect_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	musicsettings_set_bit_perfect(!audio_get_bit_perfect());
+	toggled();
+}
+
+// The Rockbox DSP master switch: everything on that page on or off at once,
+// the settings themselves left as they are.
+static void rockbox_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	if (held_by_bit_perfect()) {
+		return; // the engine passes the sound through untouched in that mode
+	}
+	musicsettings_set_rockbox_enabled(!rbdsp_enabled());
 	toggled();
 }
 
@@ -2018,6 +2070,11 @@ void quickpanel_init(gui_config_t *cfg) {
 		top_inset = 0; // a bar shorter than the padding leaves nothing to clear
 	}
 	int card_w = cfg->screen_width - 2 * cfg->padding;
+	if (card_w - 2 * CARD_PADDING < 4 * 88 + 3 * 14) {
+		CIRCLE_BUTTON_GAP = 8;
+		CIRCLE_BUTTON_SIZE = (card_w - 2 * CARD_PADDING - 3 * CIRCLE_BUTTON_GAP) / 4;
+		if (CIRCLE_BUTTON_SIZE > 64) CIRCLE_BUTTON_SIZE = 64;
+	}
 	int card_h = (content_h - top_inset - HINT_STRIP_H - CARD_GAP) / 2;
 	if (card_h < 160) {
 		card_h = 160; // floor for panels shorter than any shipped screen
@@ -2035,7 +2092,15 @@ void quickpanel_init(gui_config_t *cfg) {
 	// card, so the slider stays where it is while the card stretches.
 	lv_obj_set_flex_align(controls_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_gap(controls_card, CARD_ROW_GAP, 0);
-	int row_h = card_h - 2 * CARD_PADDING - BRIGHT_ROW_H - CARD_ROW_GAP;
+	int first_lines = QP_SLOT_VISIBLE / QP_BUTTONS_PER_LINE;
+	int first_h = first_lines * CIRCLE_BUTTON_SIZE + (first_lines - 1) * CIRCLE_BUTTON_GAP;
+	int bright_h = BRIGHT_ROW_H;
+	int row_h = card_h - 2 * CARD_PADDING - bright_h - CARD_ROW_GAP;
+	if (row_h < first_h) {
+		bright_h -= (first_h - row_h);
+		if (bright_h < 44) bright_h = 44;
+		row_h = first_h;
+	}
 
 	lv_obj_t *row = lv_obj_create(controls_card);
 	quick_row = row;
@@ -2132,23 +2197,33 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(wifi_transfer_btn, wifi_transfer_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(wifi_transfer_btn, open_page_cb, LV_EVENT_LONG_PRESSED, wifitransfer_screen);
 
+	// Rockbox DSP: tap for the master switch, hold for the page.
+	rockbox_btn = make_circle_button(row, &icon_rockbox_dsp_quick);
+	lv_obj_add_event_cb(rockbox_btn, rockbox_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(rockbox_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_rockbox_screen());
+
+	// Bit-perfect: tap for the switch, hold for Music settings where it lives.
+	bit_perfect_btn = make_circle_button(row, &icon_bit_perfect_quick);
+	lv_obj_add_event_cb(bit_perfect_btn, bit_perfect_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(bit_perfect_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_screen);
+
 	gapless_btn = make_circle_button(row, &icon_gapless_off_quick);
 	lv_obj_add_event_cb(gapless_btn, gapless_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(gapless_btn, gapless_page_cb, LV_EVENT_LONG_PRESSED, NULL);
 
 	bright_row = lv_obj_create(controls_card);
-	lv_obj_set_size(bright_row, lv_pct(100), BRIGHT_ROW_H);
+	lv_obj_set_size(bright_row, lv_pct(100), bright_h);
 	lv_obj_set_style_bg_opa(bright_row, 0, 0);
 	lv_obj_set_style_border_width(bright_row, 0, 0);
 	lv_obj_set_style_pad_all(bright_row, 0, 0);
-	// The knob is 26 px across and centred on the value, so at full scale half of
+	// The knob is 34 px across and centred on the value, so at full scale half of
 	// it falls past the end of the track; the row clips its children, which would
-	// slice the knob down the middle. Keeping the track 13 px short of the row's
+	// slice the knob down the middle. Keeping the track 18 px short of the row's
 	// right edge gives it room.
-	lv_obj_set_style_pad_right(bright_row, 13, 0);
+	lv_obj_set_style_pad_right(bright_row, 18, 0);
 	lv_obj_set_style_pad_gap(bright_row, 18, 0);
 	lv_obj_set_scrollable(bright_row, false);
-	lv_obj_set_event_bubble(bright_row, true);
+	lv_obj_set_event_bubble(bright_row, false);
 	lv_obj_set_flex_flow(bright_row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(bright_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -2158,7 +2233,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_style_image_recolor_opa(sun, LV_OPA_COVER, 0);
 
 	brightness_slider = lv_slider_create(bright_row);
-	lv_obj_set_height(brightness_slider, 10);
+	lv_obj_set_height(brightness_slider, 14);
 	lv_obj_set_flex_grow(brightness_slider, 1);
 	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, 100);
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
@@ -2169,11 +2244,11 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(brightness_slider, lv_color_white(), LV_PART_KNOB);
 	theme_apply_slider_knob(brightness_slider);
-	lv_obj_set_style_pad_all(brightness_slider, 8, LV_PART_KNOB);
+	lv_obj_set_style_pad_all(brightness_slider, 10, LV_PART_KNOB);
 	lv_obj_set_style_shadow_width(brightness_slider, 8, LV_PART_KNOB);
 	lv_obj_set_style_shadow_opa(brightness_slider, LV_OPA_30, LV_PART_KNOB);
 	lv_obj_set_style_shadow_color(brightness_slider, lv_color_black(), LV_PART_KNOB);
-	lv_obj_set_ext_click_area(brightness_slider, 18);
+	lv_obj_set_ext_click_area(brightness_slider, 28);
 	lv_obj_add_event_cb(brightness_slider, brightness_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_add_event_cb(brightness_slider, brightness_released_cb, LV_EVENT_RELEASED, NULL);
 
@@ -2182,8 +2257,6 @@ void quickpanel_init(gui_config_t *cfg) {
 	// down by as much; the buttons sit in it one gap down, so they read as
 	// further lines of the grid above. The window clips them, so the stretch is
 	// what uncovers them.
-	int first_lines = QP_SLOT_VISIBLE / QP_BUTTONS_PER_LINE;
-	int first_h = first_lines * CIRCLE_BUTTON_SIZE + (first_lines - 1) * CIRCLE_BUTTON_GAP;
 	extra_clip = lv_obj_create(controls_card);
 	lv_obj_remove_style_all(extra_clip);
 	lv_obj_set_ignore_layout(extra_clip, true);
@@ -2276,14 +2349,23 @@ void quickpanel_init(gui_config_t *cfg) {
 
 	// Repeat/shuffle pinned left, the star pinned right, transport centred
 	// between them: the player's arrangement.
-	lv_obj_t *repeat_btn = make_flat_button(transport, 56, repeat_cb);
+	// On a narrow panel (360 px, the AP80) the five do not fit at full size:
+	// repeat and the star ended up touching previous and next. There the two
+	// skip buttons and the two side ones are smaller, the play disc is not.
+	bool narrow = lv_display_get_horizontal_resolution(NULL) < 440;
+	const int side_size = narrow ? 40 : 56;
+	const int skip_size = narrow ? 52 : 76;
+	if (narrow) {
+		lv_obj_set_style_pad_column(transport, 0, 0);
+	}
+	lv_obj_t *repeat_btn = make_flat_button(transport, side_size, repeat_cb);
 	np_repeat_btn = repeat_btn;
 	lv_obj_set_ignore_layout(repeat_btn, true);
 	lv_obj_align(repeat_btn, LV_ALIGN_LEFT_MID, 0, 0);
 	np_repeat_icon = lv_image_create(repeat_btn);
 	lv_obj_center(np_repeat_icon);
 
-	lv_obj_t *prev_btn = make_flat_button(transport, 76, prev_cb);
+	lv_obj_t *prev_btn = make_flat_button(transport, skip_size, prev_cb);
 	np_prev_btn = prev_btn;
 	np_star_icon = NULL; // really created further down, once the star button exists
 	lv_obj_t *prev_icon = lv_image_create(prev_btn);
@@ -2304,7 +2386,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_style(np_play_icon, &theme_style_icon, 0);
 	lv_obj_center(np_play_icon);
 
-	lv_obj_t *next_btn = make_flat_button(transport, 76, next_cb);
+	lv_obj_t *next_btn = make_flat_button(transport, skip_size, next_cb);
 	np_next_btn = next_btn;
 	lv_obj_t *next_icon = lv_image_create(next_btn);
 	// The look of the three while a station connects; see the refresh.
@@ -2317,7 +2399,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_style_image_recolor_opa(next_icon, LV_OPA_COVER, 0);
 	lv_obj_center(next_icon);
 
-	lv_obj_t *star_btn = make_flat_button(transport, 56, star_cb);
+	lv_obj_t *star_btn = make_flat_button(transport, side_size, star_cb);
 	np_star_btn = star_btn;
 	lv_obj_set_ignore_layout(star_btn, true);
 	lv_obj_align(star_btn, LV_ALIGN_RIGHT_MID, 0, 0);

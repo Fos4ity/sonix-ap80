@@ -8,8 +8,9 @@
 //
 // Qobuz and Tidal offer no way to talk to their APIs without a pair of
 // application keys, and the ones this device has are HiBy's: they live inside
-// /usr/bin/hiby_player, Tidal's even assembled byte by byte at run time so it
-// never appears as a string. They are HiBy's keys, not this project's, and open
+// /usr/bin/hiby_player, Qobuz's as plain strings, Tidal's client secret too
+// (its client id is assembled at run time, but that one is a public value --
+// see hibytidal.h). They are HiBy's keys, not this project's, and open
 // source that carries them publishes them.
 //
 // So they sit in a file on the rootfs, which whoever assembles the firmware puts
@@ -62,6 +63,12 @@ const char *streamkeys_qobuz_app_id(void);
 const char *streamkeys_qobuz_app_secret(void);
 const char *streamkeys_tidal_client_id(void);
 const char *streamkeys_tidal_client_secret(void);
+
+// [youtube]: an OAuth client of type "TVs and Limited Input devices" from the
+// user's own Google Cloud project. Optional: without it YouTube Music still
+// searches and plays, only the account (likes, playlists) is out of reach.
+const char *streamkeys_youtube_client_id(void);
+const char *streamkeys_youtube_client_secret(void);
 // Podcast Index. This pair identifies this player rather than a HiBy
 // application: it is requested free on podcastindex.org, and each request is
 // signed with the SHA-1 of key + secret + time. Same rule as the other two:

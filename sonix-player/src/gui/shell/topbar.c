@@ -140,6 +140,18 @@ static lv_style_t tint_icon_style;
 // Up over the player's artwork (topbar_set_over_artwork): white on the
 // picture, whatever the theme or the page underneath says.
 static bool over_art;
+static bool bar_transparent;
+
+static void apply_bar_bg_opa(void) {
+	if (!top_bar || over_art || tint_active) {
+		return;
+	}
+	if (bar_transparent) {
+		lv_obj_set_style_bg_opa(top_bar, LV_OPA_TRANSP, 0);
+	} else {
+		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_OPA, 0);
+	}
+}
 
 static lv_color_t shell_color(bool known) {
 	if (over_art) {
@@ -726,6 +738,12 @@ void topbar_set_clock_position(int pos) {
 		return;
 	}
 
+	// The whole bar is repainted, before the move and after it: the label
+	// leaves one flex row or the bar's centre for another, and the place it
+	// left kept a second, stale clock on screen until something else happened
+	// to redraw it.
+	lv_obj_invalidate(top_bar);
+
 	if (pos == TOPBAR_CLOCK_HIDDEN) {
 		lv_obj_set_hidden(clock_label, true);
 		return;
@@ -743,6 +761,11 @@ void topbar_set_clock_position(int pos) {
 		lv_obj_set_parent(clock_label, top_bar);
 		lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
 	}
+	// A little air between the clock and its neighbour in the group.
+	lv_obj_set_style_margin_right(clock_label, pos == TOPBAR_CLOCK_LEFT ? 8 : 0, 0);
+	lv_obj_set_style_margin_left(clock_label, pos == TOPBAR_CLOCK_RIGHT ? 8 : 0, 0);
+	lv_obj_update_layout(top_bar);
+	lv_obj_invalidate(top_bar);
 }
 
 // Re-runs the battery paint so its colours follow a theme switch. The reading
@@ -859,6 +882,8 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_size(top_bar, cfg->screen_width, cfg->top_bar_height);
 	lv_obj_align(top_bar, LV_ALIGN_TOP_MID, 0, 0);
 	lv_obj_add_style(top_bar, &theme_style_panel, 0);
+	bar_transparent = config_get_bool("screen", "topbar_transparent", false);
+	apply_bar_bg_opa();
 	lv_obj_set_style_border_width(top_bar, 0, 0);
 	lv_obj_set_style_radius(top_bar, 0, 0);
 	lv_obj_set_scrollable(top_bar, false);
@@ -1007,6 +1032,23 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_pos(bat_bolt, 0, 0);
 	lv_obj_set_hidden(bat_bolt, true);
 
+	// A narrow panel (the AP80's 360 px): the full-size glyphs and 24 px numbers
+	// need more room than the bar has, and the left group then runs under the
+	// radios. Everything a size smaller and closer together.
+	if (cfg->screen_width < 400) {
+		lv_obj_set_style_pad_gap(container_left, 3, 0);
+		lv_obj_set_style_pad_gap(container_right, 3, 0);
+		lv_obj_t *icons[] = {vol_icon, hp_icon, play_icon, library_icon, sonixlink_icon, bt_icon, wifi_icon};
+		for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
+			lv_obj_set_size(icons[i], 22, 22);
+			lv_image_set_inner_align(icons[i], LV_IMAGE_ALIGN_CONTAIN);
+		}
+		lv_obj_set_style_text_font(vol_label, &font_ui_20, 0);
+		lv_obj_set_style_text_font(bat_label, &font_ui_20, 0);
+		lv_obj_set_width(container_left, LV_SIZE_CONTENT);
+		lv_obj_set_width(container_right, LV_SIZE_CONTENT);
+	}
+
 	// Clock, centred on the bar and independent of everything around it.
 	clock_label = clocklabel_create(top_bar, &font_ui_24, 24, &font_ui_14, 14);
 	lv_obj_add_style(clock_label, &theme_style_text, 0);
@@ -1108,6 +1150,7 @@ static void tint_apply(void) {
 	tint_active = active;
 
 	if (active) {
+		lv_obj_remove_local_style_prop(top_bar, LV_STYLE_BG_OPA, 0);
 		lv_obj_set_style_bg_color(top_bar, tint_bg, 0);
 		lv_style_set_text_color(&tint_text_style, tint_ink);
 		lv_style_set_image_recolor(&tint_icon_style, tint_ink);
@@ -1117,6 +1160,7 @@ static void tint_apply(void) {
 		lv_style_remove_prop(&tint_text_style, LV_STYLE_TEXT_COLOR);
 		lv_style_remove_prop(&tint_icon_style, LV_STYLE_IMAGE_RECOLOR);
 		lv_style_remove_prop(&tint_icon_style, LV_STYLE_IMAGE_RECOLOR_OPA);
+		apply_bar_bg_opa();
 	}
 	lv_obj_report_style_change(&tint_text_style);
 	lv_obj_report_style_change(&tint_icon_style);
@@ -1163,6 +1207,7 @@ void topbar_set_over_artwork(bool on, bool blur) {
 		// hold the artwork's white until this puts them back.
 		tint_active = true;
 		tint_apply();
+		apply_bar_bg_opa();
 	} else {
 		return;
 	}
@@ -1216,4 +1261,16 @@ void topbar_set_hidden(bool hidden) {
 	} else {
 		lv_obj_set_hidden(top_bar, false);
 	}
+}
+
+bool topbar_get_transparent(void) { return bar_transparent; }
+
+void topbar_set_transparent(bool transparent) {
+	if (bar_transparent == transparent) {
+		return;
+	}
+	bar_transparent = transparent;
+	config_set_bool("screen", "topbar_transparent", transparent);
+	config_save();
+	apply_bar_bg_opa();
 }

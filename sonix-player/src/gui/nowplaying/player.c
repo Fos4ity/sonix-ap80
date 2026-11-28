@@ -27,6 +27,8 @@
 #include "src/gui/shell/toast.h"
 #include "src/gui/shell/topbar.h"
 #include "src/system/device/power.h"
+#include "src/system/device/system.h"
+#include "src/system/input/keymap.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/gearboy/gearboy.h"
 #include "src/system/streaming/radio.h"
@@ -44,6 +46,7 @@
 #include "src/system/library/lyrics.h"
 #include "src/system/device/led.h"
 #include "src/system/playback/playlist.h"
+#include "src/system/streaming/audiobookshelf.h"
 #include "src/system/streaming/podcast.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcastsubs.h"
@@ -52,6 +55,9 @@
 #include "src/system/streaming/qobuzsync.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/tidalsync.h"
+#include "src/system/streaming/ytm.h"
+#include "src/system/streaming/ytmcache.h"
+#include "src/system/streaming/ytmsync.h"
 #include "src/system/core/utils.h"
 #include "src/system/audio/waveform.h"
 #include "src/system/net/wifi.h"
@@ -216,8 +222,10 @@ static int badge_top(void) { return BADGE_INSET + (bar_always ? bar_height : 0);
 
 static lv_obj_t *live_badge;	   // live indicator, top right over the artwork
 static lv_obj_t *qobuz_badge;	   // the Qobuz mark, in the same corner
+static lv_obj_t *ytm_badge;
 static lv_obj_t *tidal_badge;	   // and the Tidal one, over it: only one ever shows
 static lv_obj_t *podcast_badge;	   // and the podcast one, third in the same place
+static lv_obj_t *abs_sync_label;   // the Audiobookshelf status, centred above the artwork
 static bool live_mode;
 static bool live_transport_hidden; // prev/next taken away on a stream
 static bool live_custom_nav;	   // on a station from a list, where they change station
@@ -320,14 +328,64 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 static player_layout_t layout_choice; // the setting, saved in the config
 static bool layout_alt_now;		// and whether the current source can use it
 static bool layout_studio_now;	// likewise for the third arrangement
+static bool layout_compact_now;	// centered smaller square cover
+static bool layout_carousel_now; // centered cover + faded prev/next side covers
 // The shape of the track and the sleeve's colour: up with the alternative
 // layout, and kept when the words are shown over it.
 static bool layout_wave_now;
+
+// Custom art layout widgets (Square, Carousel) — children of cover_panel.
+static lv_obj_t *art_frame;
+static lv_obj_t *carousel_prev_frame;
+static lv_obj_t *carousel_prev_img;
+static lv_obj_t *carousel_prev_note;
+static lv_obj_t *carousel_next_frame;
+static lv_obj_t *carousel_next_img;
+static lv_obj_t *carousel_next_note;
+static cover_image_t carousel_prev_cover;
+static cover_image_t carousel_next_cover;
+static uint32_t carousel_gen;
+
+static void carousel_refresh_sides(void);
+static void apply_custom_art_layout(void);
+
+// Smooth art-only fade-out / fade-in on track switch (~1.2s total).
+#define COVER_FADE_OUT_MS 500
+#define COVER_FADE_IN_MS 700
+static bool cover_fade_pending;
+static bool cover_fade_hide_placeholder;
+static char cover_fade_path[512];
+
+static void cover_opa_anim_cb(void *var, int32_t v) {
+	lv_obj_set_style_image_opa((lv_obj_t *)var, (lv_opa_t)v, 0);
+}
+
+static void cover_fade_in(lv_obj_t *obj) {
+	if (!obj) {
+		return;
+	}
+	lv_anim_delete(obj, cover_opa_anim_cb);
+	lv_obj_set_style_image_opa(obj, LV_OPA_TRANSP, 0);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, obj);
+	lv_anim_set_exec_cb(&a, cover_opa_anim_cb);
+	lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
+	lv_anim_set_duration(&a, COVER_FADE_IN_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+	lv_anim_start(&a);
+}
 
 static uint32_t album_tone; // the sleeve's colour, 0 when there is no sleeve
 // The setting that has the Standard and Studio arrangements wear the sleeve's
 // colour as their accent too, as Waveform always does.
 static bool cover_accent;
+static player_backdrop_mode_t backdrop_mode = PLAYER_BACKDROP_BLUR;
+static int art_radius = 14;
+static player_art_border_t art_border = PLAYER_ART_BORDER_NONE;
+static bool show_format_badge = true;
+static bool show_queue_pos = true;
+static void apply_player_visual_style(void);
 
 static lv_obj_t *song_text_obj; // the title and artist, wherever they live now
 static lv_obj_t *song_side_obj; // the star and the format, likewise
@@ -479,6 +537,9 @@ static void apply_live_mode(bool live) {
 	}
 	// The marks share one corner and can never go there together: a live
 	// stream does not come from Qobuz.
+	if (ytm_badge && live) {
+		lv_obj_set_hidden(ytm_badge, true);
+	}
 	if (tidal_badge && live) {
 		lv_obj_set_hidden(tidal_badge, true);
 	}
@@ -498,6 +559,16 @@ static void apply_live_mode(bool live) {
 	}
 }
 
+// The pair of jump sizes the hold gestures use, from what is playing: a book
+// and a podcast each have their own setting, everything else the keymap's.
+// Shared by apply_audiobook_mode() and player_apply_seek_steps() so the two
+// cannot drift apart.
+static void seek_steps_for(bool book, bool podcast, int *back, int *forward) {
+	int music = keymap_seek_step();
+	*back = book || podcast ? (podcast && !book ? podcast_skip_back() : audiobook_skip_back()) : music;
+	*forward = book || podcast ? (podcast && !book ? podcast_skip_forward() : audiobook_skip_forward()) : music;
+}
+
 // Dresses the player for a book or for a track. Cheap and idempotent, like
 // apply_live_mode(): called from every now-playing refresh and from the poll,
 // and does nothing at all unless the answer changed.
@@ -515,8 +586,12 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	// podcast has no chapters, is not a single file, and sits in a real queue
 	// of episodes. Chapters and the book icon stay with books.
 	bool skips = book || podcast;
-	int back = podcast && !book ? podcast_skip_back() : audiobook_skip_back();
-	int forward = podcast && !book ? podcast_skip_forward() : audiobook_skip_forward();
+	int back;
+	int forward;
+	seek_steps_for(book, podcast, &back, &forward);
+	// Pushed before the early return: a changed skip setting has to reach the
+	// input thread on the next poll even when the mode itself did not change.
+	input_set_seek_steps(back, forward);
 
 	if (audiobook_mode_valid && book == audiobook_mode && podcast == podcast_mode &&
 		chapters == audiobook_has_chapters && back == audiobook_skip_shown_back &&
@@ -594,6 +669,16 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 		const lv_image_dsc_t *mark = book ? &icon_book_headphones : podcast ? &icon_podcast_cover : &icon_music_note;
 		lv_image_set_src(cover_placeholder_icon, mark);
 	}
+}
+
+// The same pair again, from the mode the player is in now. The settings page
+// calls this after changing a skip or seek setting, so the hold gestures use
+// the new value at once rather than at the next poll.
+void player_apply_seek_steps(void) {
+	int back;
+	int forward;
+	seek_steps_for(audiobook_mode, podcast_mode, &back, &forward);
+	input_set_seek_steps(back, forward);
 }
 
 // ---------------------------------------------------------------------------
@@ -701,6 +786,29 @@ static sleeptimer_kind_t sleeptimer_kind_playing(void) {
 	return SLEEPTIMER_MUSIC;
 }
 
+static void sync_sleep_timer(bool playing) {
+	if (!sleep_timer) {
+		return;
+	}
+	// The nightly window can open while music or a book is already playing.
+	// Keep the slow tick alive for the automatic option even before a stretch is
+	// armed, but not for a source the option can never arm (or without a clock).
+	if (sleeptimer_tick_needed(playing)) {
+		lv_timer_resume(sleep_timer);
+	} else {
+		lv_timer_pause(sleep_timer);
+	}
+}
+
+void player_sleep_timer_sync(void) {
+	// Settings and the clock change outside the playback-status path, so ask
+	// about the window again before deciding on the tick. Without this, turning
+	// the switch on during a track arms nothing until the next status change,
+	// and the paused tick never gets the chance to run at all.
+	sleeptimer_check_auto();
+	sync_sleep_timer(audio_get_status() == AUDIO_STATUS_PLAYING);
+}
+
 static void apply_playback_status(audio_status_t status) {
 	bool playing = (status == AUDIO_STATUS_PLAYING);
 
@@ -749,13 +857,7 @@ static void apply_playback_status(audio_status_t status) {
 	// told without being told twice. It is also the one place that knows what
 	// is playing well enough to say which of the three it belongs to.
 	sleeptimer_note_playing(playing ? sleeptimer_kind_playing() : SLEEPTIMER_COUNT);
-	if (sleep_timer) {
-		if (sleeptimer_any_running()) {
-			lv_timer_resume(sleep_timer);
-		} else {
-			lv_timer_pause(sleep_timer);
-		}
-	}
+	sync_sleep_timer(playing);
 }
 
 // "3/24": which track of the queue is playing.
@@ -1228,7 +1330,7 @@ static bool playing_local_file(const device_state_t *state) {
 		return false;
 	}
 	const char *f = state->current_file;
-	return !qobuzcache_owns(f) && !tidalcache_owns(f) && !podcastcache_is_episode(f) && !dlna_owns_path(f) &&
+	return !qobuzcache_owns(f) && !tidalcache_owns(f) && !ytmcache_owns(f) && !podcastcache_is_episode(f) && !dlna_owns_path(f) &&
 		   !dlna_owns_playback();
 }
 
@@ -1369,6 +1471,22 @@ static int32_t lyrics_progress; // 0 the sleeve, LYRICS_FULL the words
 // A line tapped: where it plays from, and until when the column waits for the
 // player to get there rather than follow the position from before the jump.
 static int32_t lyrics_tap_ms = -1;
+// Lyrics text size and per-track timing, after mr-f0xx's TempoTec V1 fork:
+// the size is one setting for every track, the timing a correction kept for
+// each track in the library (positive shows the words sooner).
+static int lyrics_offset_ms;
+static int lyrics_text_size = -1; // index into lyrics_fonts(); read on first use
+#define LYRICS_SIZES 4
+static const lv_font_t *lyrics_font(void) {
+	static const lv_font_t *const fonts[LYRICS_SIZES] = {&font_ui_22, &font_ui_26, &font_ui_28, &font_ui_32};
+	if (lyrics_text_size < 0) {
+		lyrics_text_size = (int)config_get_int("lyrics", "text_size", 1);
+	}
+	if (lyrics_text_size < 0 || lyrics_text_size >= LYRICS_SIZES) {
+		lyrics_text_size = 1;
+	}
+	return fonts[lyrics_text_size];
+}
 static uint32_t lyrics_tap_until;
 #define LYRICS_TAP_WAIT_MS 2000
 static int lyrics_pane_x;		// where the page rests
@@ -1471,7 +1589,7 @@ static void lyrics_fill(void) {
 		lv_label_set_long_mode(line, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(line, lv_pct(100));
 		lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_set_style_text_font(line, &font_ui_26, 0);
+		lv_obj_set_style_text_font(line, lyrics_font(), 0);
 		lv_obj_set_style_text_opa(line, lyrics_cur.synced ? LYRICS_DIM_OPA : LV_OPA_COVER, 0);
 		lv_obj_set_event_bubble(line, true);
 		lv_obj_set_clickable(line, false);
@@ -1484,6 +1602,7 @@ typedef struct {
 	char title[256];
 	lyrics_t lyrics;
 	bool found;
+	int offset_ms;
 } lyrics_job_t;
 
 static void lyrics_settle(void);
@@ -1494,6 +1613,7 @@ static void lyrics_arrived(void *user) {
 		lyrics_free(&lyrics_cur);
 		lyrics_cur = job->lyrics; // handed over, found or empty
 		lyrics_loaded = true;
+		lyrics_offset_ms = job->offset_ms;
 		lyrics_fill();
 		lyrics_settle();
 	} else {
@@ -1505,6 +1625,9 @@ static void lyrics_arrived(void *user) {
 static void *lyrics_worker(void *arg) {
 	lyrics_job_t *job = arg;
 	job->found = lyrics_load(job->path, job->title, &job->lyrics);
+	if (job->found && job->lyrics.synced) {
+		job->offset_ms = library_lyrics_offset(job->path);
+	}
 	if (!gui_post(lyrics_arrived, job)) {
 		lyrics_free(&job->lyrics);
 		free(job);
@@ -1546,6 +1669,7 @@ static void lyrics_request(const device_state_t *state) {
 	snprintf(lyrics_path, sizeof(lyrics_path), "%s", state->current_file);
 	lyrics_free(&lyrics_cur);
 	lyrics_loaded = false;
+	lyrics_offset_ms = 0;
 	lyrics_generation++;
 	lyrics_fill();
 
@@ -1626,7 +1750,7 @@ static void lyrics_follow(double seconds) {
 		}
 		lyrics_tap_ms = -1;
 	}
-	int line = lyrics_line_at(&lyrics_cur, ms);
+	int line = lyrics_line_at(&lyrics_cur, ms + lyrics_offset_ms);
 	if (line != lyrics_lit) {
 		lyrics_paint_line(lyrics_lit, false);
 		lyrics_lit = line;
@@ -1756,7 +1880,10 @@ static void lyrics_star_to_head(bool up) {
 #define LYRICS_FIND_BTN 56
 static lv_obj_t *lyrics_find_btn;
 static lv_obj_t *lyrics_find_icon;
+static lv_obj_t *lyrics_opts_btn; // "Aa": text size and timing, beside it
+static lv_obj_t *lyrics_opts_icon;
 static lv_obj_t *lyrics_find_narrowed; // the names' column, made room in
+#define LYRICS_ROOM (2 * (LYRICS_FIND_BTN + LYRICS_FIND_BTN))
 
 // The names at the top give up the button's width on both sides, so a long
 // title stays centred and stops short of it.
@@ -1766,11 +1893,11 @@ static void lyrics_find_make_room(lv_obj_t *col) {
 	}
 	if (lyrics_find_narrowed) {
 		int32_t w = lv_obj_get_style_width(lyrics_find_narrowed, 0);
-		lv_obj_set_width(lyrics_find_narrowed, w + 2 * LYRICS_FIND_BTN);
+		lv_obj_set_width(lyrics_find_narrowed, w + LYRICS_ROOM);
 	}
 	if (col) {
 		int32_t w = lv_obj_get_style_width(col, 0);
-		lv_obj_set_width(col, w - 2 * LYRICS_FIND_BTN);
+		lv_obj_set_width(col, w - LYRICS_ROOM);
 	}
 	lyrics_find_narrowed = col;
 }
@@ -1782,6 +1909,9 @@ static void lyrics_find_sync(bool full) {
 	bool show = full && lyrics_now;
 	if (!show) {
 		lv_obj_set_hidden(lyrics_find_btn, true);
+		if (lyrics_opts_btn) {
+			lv_obj_set_hidden(lyrics_opts_btn, true);
+		}
 		lyrics_find_make_room(NULL);
 		return;
 	}
@@ -1793,12 +1923,20 @@ static void lyrics_find_sync(bool full) {
 		beside = lv_obj_get_width(fav_btn_obj);
 	}
 	lv_obj_set_pos(lyrics_find_btn, width - STUDIO_MARGIN - beside - LYRICS_FIND_BTN, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
+	if (lyrics_opts_btn) {
+		lv_obj_set_pos(lyrics_opts_btn, width - STUDIO_MARGIN - beside - 2 * LYRICS_FIND_BTN, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
+	}
 	lyrics_find_make_room(layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
 	// The ink of the names beside it: white over the blurred sleeve, the
 	// theme's own over the page's background.
 	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
 	lv_obj_set_hidden(lyrics_find_btn, false);
 	lv_obj_move_foreground(lyrics_find_btn);
+	if (lyrics_opts_btn) {
+		lv_obj_set_style_image_recolor(lyrics_opts_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
+		lv_obj_set_hidden(lyrics_opts_btn, false);
+		lv_obj_move_foreground(lyrics_opts_btn);
+	}
 }
 
 // Everything the swipe moves, at `progress` of the way from the sleeve (0)
@@ -2354,6 +2492,8 @@ static void lyrics_tap_cb(lv_event_t *e) {
 			if (ms < 0) {
 				return;
 			}
+			// Where the line is heard, with the track's correction taken off.
+			ms = ms - lyrics_offset_ms < 0 ? 0 : ms - lyrics_offset_ms;
 			device_state_seek((double)ms / 1000.0);
 			// Back to following at once: the finger chose this line.
 			lyrics_user_until = 0;
@@ -2363,6 +2503,77 @@ static void lyrics_tap_cb(lv_event_t *e) {
 			lyrics_tap_until = lv_tick_get() + LYRICS_TAP_WAIT_MS;
 			return;
 		}
+	}
+}
+
+// The "Aa" menu: text size for all lyrics, and for synced ones the timing of
+// this track. A pick reopens the menu, so the words can be nudged a few times
+// in a row while they play.
+static void lyrics_opts_menu(void);
+
+static void lyrics_opts_pick(void *user) {
+	int what = (int)(intptr_t)user;
+	if (what == 1 || what == -1) { // text smaller / larger
+		lyrics_font();
+		int size = lyrics_text_size + what;
+		if (size < 0 || size >= LYRICS_SIZES) {
+			lyrics_opts_menu();
+			return;
+		}
+		lyrics_text_size = size;
+		config_set_int("lyrics", "text_size", size);
+		config_save();
+		lyrics_fill();
+		lyrics_settle();
+		lyrics_opts_menu();
+		return;
+	}
+	device_state_t state;
+	device_state_get(&state);
+	if (!lyrics_cur.synced || strcmp(state.current_file, lyrics_path) != 0) {
+		return;
+	}
+	// The rest carry the step in tenths of a second: words sooner is +.
+	int step = what / 10 * 100;
+	lyrics_offset_ms = what == 0 ? 0 : lyrics_offset_ms + step;
+	if (lyrics_offset_ms > 600000 || lyrics_offset_ms < -600000) {
+		lyrics_offset_ms = lyrics_offset_ms > 0 ? 600000 : -600000;
+	}
+	if (!library_set_lyrics_offset(lyrics_path, lyrics_offset_ms)) {
+		toast_error(tr("lyrics_timing_not_saved")); // still used for this playback
+	}
+	lyrics_tap_ms = -1;
+	lyrics_centred = false;
+	lyrics_follow(state.progress_current_secs);
+	lyrics_opts_menu();
+}
+
+static void lyrics_opts_menu(void) {
+	if (!lyrics_opts_btn || lv_obj_is_hidden(lyrics_opts_btn)) {
+		return;
+	}
+	static char timing[96];
+	snprintf(timing, sizeof(timing), "%s (%+.1f s)", tr("lyrics_timing_reset"), lyrics_offset_ms / 1000.0);
+	popover_item_t items[7];
+	memset(items, 0, sizeof(items));
+	int n = 0;
+	items[n++] = (popover_item_t){.label = "lyrics_text_larger", .action = lyrics_opts_pick, .user = (void *)(intptr_t)1};
+	items[n++] = (popover_item_t){.label = "lyrics_text_smaller", .action = lyrics_opts_pick, .user = (void *)(intptr_t)-1};
+	if (lyrics_cur.synced) {
+		// Tags, not raw strings, so the language files can say them.
+		items[n++] = (popover_item_t){.label = "lyrics_sooner_05", .action = lyrics_opts_pick, .user = (void *)(intptr_t)50};
+		items[n++] = (popover_item_t){.label = "lyrics_sooner_01", .action = lyrics_opts_pick, .user = (void *)(intptr_t)10};
+		items[n++] = (popover_item_t){.label = "lyrics_later_01", .action = lyrics_opts_pick, .user = (void *)(intptr_t)-10};
+		items[n++] = (popover_item_t){.label = "lyrics_later_05", .action = lyrics_opts_pick, .user = (void *)(intptr_t)-50};
+		items[n++] = (popover_item_t){.label = timing, .action = lyrics_opts_pick, .user = (void *)(intptr_t)0};
+	}
+	popover_show(lyrics_opts_btn, items, n);
+}
+
+static void lyrics_opts_cb(lv_event_t *e) {
+	(void)e;
+	if (lyrics_now) {
+		lyrics_opts_menu();
 	}
 }
 
@@ -2449,6 +2660,20 @@ static void lyrics_build(void) {
 	lv_obj_add_style(lyrics_find_icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(lyrics_find_icon, LV_OPA_COVER, 0);
 	lv_obj_center(lyrics_find_icon);
+
+	lyrics_opts_btn = lv_btn_create(player_screen);
+	lv_obj_set_ignore_layout(lyrics_opts_btn, true);
+	lv_obj_set_size(lyrics_opts_btn, LYRICS_FIND_BTN, LYRICS_FIND_BTN);
+	lv_obj_set_style_bg_opa(lyrics_opts_btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_width(lyrics_opts_btn, 0, 0);
+	lv_obj_set_style_border_width(lyrics_opts_btn, 0, 0);
+	lv_obj_add_event_cb(lyrics_opts_btn, lyrics_opts_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(lyrics_opts_btn, true);
+	lyrics_opts_icon = lv_image_create(lyrics_opts_btn);
+	lv_image_set_src(lyrics_opts_icon, &icon_ebook_font);
+	lv_obj_add_style(lyrics_opts_icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(lyrics_opts_icon, LV_OPA_COVER, 0);
+	lv_obj_center(lyrics_opts_icon);
 
 	// The sleeve is where the page is pulled in from.
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESSED, (void *)(uintptr_t) true);
@@ -2612,7 +2837,7 @@ static int studio_cover_geometry(int *top_out) {
 // `parent` of NULL leaves them where they are and only re-places them, which
 // is what studio_place() wants on a relayout.
 static void studio_badges_move(lv_obj_t *parent, int y) {
-	lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, podcast_badge};
+	lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, ytm_badge, podcast_badge};
 	for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
 		if (!marks[i]) {
 			continue;
@@ -2784,7 +3009,7 @@ static void studio_take_back(void) {
 		}
 		// The marks go back to the corner of the artwork they share with every
 		// other arrangement.
-		lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, podcast_badge};
+		lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, ytm_badge, podcast_badge};
 		for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
 			if (marks[i]) {
 				lv_obj_set_parent(marks[i], cover_panel);
@@ -2884,6 +3109,159 @@ static void studio_put(void) {
 	studio_refresh_cover();
 }
 
+typedef struct {
+	uint32_t gen;
+	char prev_path[PATH_MAX];
+	char next_path[PATH_MAX];
+	cover_image_t prev_img;
+	cover_image_t next_img;
+} carousel_job_t;
+
+static void carousel_job_done(void *user) {
+	carousel_job_t *job = user;
+	if (job->gen != carousel_gen) {
+		cover_free(&job->prev_img);
+		cover_free(&job->next_img);
+		free(job);
+		return;
+	}
+	if (carousel_prev_img) {
+		lv_image_set_src(carousel_prev_img, NULL);
+	}
+	if (carousel_next_img) {
+		lv_image_set_src(carousel_next_img, NULL);
+	}
+	cover_free(&carousel_prev_cover);
+	cover_free(&carousel_next_cover);
+	carousel_prev_cover = job->prev_img;
+	carousel_next_cover = job->next_img;
+
+	if (carousel_prev_img && carousel_prev_note) {
+		if (carousel_prev_cover.pixels) {
+			lv_image_set_src(carousel_prev_img, &carousel_prev_cover.dsc);
+			lv_obj_set_hidden(carousel_prev_img, false);
+			lv_obj_set_hidden(carousel_prev_note, true);
+			cover_fade_in(carousel_prev_img);
+		} else {
+			lv_obj_set_hidden(carousel_prev_img, true);
+			lv_obj_set_hidden(carousel_prev_note, false);
+		}
+	}
+	if (carousel_next_img && carousel_next_note) {
+		if (carousel_next_cover.pixels) {
+			lv_image_set_src(carousel_next_img, &carousel_next_cover.dsc);
+			lv_obj_set_hidden(carousel_next_img, false);
+			lv_obj_set_hidden(carousel_next_note, true);
+			cover_fade_in(carousel_next_img);
+		} else {
+			lv_obj_set_hidden(carousel_next_img, true);
+			lv_obj_set_hidden(carousel_next_note, false);
+		}
+	}
+	free(job);
+}
+
+static void *carousel_worker(void *arg) {
+	carousel_job_t *job = arg;
+	thread_be_low_priority("carousel");
+	if (job->prev_path[0]) {
+		cover_load_for_file(job->prev_path, 200, 200, COVER_FIT_COVER, &job->prev_img);
+	}
+	if (job->next_path[0]) {
+		cover_load_for_file(job->next_path, 200, 200, COVER_FIT_COVER, &job->next_img);
+	}
+	while (!gui_post(carousel_job_done, job)) {
+		usleep(50 * 1000);
+	}
+	return NULL;
+}
+
+static void carousel_refresh_sides(void) {
+	if (!layout_carousel_now || !carousel_prev_frame || !carousel_next_frame) {
+		return;
+	}
+	carousel_gen++;
+	int n = playlist_count();
+	int idx = playlist_current_index();
+
+	carousel_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	job->gen = carousel_gen;
+	if (n > 1 && idx >= 0) {
+		int prev_idx = (idx - 1 + n) % n;
+		int next_idx = (idx + 1) % n;
+		playlist_path_at(prev_idx, job->prev_path, sizeof(job->prev_path));
+		playlist_path_at(next_idx, job->next_path, sizeof(job->next_path));
+	}
+
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, carousel_worker, job) != 0) {
+		free(job);
+		return;
+	}
+	pthread_detach(thread);
+}
+
+static void apply_custom_art_layout(void) {
+	if (!cover_panel || !cover_img || !art_frame) {
+		return;
+	}
+	bool custom = layout_compact_now || layout_carousel_now;
+
+	// Restore default full-bleed cover_panel state first.
+	lv_obj_set_hidden(art_frame, true);
+	lv_obj_set_hidden(carousel_prev_frame, true);
+	lv_obj_set_hidden(carousel_next_frame, true);
+
+	if (!custom) {
+		lv_obj_set_style_bg_opa(cover_panel, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(cover_panel, theme()->cover_bg, 0);
+		lv_obj_set_parent(cover_img, cover_panel);
+		lv_image_set_scale(cover_img, LV_SCALE_NONE);
+		lv_image_set_rotation(cover_img, 0);
+		lv_obj_center(cover_img);
+		if (cover_placeholder_icon) {
+			lv_obj_set_parent(cover_placeholder_icon, cover_panel);
+			lv_obj_center(cover_placeholder_icon);
+		}
+		return;
+	}
+
+	// Transparent cover_panel so the themed dark screen + wallpaper shows behind it.
+	lv_obj_set_style_bg_opa(cover_panel, LV_OPA_TRANSP, 0);
+
+	int box = layout_carousel_now ? 280 : 300;
+	int top_y = layout_carousel_now ? 116 : 106;
+	lv_obj_set_size(art_frame, box, box);
+	lv_obj_align(art_frame, LV_ALIGN_TOP_MID, 0, top_y);
+	lv_obj_set_style_bg_opa(art_frame, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_radius(art_frame, art_radius, 0);
+	lv_obj_set_hidden(art_frame, false);
+
+	lv_obj_set_parent(cover_img, art_frame);
+	int border_px = (art_border == PLAYER_ART_BORDER_ACCENT) ? 2 : (art_border == PLAYER_ART_BORDER_THEME ? 1 : 0);
+	int inner_box = box - 2 * border_px;
+	uint32_t scale = cover_box_w > 0 ? (uint32_t)((inner_box * 256 + cover_box_w / 2) / cover_box_w) : LV_SCALE_NONE;
+	lv_image_set_scale(cover_img, scale);
+	lv_image_set_rotation(cover_img, 0);
+	lv_obj_center(cover_img);
+	if (cover_placeholder_icon) {
+		lv_obj_set_parent(cover_placeholder_icon, art_frame);
+		lv_obj_center(cover_placeholder_icon);
+	}
+
+	if (layout_carousel_now) {
+		lv_obj_set_style_bg_color(carousel_prev_frame, theme()->surface, 0);
+		lv_obj_set_style_bg_color(carousel_next_frame, theme()->surface, 0);
+		lv_obj_set_hidden(carousel_prev_frame, false);
+		lv_obj_set_hidden(carousel_next_frame, false);
+		lv_obj_move_foreground(art_frame);
+		carousel_refresh_sides();
+	}
+}
+
 // Moves the pieces between the two arrangements.
 //
 // Reparenting and not rebuilding: the title label carries its scrolling, the
@@ -2964,7 +3342,7 @@ static void apply_layout(void) {
 			lv_obj_move_to_index(fav_btn_obj, 0);
 		}
 		if (format_label) {
-			lv_obj_set_hidden(format_label, false);
+			lv_obj_set_hidden(format_label, !show_format_badge);
 		}
 		if (song_side_obj) {
 			lv_obj_set_hidden(song_side_obj, false);
@@ -3003,6 +3381,7 @@ static void apply_layout(void) {
 	} else {
 		lyrics_layout(); // studio_put() places the page itself
 	}
+	apply_custom_art_layout();
 	align_title_with_star(); // the title may have just left its row, or come back to it
 
 	paint_alt_tint();
@@ -3023,17 +3402,22 @@ static void update_layout(const device_state_t *state) {
 	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
-	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
-	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
-	bool alt = wave;
+	bool studio = false;
+	bool wave = false;
+	bool alt = false;
+	bool compact = layout_choice == PLAYER_LAYOUT_COMPACT;
+	bool carousel = layout_choice == PLAYER_LAYOUT_CAROUSEL;
 
-	if (studio == layout_studio_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
-		alt_title_pill) {
+	if (studio == layout_studio_now && alt == layout_alt_now && wave == layout_wave_now &&
+		compact == layout_compact_now && carousel == layout_carousel_now &&
+		lyrics == lyrics_allowed && alt_title_pill) {
 		return;
 	}
 	layout_studio_now = studio;
 	layout_alt_now = alt;
 	layout_wave_now = wave;
+	layout_compact_now = compact;
+	layout_carousel_now = carousel;
 	lyrics_allowed = lyrics;
 	// Up only with words for this very file; while they are still being read,
 	// as they were, so a track change does not take the page down and up again.
@@ -3277,8 +3661,8 @@ static void reload_cover(const char *filepath) {
 		studio_refresh_cover();
 	}
 
-	// Backdrop gone: the chrome goes back to following the theme.
-	set_over_cover(false);
+	// Backdrop gone: the chrome goes back to following the theme (unless Pitch Black).
+	set_over_cover(backdrop_mode == PLAYER_BACKDROP_BLACK);
 	album_tone = 0;
 	paint_alt_tint();
 
@@ -3323,6 +3707,63 @@ static void reload_cover(const char *filepath) {
 // and only an answer that differs from what is on screen costs anything. When
 // it does differ the old cover stays up for the one poll that takes, which
 // still reads better than a placeholder in the gap.
+static void cover_fade_out_done_cb(lv_anim_t *a) {
+	(void)a;
+	if (!cover_fade_pending) {
+		return;
+	}
+	cover_fade_pending = false;
+	cover_fade_hide_placeholder = true;
+	reload_cover(cover_fade_path);
+	if (cover_placeholder_icon && cover_request_outstanding) {
+		lv_obj_set_hidden(cover_placeholder_icon, true);
+	}
+}
+
+static void reload_cover_with_fade(const char *filepath) {
+	if (!cover_img || !current_cover.pixels || !sheet_open ||
+		lv_obj_is_hidden(cover_img)) {
+		cover_fade_pending = false;
+		cover_fade_hide_placeholder = false;
+		reload_cover(filepath);
+		return;
+	}
+	snprintf(cover_fade_path, sizeof(cover_fade_path), "%s", filepath ? filepath : "");
+	cover_fade_pending = true;
+	lv_anim_delete(cover_img, cover_opa_anim_cb);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, cover_img);
+	lv_anim_set_exec_cb(&a, cover_opa_anim_cb);
+	lv_anim_set_values(&a, lv_obj_get_style_image_opa(cover_img, 0), LV_OPA_TRANSP);
+	lv_anim_set_duration(&a, COVER_FADE_OUT_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+	lv_anim_set_completed_cb(&a, cover_fade_out_done_cb);
+	lv_anim_start(&a);
+}
+
+static void cover_same_pulse_done_cb(lv_anim_t *a) {
+	(void)a;
+	cover_fade_in(cover_img);
+}
+
+static void cover_pulse_same_art(void) {
+	if (!cover_img || !current_cover.pixels || !sheet_open ||
+		lv_obj_is_hidden(cover_img)) {
+		return;
+	}
+	lv_anim_delete(cover_img, cover_opa_anim_cb);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, cover_img);
+	lv_anim_set_exec_cb(&a, cover_opa_anim_cb);
+	lv_anim_set_values(&a, lv_obj_get_style_image_opa(cover_img, 0), LV_OPA_TRANSP);
+	lv_anim_set_duration(&a, COVER_FADE_OUT_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+	lv_anim_set_completed_cb(&a, cover_same_pulse_done_cb);
+	lv_anim_start(&a);
+}
+
 static void refresh_cover(const char *filepath) {
 	if (!cover_img)
 		return;
@@ -3339,7 +3780,7 @@ static void refresh_cover(const char *filepath) {
 
 	cover_id_state = COVER_ID_IDLE;
 	cover_incoming_id = 0;
-	reload_cover(filepath);
+	reload_cover_with_fade(filepath);
 }
 
 // The answer to whichever question was asked, picked up on the progress poll.
@@ -3362,16 +3803,17 @@ static void apply_cover_id_result(void) {
 
 	cover_id_state = COVER_ID_IDLE;
 
-	// The same picture: the cover, the backdrop, the sleeve colour and the
-	// chrome all stay exactly as they are. This is the whole point.
+	// The same picture: keep the decoded pixels, and give a quick art-only
+	// fade-out/fade-in pulse so the track switch still feels tactile.
 	if (id != 0 && id == cover_shown_id) {
+		cover_pulse_same_art();
 		return;
 	}
 
 	// Different, and its id is already known: the decode does not have to be
 	// asked what it produced.
 	cover_incoming_id = id;
-	reload_cover(cover_shown_path);
+	reload_cover_with_fade(cover_shown_path);
 }
 
 // Picks up the worker's finished artwork, if any. Runs on the UI thread from
@@ -3410,16 +3852,24 @@ static void apply_cover_result(void) {
 		lv_obj_set_size(cover_img, current_cover.dsc.header.w, current_cover.dsc.header.h);
 		lv_obj_center(cover_img);
 
+		cover_fade_hide_placeholder = false;
 		cover_show(true);
+		if (sheet_open) {
+			cover_fade_in(cover_img);
+		} else {
+			lv_obj_set_style_image_opa(cover_img, LV_OPA_COVER, 0);
+		}
 
 		if (new_backdrop.pixels) {
 			current_backdrop = new_backdrop;
 			current_backdrop.dsc.data = current_backdrop.pixels;
-			lv_obj_set_style_bg_image_src(player_menu, &current_backdrop.dsc, 0);
+			if (backdrop_mode == PLAYER_BACKDROP_BLUR) {
+				lv_obj_set_style_bg_image_src(player_menu, &current_backdrop.dsc, 0);
+			}
 		}
 
-		// The dark backdrop is up: light chrome, in both themes.
-		set_over_cover(true);
+		// The dark backdrop is up: light chrome, in both themes (unless Theme Solid).
+		set_over_cover(backdrop_mode != PLAYER_BACKDROP_THEME);
 
 		// And the sleeve's own colour, which is what the alternative layout is
 		// drawn in: the one an album's page is painted in (cover_page_tone),
@@ -3446,6 +3896,10 @@ static void apply_cover_result(void) {
 	if (!has_cover) {
 		cover_shown_id = 0; // nothing to compare the next track against
 		lyrics_bg_forget(); // no picture, nothing to blur
+		if (cover_fade_hide_placeholder) {
+			cover_fade_hide_placeholder = false;
+			cover_show(false);
+		}
 	}
 	bar_over_player_update();
 	if (lyrics_progress > 0) {
@@ -3500,12 +3954,21 @@ static void player_refresh_theme(void) {
 	if (!cover_panel)
 		return;
 
+	static bool prev_dark = true;
+	static uint32_t prev_bg = 0;
+	lv_color_t bg = theme()->screen_bg;
+	uint32_t cur_bg = ((uint32_t)bg.red << 16) | ((uint32_t)bg.green << 8) | bg.blue;
+	bool palette_changed = (prev_dark != theme()->dark) || (prev_bg != cur_bg);
+	prev_dark = theme()->dark;
+	prev_bg = cur_bg;
+
 	if (studio_box) {
 		lv_obj_set_style_bg_color(studio_box, theme()->screen_bg, 0);
 	}
 
 	lv_obj_set_style_bg_color(cover_panel, theme()->cover_bg, 0);
 	lv_obj_set_style_image_recolor(cover_placeholder_icon, theme()->text_secondary, 0);
+	apply_custom_art_layout();
 	// The backdrop over a loaded cover is always the dark treatment -- same
 	// look in both themes; only the no-cover panel follows the theme.
 	cover_set_backdrop_light(false);
@@ -3514,10 +3977,13 @@ static void player_refresh_theme(void) {
 	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
 	update_repeat_button();
 	update_speed_button();
+	apply_player_visual_style();
 
-	device_state_t state;
-	device_state_get(&state);
-	refresh_cover(state.current_file);
+	if (palette_changed) {
+		device_state_t state;
+		device_state_get(&state);
+		refresh_cover(state.current_file);
+	}
 	if (lyrics_pane) {
 		lyrics_look(lyrics_look_on); // the words in the new theme's colours
 	}
@@ -3537,6 +4003,7 @@ static void refresh_now_playing(void) {
 	medialist_notify_now_playing();
 	browser_notify_now_playing();
 	trackmenu_notify_now_playing();
+	carousel_refresh_sides();
 
 	// Wind the progress display back to the start straight away, so the bar
 	// never sits at the previous track's position while the new one loads.
@@ -3625,6 +4092,7 @@ static void fav_refresh_async(void *user) {
 
 static void qobuz_favorites_changed(void) { gui_post(fav_refresh_async, NULL); }
 static void tidal_favorites_changed(void) { gui_post(fav_refresh_async, NULL); }
+static void ytm_favorites_changed(void) { gui_post(fav_refresh_async, NULL); }
 
 // The Qobuz id of the loaded track, 0 when what is playing does not come from
 // Qobuz. This is the question that splits the star and "add to playlist" in
@@ -3684,6 +4152,12 @@ bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out) {
 // service": the two caches live in different directories, so a path can answer
 // yes to at most one, which makes it impossible by construction for the player
 // to believe a track comes from both.
+static long current_ytm_track(void) {
+	device_state_t state;
+	device_state_get(&state);
+	return state.current_file[0] ? ytmcache_track_id(state.current_file) : 0;
+}
+
 static long current_tidal_track(void) {
 	device_state_t state;
 	device_state_get(&state);
@@ -3703,7 +4177,16 @@ static void update_qobuz_badge(void) {
 	// have overlapped.
 	bool from_qobuz = !live_mode && current_qobuz_track() != 0;
 	bool from_tidal = !live_mode && !from_qobuz && current_tidal_track() != 0;
-	bool from_podcast = !live_mode && !from_qobuz && !from_tidal && current_podcast_episode();
+	bool from_ytm = !live_mode && !from_qobuz && !from_tidal && current_ytm_track() != 0;
+	bool from_podcast = !live_mode && !from_qobuz && !from_tidal && !from_ytm && current_podcast_episode();
+	if (ytm_badge) {
+		if (from_ytm) {
+			lv_obj_set_hidden(ytm_badge, false);
+			lv_obj_move_foreground(ytm_badge);
+		} else {
+			lv_obj_set_hidden(ytm_badge, true);
+		}
+	}
 
 	if (qobuz_badge) {
 		if (from_qobuz) {
@@ -3745,6 +4228,7 @@ static void update_fav_button(void) {
 	bool starred = false;
 	long qobuz_id = 0;
 	long tidal_id = 0;
+	long ytm_id = 0;
 	long long feed_id = 0;
 	if (radio_current_station(&station)) {
 		starred = radio_fav_contains(station.uuid);
@@ -3763,6 +4247,11 @@ static void update_fav_button(void) {
 	} else if ((tidal_id = current_tidal_track()) > 0) {
 		starred = tidalsync_is_favorite(tidal_id);
 		tidalsync_favorites_refresh(tidal_favorites_changed);
+	} else if ((ytm_id = current_ytm_track()) > 0) {
+		starred = ytmsync_is_favorite(ytm_id);
+		if (ytm_logged_in()) {
+			ytmsync_favorites_refresh(ytm_favorites_changed);
+		}
 	} else {
 		// device_state, not audio_get_current_file(): the star is drawn from
 		// one source and toggled from another, and when the two disagreed the
@@ -3816,6 +4305,12 @@ static void tidal_fav_done(bool ok, const char *error, void *user) {
 	gui_post(fav_error_async, NULL);
 }
 
+static void ytm_fav_done(bool ok, const char *error, void *user) {
+	(void)user;
+	snprintf(fav_error, sizeof(fav_error), "%s", ok ? "" : (error && error[0] ? error : tr("ytm_favourites_failed")));
+	gui_post(fav_error_async, NULL);
+}
+
 static void fav_btn_event_cb(lv_event_t *e) {
 	(void)e;
 
@@ -3865,6 +4360,19 @@ static void fav_btn_event_cb(lv_event_t *e) {
 	if (tidal_id > 0) {
 		bool want = !tidalsync_is_favorite(tidal_id);
 		tidalsync_favorite_toggle(tidal_id, want, tidal_fav_done, NULL);
+		update_fav_button();
+		return;
+	}
+
+	long ytm_id = ytmcache_track_id(state.current_file);
+	if (ytm_id > 0) {
+		if (!ytm_logged_in()) {
+			snprintf(fav_error, sizeof(fav_error), "%s", tr("ytm_not_signed_in"));
+			gui_post(fav_error_async, NULL);
+			return;
+		}
+		bool want = !ytmsync_is_favorite(ytm_id);
+		ytmsync_favorite_toggle(ytm_id, want, ytm_fav_done, NULL);
 		update_fav_button();
 		return;
 	}
@@ -3970,6 +4478,7 @@ static void update_format_label(const device_state_t *state) {
 		// finished, for the reason just given.
 		struct stat st;
 		if (kbps <= 0 && !qobuzcache_owns(state->current_file) && !tidalcache_owns(state->current_file) &&
+			!ytmcache_owns(state->current_file) &&
 			state->progress_total_secs > 0.5 && stat(state->current_file, &st) == 0 && st.st_size > 0) {
 			kbps = (int)((double)st.st_size * 8.0 / state->progress_total_secs / 1000.0 + 0.5);
 		}
@@ -4076,6 +4585,10 @@ static void update_repeat_button(void) {
 		icon = &icon_shuffle_repeat;
 		color = active;
 		break;
+	case PLAYBACK_MODE_STOP_AFTER:
+		icon = &icon_repeat_stop;
+		color = active;
+		break;
 	case PLAYBACK_MODE_NORMAL:
 	default:
 		icon = &icon_repeat_off;
@@ -4136,6 +4649,24 @@ static void track_end_hook(void) { gui_post(track_end_async, NULL); }
 // Reads the current device state and reconciles the UI against it. This is the
 // single point that keeps the play/pause button and the progress bar from
 // going stale once a track finishes on its own.
+static void update_abs_sync(const device_state_t *state) {
+	if (!abs_sync_label) return;
+	if (state->live || !audiobook_mode || !state->current_file[0]) {
+		(void)audiobookshelf_sync_status(NULL);
+		lv_obj_set_hidden(abs_sync_label, true);
+		return;
+	}
+	audiobookshelf_sync_status_t status = audiobookshelf_sync_status(state->current_file);
+	static const char *keys[] = {
+		"abs_sync_checking", "abs_sync_local", "abs_sync_setup", "abs_sync_linked",
+		"abs_sync_pending", "abs_sync_offline", "abs_sync_sending", "abs_sync_synced",
+		"abs_sync_retry", "abs_sync_other_server", "abs_sync_synced_offline"
+	};
+	const char *value = tr(keys[status]);
+	if (strcmp(lv_label_get_text(abs_sync_label), value) != 0) lv_label_set_text(abs_sync_label, value);
+	lv_obj_set_hidden(abs_sync_label, false);
+}
+
 static void update_progress(void) {
 	// Auto-advance or loop the folder when the track has played through.
 	if (device_state_take_completion()) {
@@ -4209,6 +4740,7 @@ static void update_progress(void) {
 	apply_audiobook_mode(!state.live && audiobook_is_playing(),
 						 !state.live && podcastcache_is_episode(state.current_file));
 	update_format_label(&state); // the rate/bits settle shortly after the start
+	update_abs_sync(&state);
 
 	// The status LED follows playback promptly from here (the battery poll
 	// only comes round once a minute). Only writes when the colour changes.
@@ -4356,12 +4888,55 @@ void player_screen_next(void) {
 
 static void prev_btn_event_cb(lv_event_t *e) {
 	(void)e;
+	if (player_sheet_drag_active()) return;
 	player_screen_prev();
 }
 
 static void next_btn_event_cb(lv_event_t *e) {
 	(void)e;
+	if (player_sheet_drag_active()) return;
 	player_screen_next();
+}
+
+static void cover_double_tap_cb(lv_event_t *e) {
+	static uint32_t last_tap_ms;
+	static bool has_tap;
+
+	if (player_sheet_drag_active() || lyrics_swiped || lyrics_now) {
+		has_tap = false;
+		return;
+	}
+
+	lv_obj_t *target = lv_event_get_target(e);
+	if (target == carousel_prev_frame || target == carousel_next_frame) {
+		has_tap = false;
+		return;
+	}
+
+	uint32_t now = lv_tick_get();
+	if (has_tap && lv_tick_elaps(last_tap_ms) <= 350) {
+		has_tap = false;
+		switch (player_double_tap_get()) {
+		case PLAYER_DOUBLE_TAP_NEXT:
+			player_screen_next();
+			break;
+		case PLAYER_DOUBLE_TAP_PLAY_PAUSE:
+			player_key_play_pause();
+			break;
+		case PLAYER_DOUBLE_TAP_FAVOURITE:
+			if (!audiobook_mode) {
+				fav_btn_event_cb(NULL);
+			}
+			break;
+		case PLAYER_DOUBLE_TAP_OFF:
+		default:
+			break;
+		}
+		return;
+	}
+
+	has_tap = true;
+	last_tap_ms = now;
 }
 
 // --- hardware transport keys ---
@@ -4439,6 +5014,150 @@ void player_key_prev(void) {
 		device_state_seek(0);
 	}
 	update_progress();
+}
+
+// Starts part `index` of the folder book from its beginning, with the book's
+// parts as the ordered queue again, whatever the queue had become. The parts
+// are read afresh rather than remembered, so a book whose files changed on the
+// card is not played from a stale copy. Refreshes the player on success.
+bool player_play_audiobook_part(int index) {
+	int count = audiobook_part_count();
+	if (index < 0 || index >= count) {
+		return false;
+	}
+	// A part change is a chapter jump. A paused book must stay paused, the way
+	// a chapter seek in a single-file book already does; the load below starts
+	// playing, so put it back where it was.
+	bool was_paused = audio_get_status() == AUDIO_STATUS_PAUSED;
+	char **paths = calloc((size_t)count, sizeof(char *));
+	if (!paths) {
+		return false;
+	}
+	int filled = 0;
+	for (int i = 0; i < count; i++) {
+		char path[512];
+		if (!audiobook_part(i, NULL, 0, path, sizeof(path)) || !(paths[filled] = strdup(path))) {
+			break;
+		}
+		filled++;
+	}
+	bool ok = false;
+	if (filled == count) {
+		device_state_play_list_ordered((const char *const *)paths, count, index);
+		ok = true;
+	}
+	for (int i = 0; i < filled; i++) {
+		free(paths[i]);
+	}
+	free(paths);
+	if (ok) {
+		if (was_paused && audio_get_status() == AUDIO_STATUS_PLAYING) {
+			device_state_toggle_play_pause();
+		}
+		player_refresh_now_playing();
+	}
+	return ok;
+}
+
+// The headset's skip while a book is loaded. Next and previous mean chapter
+// (or, for a folder book, part) rather than track; a podcast and everything
+// else keep the plain previous/next, which already covers the radio, DLNA and
+// the music queue.
+void player_key_next_chapter(void) {
+	if (!audiobook_mode || dlna_owns_playback()) {
+		player_key_next();
+		return;
+	}
+
+	// A folder book lists its files as chapters, so parts come first -- the
+	// same order the chapter list itself uses.
+	if (audiobook_part_count() > 1) {
+		if (!player_play_audiobook_part(audiobook_part_current() + 1)) {
+			// The last part: no next file to start, so the press is the
+			// ordinary forward jump, as it is at the last chapter.
+			device_state_t state;
+			device_state_get(&state);
+			audiobook_seek_by((double)audiobook_skip_forward(), &state);
+		}
+		update_progress();
+		return;
+	}
+
+	if (audiobook_chapter_count() > 0) {
+		device_state_t state;
+		device_state_get(&state);
+		double start = 0;
+		if (audiobook_chapter(audiobook_chapter_at(state.progress_current_secs) + 1, NULL, 0, &start)) {
+			device_state_seek(start);
+			// Written through: a chapter jump is exactly the moment somebody
+			// puts the player down, as the chapter list knows.
+			audiobook_note_position(start, 0, true);
+		} else {
+			// The last chapter: no chapter to go to, so the press is the
+			// ordinary forward jump.
+			audiobook_seek_by((double)audiobook_skip_forward(), &state);
+		}
+		update_progress();
+		return;
+	}
+
+	player_key_next();
+}
+
+void player_key_prev_chapter(void) {
+	if (!audiobook_mode || dlna_owns_playback()) {
+		player_key_prev();
+		return;
+	}
+
+	if (audiobook_part_count() > 1) {
+		device_state_t state;
+		device_state_get(&state);
+		int current = audiobook_part_current();
+		// Past the first three seconds, prev restarts the part it is in --
+		// the same rule the track keys follow. On the first part there is
+		// nowhere back to go, so it restarts there too.
+		if (current <= 0 || state.progress_current_secs > 3.0) {
+			device_state_seek(0);
+			// Written through, as every other chapter/part move does: a power
+			// cut right after would otherwise resume at the old position.
+			audiobook_note_position(0, 0, true);
+		} else {
+			player_play_audiobook_part(current - 1);
+		}
+		update_progress();
+		return;
+	}
+
+	if (audiobook_chapter_count() > 0) {
+		device_state_t state;
+		device_state_get(&state);
+		int index = audiobook_chapter_at(state.progress_current_secs);
+		double start = 0;
+		if (index >= 0) {
+			audiobook_chapter(index, NULL, 0, &start);
+		}
+		if (state.progress_current_secs - start > 3.0) {
+			// Far enough in: back to this chapter's beginning.
+			device_state_seek(start);
+			audiobook_note_position(start, 0, true);
+		} else {
+			// At (or nearly at) the beginning: the previous chapter, or the
+			// beginning of the book when this is the first.
+			double prev = 0;
+			if (audiobook_chapter(index - 1, NULL, 0, &prev)) {
+				device_state_seek(prev);
+				audiobook_note_position(prev, 0, true);
+			} else {
+				device_state_seek(0);
+				audiobook_note_position(0, 0, true);
+			}
+		}
+		update_progress();
+		return;
+	}
+
+	player_key_prev();
 }
 
 // The book's menu. A book with no chapters still lists them, and says so when
@@ -4620,6 +5339,7 @@ void player_cover_accent_set(bool on) {
 	config_set_bool("screen", "cover_accent", on);
 	config_save();
 	paint_transport_tint();
+	apply_player_visual_style();
 }
 
 void player_layout_set(player_layout_t layout) {
@@ -4638,6 +5358,154 @@ void player_layout_set(player_layout_t layout) {
 	update_layout(&state);
 }
 
+static void apply_player_visual_style(void) {
+	if (art_frame) {
+		lv_obj_set_style_radius(art_frame, art_radius, 0);
+		if (art_border == PLAYER_ART_BORDER_ACCENT) {
+			lv_obj_set_style_border_color(art_frame, chrome_accent(), 0);
+			lv_obj_set_style_border_width(art_frame, 2, 0);
+			lv_obj_set_style_border_opa(art_frame, LV_OPA_COVER, 0);
+		} else if (art_border == PLAYER_ART_BORDER_THEME) {
+			lv_obj_set_style_border_color(art_frame, theme()->text_secondary, 0);
+			lv_obj_set_style_border_width(art_frame, 1, 0);
+			lv_obj_set_style_border_opa(art_frame, LV_OPA_60, 0);
+		} else {
+			lv_obj_set_style_border_width(art_frame, 0, 0);
+		}
+	}
+	if (carousel_prev_frame) {
+		lv_obj_set_style_radius(carousel_prev_frame, art_radius, 0);
+		lv_obj_set_style_border_color(carousel_prev_frame, theme()->text_secondary, 0);
+	}
+	if (carousel_next_frame) {
+		lv_obj_set_style_radius(carousel_next_frame, art_radius, 0);
+		lv_obj_set_style_border_color(carousel_next_frame, theme()->text_secondary, 0);
+	}
+
+	if (player_screen && player_menu) {
+		if (backdrop_mode == PLAYER_BACKDROP_BLACK) {
+			lv_obj_set_style_bg_color(player_screen, lv_color_black(), 0);
+			lv_obj_set_style_bg_image_src(player_screen, NULL, 0);
+			lv_obj_set_style_bg_color(player_menu, lv_color_black(), 0);
+			lv_obj_set_style_bg_opa(player_menu, LV_OPA_COVER, 0);
+			lv_obj_set_style_bg_image_src(player_menu, NULL, 0);
+			set_over_cover(true);
+		} else if (backdrop_mode == PLAYER_BACKDROP_THEME) {
+			lv_obj_set_style_bg_color(player_screen, theme()->screen_bg, 0);
+			lv_obj_set_style_bg_image_src(player_screen, NULL, 0);
+			lv_obj_set_style_bg_color(player_menu, theme()->panel, 0);
+			lv_obj_set_style_bg_opa(player_menu, LV_OPA_COVER, 0);
+			lv_obj_set_style_bg_image_src(player_menu, NULL, 0);
+			set_over_cover(false);
+		} else {
+			lv_obj_remove_local_style_prop(player_screen, LV_STYLE_BG_COLOR, 0);
+			lv_obj_remove_local_style_prop(player_screen, LV_STYLE_BG_IMAGE_SRC, 0);
+			lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_COLOR, 0);
+			lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_OPA, 0);
+			if (current_backdrop.pixels) {
+				lv_obj_set_style_bg_image_src(player_menu, &current_backdrop.dsc, 0);
+				set_over_cover(true);
+			} else {
+				lv_obj_set_style_bg_image_src(player_menu, NULL, 0);
+				set_over_cover(false);
+			}
+		}
+	}
+
+	if (format_label) {
+		lv_obj_set_hidden(format_label, layout_alt_now || !show_format_badge);
+	}
+	if (queue_position_label) {
+		lv_obj_set_hidden(queue_position_label, !show_queue_pos);
+	}
+}
+
+player_backdrop_mode_t player_backdrop_mode_get(void) { return backdrop_mode; }
+
+void player_backdrop_mode_set(player_backdrop_mode_t mode) {
+	if (mode < PLAYER_BACKDROP_BLUR || mode > PLAYER_BACKDROP_BLACK) {
+		mode = PLAYER_BACKDROP_BLUR;
+	}
+	if (backdrop_mode == mode) {
+		return;
+	}
+	backdrop_mode = mode;
+	config_set_int("screen", "player_backdrop_mode", (int)mode);
+	config_save();
+	apply_player_visual_style();
+}
+
+int player_art_radius_get(void) { return art_radius; }
+
+void player_art_radius_set(int px) {
+	if (px != 0 && px != 8 && px != 14 && px != 24) {
+		px = 14;
+	}
+	if (art_radius == px) {
+		return;
+	}
+	art_radius = px;
+	config_set_int("screen", "player_art_radius", px);
+	config_save();
+	apply_player_visual_style();
+}
+
+player_art_border_t player_art_border_get(void) { return art_border; }
+
+void player_art_border_set(player_art_border_t border) {
+	if (border < PLAYER_ART_BORDER_NONE || border > PLAYER_ART_BORDER_ACCENT) {
+		border = PLAYER_ART_BORDER_NONE;
+	}
+	if (art_border == border) {
+		return;
+	}
+	art_border = border;
+	config_set_int("screen", "player_art_border", (int)border);
+	config_save();
+	apply_custom_art_layout();
+	apply_player_visual_style();
+}
+
+bool player_show_format_get(void) { return show_format_badge; }
+
+void player_show_format_set(bool show) {
+	if (show_format_badge == show) {
+		return;
+	}
+	show_format_badge = show;
+	config_set_bool("screen", "player_show_format", show);
+	config_save();
+	apply_player_visual_style();
+}
+
+bool player_show_queue_pos_get(void) { return show_queue_pos; }
+
+void player_show_queue_pos_set(bool show) {
+	if (show_queue_pos == show) {
+		return;
+	}
+	show_queue_pos = show;
+	config_set_bool("screen", "player_show_queue_pos", show);
+	config_save();
+	apply_player_visual_style();
+}
+
+player_double_tap_action_t player_double_tap_get(void) {
+	int v = (int)config_get_int("screen", "player_double_tap", PLAYER_DOUBLE_TAP_NEXT);
+	if (v < PLAYER_DOUBLE_TAP_NEXT || v > PLAYER_DOUBLE_TAP_OFF) {
+		return PLAYER_DOUBLE_TAP_NEXT;
+	}
+	return (player_double_tap_action_t)v;
+}
+
+void player_double_tap_set(player_double_tap_action_t action) {
+	if (action < PLAYER_DOUBLE_TAP_NEXT || action > PLAYER_DOUBLE_TAP_OFF) {
+		action = PLAYER_DOUBLE_TAP_NEXT;
+	}
+	config_set_int("screen", "player_double_tap", (int)action);
+	config_save();
+}
+
 void player_output_unplugged(const char *what) {
 	if (audio_get_status() != AUDIO_STATUS_PLAYING) {
 		return;
@@ -4651,6 +5519,7 @@ void player_output_unplugged(const char *what) {
 // of falling asleep to something is finding it where it was in the morning.
 static void sleep_timer_cb(lv_timer_t *timer) {
 	(void)timer;
+	sleeptimer_check_auto();
 	bool expired = false;
 	for (int i = 0; i < SLEEPTIMER_COUNT; i++) {
 		expired = sleeptimer_expired((sleeptimer_kind_t)i) || expired;
@@ -4808,7 +5677,7 @@ void player_set_statusbar_always(bool on) {
 	// The marks in the artwork's corner, and everything lined up with the
 	// chevron, follow it down or back up.
 	if (!studio_up) {
-		lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, podcast_badge};
+		lv_obj_t *const marks[] = {live_badge, qobuz_badge, tidal_badge, ytm_badge, podcast_badge};
 		for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
 			if (marks[i]) {
 				lv_obj_align(marks[i], LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
@@ -5271,6 +6140,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_shadow_opa(progress_slider, LV_OPA_40, LV_PART_KNOB);
 	lv_obj_set_style_shadow_color(progress_slider, lv_color_black(), LV_PART_KNOB);
 	lv_obj_set_style_shadow_offset_y(progress_slider, 1, LV_PART_KNOB);
+	lv_obj_set_ext_click_area(progress_slider, 30);
 
 	lv_obj_add_event_cb(progress_slider, progress_slider_event_cb, LV_EVENT_ALL, NULL);
 
@@ -5308,6 +6178,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_radius(below_slider_group, 0, 0);
 	lv_obj_set_style_pad_all(below_slider_group, 0, 0);
 	lv_obj_set_scrollable(below_slider_group, false);
+	lv_obj_set_clickable(below_slider_group, false);
 
 	// Elapsed and total time, tucked under the two ends of the bar.
 	elapsed_label = lv_label_create(below_slider_group);
@@ -5454,6 +6325,7 @@ void player_init(gui_config_t *cfg) {
 	cover_panel = lv_obj_create(player_screen);
 	// Dragging the artwork to the right pushes the player back off screen.
 	player_sheet_attach_drag(cover_panel, false);
+	lv_obj_add_event_cb(cover_panel, cover_double_tap_cb, LV_EVENT_CLICKED, NULL);
 	// Studio stretches the panel down over the top of the controls, where the
 	// taller shape of the track can reach: presses there go to the slider.
 	lv_obj_set_adv_hittest(cover_panel, true);
@@ -5494,6 +6366,11 @@ void player_init(gui_config_t *cfg) {
 
 	// Same corner, same size: the marks replace each other instead of sitting
 	// side by side, and update_qobuz_badge() decides which.
+	ytm_badge = lv_image_create(cover_panel);
+	lv_image_set_src(ytm_badge, &icon_ytmusic_badge);
+	lv_obj_align(ytm_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
+	lv_obj_set_hidden(ytm_badge, true);
+
 	tidal_badge = lv_image_create(cover_panel);
 	lv_image_set_src(tidal_badge, &icon_tidal_badge);
 	lv_obj_align(tidal_badge, LV_ALIGN_TOP_RIGHT, -BADGE_INSET, badge_top());
@@ -5573,6 +6450,73 @@ void player_init(gui_config_t *cfg) {
 	cover_img = lv_image_create(cover_panel);
 	lv_obj_center(cover_img);
 	lv_obj_set_hidden(cover_img, true);
+
+	// --- Custom art layout widgets (Square, Carousel, Vinyl) ---
+	art_frame = lv_obj_create(cover_panel);
+	lv_obj_remove_style_all(art_frame);
+	lv_obj_set_size(art_frame, 300, 300);
+	lv_obj_align(art_frame, LV_ALIGN_TOP_MID, 0, 106);
+	lv_obj_set_style_bg_opa(art_frame, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_radius(art_frame, 14, 0);
+	lv_obj_set_style_border_width(art_frame, 0, 0);
+	lv_obj_set_style_clip_corner(art_frame, true, 0);
+	lv_obj_set_scrollable(art_frame, false);
+	lv_obj_set_clickable(art_frame, false);
+	lv_obj_set_hidden(art_frame, true);
+
+	// Carousel left (prev track) faded card
+	carousel_prev_frame = lv_obj_create(cover_panel);
+	lv_obj_remove_style_all(carousel_prev_frame);
+	lv_obj_set_size(carousel_prev_frame, 200, 200);
+	lv_obj_align(carousel_prev_frame, LV_ALIGN_TOP_LEFT, -124, 156);
+	lv_obj_set_style_bg_color(carousel_prev_frame, theme()->surface, 0);
+	lv_obj_set_style_bg_opa(carousel_prev_frame, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(carousel_prev_frame, LV_OPA_40, 0);
+	lv_obj_set_style_radius(carousel_prev_frame, 12, 0);
+	lv_obj_set_style_border_width(carousel_prev_frame, 1, 0);
+	lv_obj_set_style_border_color(carousel_prev_frame, lv_color_make(127, 110, 110), 0);
+	lv_obj_set_style_clip_corner(carousel_prev_frame, true, 0);
+	lv_obj_set_scrollable(carousel_prev_frame, false);
+	lv_obj_set_event_bubble(carousel_prev_frame, true);
+	lv_obj_add_event_cb(carousel_prev_frame, prev_btn_event_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(carousel_prev_frame, true);
+
+	carousel_prev_note = lv_image_create(carousel_prev_frame);
+	lv_image_set_src(carousel_prev_note, &icon_music_note);
+	lv_obj_set_style_image_recolor(carousel_prev_note, theme()->text_secondary, 0);
+	lv_obj_set_style_image_recolor_opa(carousel_prev_note, LV_OPA_COVER, 0);
+	lv_obj_center(carousel_prev_note);
+
+	carousel_prev_img = lv_image_create(carousel_prev_frame);
+	lv_obj_center(carousel_prev_img);
+	lv_obj_set_hidden(carousel_prev_img, true);
+
+	// Carousel right (next track) faded card
+	carousel_next_frame = lv_obj_create(cover_panel);
+	lv_obj_remove_style_all(carousel_next_frame);
+	lv_obj_set_size(carousel_next_frame, 200, 200);
+	lv_obj_align(carousel_next_frame, LV_ALIGN_TOP_RIGHT, 124, 156);
+	lv_obj_set_style_bg_color(carousel_next_frame, theme()->surface, 0);
+	lv_obj_set_style_bg_opa(carousel_next_frame, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(carousel_next_frame, LV_OPA_40, 0);
+	lv_obj_set_style_radius(carousel_next_frame, 12, 0);
+	lv_obj_set_style_border_width(carousel_next_frame, 1, 0);
+	lv_obj_set_style_border_color(carousel_next_frame, lv_color_make(127, 110, 110), 0);
+	lv_obj_set_style_clip_corner(carousel_next_frame, true, 0);
+	lv_obj_set_scrollable(carousel_next_frame, false);
+	lv_obj_set_event_bubble(carousel_next_frame, true);
+	lv_obj_add_event_cb(carousel_next_frame, next_btn_event_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(carousel_next_frame, true);
+
+	carousel_next_note = lv_image_create(carousel_next_frame);
+	lv_image_set_src(carousel_next_note, &icon_music_note);
+	lv_obj_set_style_image_recolor(carousel_next_note, theme()->text_secondary, 0);
+	lv_obj_set_style_image_recolor_opa(carousel_next_note, LV_OPA_COVER, 0);
+	lv_obj_center(carousel_next_note);
+
+	carousel_next_img = lv_image_create(carousel_next_frame);
+	lv_obj_center(carousel_next_img);
+	lv_obj_set_hidden(carousel_next_img, true);
 
 	// ---------------------------------------------------------------------
 	// Studio: the blurred sleeve behind the whole screen, and everything else
@@ -5671,6 +6615,23 @@ void player_init(gui_config_t *cfg) {
 
 	lyrics_build();
 
+	// The Audiobookshelf status, centred above the artwork: a compact line
+	// on a shaded background, hidden for music and unlinked books alike.
+	abs_sync_label = lv_label_create(player_screen);
+	lv_obj_set_size(abs_sync_label, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_max_width(abs_sync_label, cfg->screen_width - 192, 0);
+	lv_obj_align(abs_sync_label, LV_ALIGN_TOP_MID, 0, 12);
+	lv_label_set_long_mode(abs_sync_label, LV_LABEL_LONG_WRAP);
+	lv_obj_set_style_text_font(abs_sync_label, &font_ui_18, 0);
+	lv_obj_set_style_text_align(abs_sync_label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_color(abs_sync_label, lv_color_white(), 0);
+	lv_obj_set_style_bg_color(abs_sync_label, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(abs_sync_label, LV_OPA_60, 0);
+	lv_obj_set_style_pad_all(abs_sync_label, 5, 0);
+	lv_obj_set_clickable(abs_sync_label, false);
+	lv_obj_set_hidden(abs_sync_label, true);
+	lv_label_set_text(abs_sync_label, "");
+
 	// Last, so it is above the artwork: an invisible strip exactly where the
 	// status bar would be, owning the pull-down that opens the control centre.
 	lv_obj_t *panel_edge = lv_obj_create(player_screen);
@@ -5696,13 +6657,31 @@ void player_init(gui_config_t *cfg) {
 	// Whichever arrangement was left selected, now that every widget it moves
 	// exists.
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
-	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE)	? PLAYER_LAYOUT_ALTERNATIVE
-					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
-																: PLAYER_LAYOUT_STANDARD;
+	layout_choice = (saved == (int)PLAYER_LAYOUT_COMPACT)	 ? PLAYER_LAYOUT_COMPACT
+					: (saved == (int)PLAYER_LAYOUT_CAROUSEL) ? PLAYER_LAYOUT_CAROUSEL
+															 : PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
+
+	int bm = (int)config_get_int("screen", "player_backdrop_mode", PLAYER_BACKDROP_BLUR);
+	if (bm < PLAYER_BACKDROP_BLUR || bm > PLAYER_BACKDROP_BLACK) bm = PLAYER_BACKDROP_BLUR;
+	backdrop_mode = (player_backdrop_mode_t)bm;
+
+	art_radius = (int)config_get_int("screen", "player_art_radius", 14);
+	if (art_radius != 0 && art_radius != 8 && art_radius != 14 && art_radius != 24) art_radius = 14;
+
+	int ab = (int)config_get_int("screen", "player_art_border", PLAYER_ART_BORDER_NONE);
+	if (ab < PLAYER_ART_BORDER_NONE || ab > PLAYER_ART_BORDER_ACCENT) ab = PLAYER_ART_BORDER_NONE;
+	art_border = (player_art_border_t)ab;
+
+	show_format_badge = config_get_bool("screen", "player_show_format", true);
+	show_queue_pos = config_get_bool("screen", "player_show_queue_pos", true);
+
 	layout_alt_now = false; // apply_layout() below puts the standard one up first
 	layout_studio_now = false;
+	layout_compact_now = (layout_choice == PLAYER_LAYOUT_COMPACT);
+	layout_carousel_now = (layout_choice == PLAYER_LAYOUT_CAROUSEL);
 	apply_layout();
+	apply_player_visual_style();
 
 	theme_register_refresh(player_refresh_theme);
 }

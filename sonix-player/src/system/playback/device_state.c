@@ -1,5 +1,6 @@
 #include "device_state.h"
 
+#include "src/system/input/seekpolicy.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
 #include "src/system/audio/readahead.h"
@@ -20,6 +21,7 @@
 #include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/radio.h"
 #include "src/system/streaming/tidalcache.h"
+#include "src/system/streaming/ytmcache.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -143,7 +145,7 @@ static bool remember_enabled(void) { return config_get_int("player", "remember_t
 // position, and a streaming cache file will not exist at the next boot.
 static bool remember_worth_saving(const device_state_t *state) {
 	return !state->live && state->current_file[0] && !qobuzcache_owns(state->current_file) &&
-		   !tidalcache_owns(state->current_file);
+		   !tidalcache_owns(state->current_file) && !ytmcache_owns(state->current_file);
 }
 
 void device_state_remember_restored(const char *path, double position) {
@@ -400,7 +402,7 @@ static void queue_persist(void) {
 		// empty themselves) and the next boot would restore a queue of paths
 		// that no longer exist, mixed in with the user's own tracks. Both
 		// services, for the same reason.
-		if (qobuzcache_owns(path) || tidalcache_owns(path)) {
+		if (qobuzcache_owns(path) || tidalcache_owns(path) || ytmcache_owns(path)) {
 			from_stream = true;
 			break;
 		}
@@ -1314,6 +1316,13 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 	char path[512];
 	playlist_resync_to_current();
 
+	// "Play once": stop after this track, with no album/folder chaining. A music
+	// mode, so a podcast's ordered queue is left to play on as it always did.
+	if (!playlist_is_ordered() && playlist_get_mode() == PLAYBACK_MODE_STOP_AFTER) {
+		playhistory_left();
+		return false;
+	}
+
 	// The end of a record or of a folder, asked before the queue is advanced
 	// rather than after it fails to advance.
 	//
@@ -1364,6 +1373,10 @@ void device_state_read_ahead(double position, double total) {
 	if (audiobook_is_playing() && !audiobook_has_next_part()) {
 		return;
 	}
+	if (!audiobook_is_playing() && !playlist_is_ordered() &&
+		playlist_get_mode() == PLAYBACK_MODE_STOP_AFTER) {
+		return;
+	}
 	if (playlist_at_end() && playlist_get_mode() != PLAYBACK_MODE_REPEAT_ONE) {
 		return;
 	}
@@ -1379,6 +1392,10 @@ void device_state_read_ahead(double position, double total) {
 	}
 	snprintf(asked, sizeof(asked), "%s", next);
 	readahead_file(next);
+	// Crossfade needs a second decoder on the next track before the overlap
+	// begins. Hand it the same path the pages were warmed for. With crossfade
+	// off, clear any path left over from the previous track.
+	audio_crossfade_prepare_next(audio_get_crossfade() ? next : NULL);
 }
 
 // Re-anchors the queue to the track that is actually loaded. If the two ever
@@ -1497,6 +1514,14 @@ audio_status_t device_state_toggle_play_pause(void) {
 		return AUDIO_STATUS_PLAYING;
 	}
 
+	char synced_file[512];
+	double synced_seconds;
+	if (audio_get_status() != AUDIO_STATUS_PLAYING &&
+		audiobook_take_synced_resume(synced_file, sizeof(synced_file), &synced_seconds)) {
+		device_state_play_file_at(synced_file, synced_seconds);
+		return AUDIO_STATUS_PLAYING;
+	}
+
 	switch (audio_get_status()) {
 	case AUDIO_STATUS_PLAYING:
 		audio_pause();
@@ -1553,6 +1578,10 @@ audio_status_t device_state_toggle_play_pause(void) {
 // ---------------------------------------------------------------------------
 static bool scrubbing;
 static double scrub_target;
+// The length the open scrub was measured against. Kept here so the commit
+// can tell the audiobook and podcast state keepers the full length, which
+// is what they need when they write a position down.
+static double scrub_total;
 // The track the open scrub was measured on. A hold that runs to the end of a
 // track lets the queue move on underneath it, and seconds counted on the track
 // that finished mean nothing on the one that started.
@@ -1563,11 +1592,27 @@ static char scrub_file[512];
 // is theirs alone.
 static pthread_mutex_t scrub_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// Maps the audio engine's status onto the seek policy's: the two enums would
+// drift apart otherwise, and the policy must never be asked about a state it
+// does not know.
+static seek_status_t seek_status(audio_status_t status) {
+	if (status == AUDIO_STATUS_PLAYING) return SEEK_STATUS_PLAYING;
+	if (status == AUDIO_STATUS_PAUSED) return SEEK_STATUS_PAUSED;
+	return SEEK_STATUS_STOPPED;
+}
+
 static void scrub_cancel(void) {
 	pthread_mutex_lock(&scrub_lock);
 	scrubbing = false;
 	pthread_mutex_unlock(&scrub_lock);
 }
+
+// The settings page calls this when a mode change abandons a hold: the scrub
+// was in flight on a track that is no longer the one the UI was counting on,
+// and the user asked for a new mode, not a seek, so the open scrub has to go
+// rather than landing somewhere unexpected. A node that disappears mid-hold
+// commits instead (the unplug case in the checklist).
+void device_state_scrub_cancel(void) { scrub_cancel(); }
 
 bool device_state_scrub_active(double *position_out) {
 	pthread_mutex_lock(&scrub_lock);
@@ -1583,14 +1628,23 @@ void device_state_scrub_by(double delta) {
 	double current = 0;
 	double total = 0;
 	audio_get_progress(&current, &total);
-	if (total <= 0) {
-		return; // nothing with a length to run through: a live stream
+
+	// The policy refuses to start a seek on a stopped track, a live stream,
+	// or anything without a known length. A scrub that cannot start is one
+	// that must not have started: the input thread is holding a button and
+	// asking for a position, and running the number on a track that is not
+	// there would leave a scrub target that can never land.
+	device_state_t state;
+	device_state_get(&state);
+	if (!seekpolicy_can_start(seek_status(state.status), state.live, total)) {
+		return;
 	}
 
 	pthread_mutex_lock(&scrub_lock);
 	if (!scrubbing) {
 		scrubbing = true;
 		scrub_target = current; // from where the music actually is
+		scrub_total = total;    // the length the position was counted against
 		snprintf(scrub_file, sizeof(scrub_file), "%s", current_metadata_file);
 	}
 	scrub_target += delta;
@@ -1612,20 +1666,39 @@ void device_state_scrub_commit(void) {
 	pthread_mutex_lock(&scrub_lock);
 	bool was = scrubbing;
 	double target = scrub_target;
+	double total = scrub_total;
 	char file[sizeof(scrub_file)];
 	snprintf(file, sizeof(file), "%s", scrub_file);
 	scrubbing = false;
 	pthread_mutex_unlock(&scrub_lock);
 
+	// The policy refuses to commit on a stopped track: a scrub that was
+	// started while playing can come up on a track that has ended under it,
+	// and the seek must not start that track again.
+	if (!seekpolicy_can_commit(seek_status(audio_get_status()))) {
+		return;
+	}
+
 	// The track can end while the button is held, and the button comes up
 	// after the queue has already started the next one: seek only the track
-	// the position was counted on.
+	// the position was counted on, and write the position notes only when
+	// the same file is the one that just moved.
 	if (was && strcmp(file, current_metadata_file) == 0) {
 		device_state_seek(target);
+		// A seek that landed on an audiobook or a podcast episode moves the
+		// position the book/episode state keeper has written down: without
+		// this, a hold that moved the track half an hour forward would come
+		// back to the place it started from on the next boot.
+		if (audiobook_is_playing()) {
+			audiobook_note_position(target, total, true);
+		} else if (podcastcache_is_episode(file)) {
+			podcaststate_note(file, target, total, true);
+		}
 	}
 }
 
 void device_state_seek(double seconds) {
+	audiobook_cancel_synced_resume();
 	// A seek from anywhere else -- the slider, the queue -- ends a scrub that
 	// was still open, or the interface would go on drawing a thumb that no
 	// longer means anything.

@@ -3,12 +3,14 @@
 
 #include <stdbool.h>
 
+#include "src/system/library/playcount.h"
+
 // Scrobbling to Last.fm.
 //
-// The GUI thread reports what is playing once a second with
-// lastfm_note_playback(), and this module decides what counts as a play and
-// when it has been listened to long enough to be a scrobble: half its length
-// or four minutes, whichever comes first, for a track of at least 30 seconds.
+// playcount.c follows what is played and hands the play under way to
+// lastfm_note_play() once a second while this is active; it decides when a
+// play counts. This module only announces each play and queues it as a
+// scrobble once it counts.
 //
 // A worker thread does the network and the files. "Now playing" goes out when
 // there is Wi-Fi at the start of a track. Scrobbles go into a queue in .local
@@ -17,15 +19,17 @@
 // the wire.
 //
 // The API account comes from the streaming keys ([lastfm]); without it the
-// service is unavailable. Signing in trades the username and password for a
-// session key (auth.getMobileSession), which is what is kept, beside
-// device_config.ini; the password is not.
+// service is unavailable. Signing in fetches an auth token (auth.getToken),
+// the user authorizes it at last.fm/api/auth, and auth.getSession trades it
+// for a session key. Only the session key is kept, beside device_config.ini;
+// no password is ever entered on the device.
 
 typedef enum {
 	LASTFM_STATE_UNAVAILABLE, // no API keys in the streaming keys
 	LASTFM_STATE_OFF,
 	LASTFM_STATE_SIGNED_OUT,
 	LASTFM_STATE_SIGNING_IN,
+	LASTFM_STATE_AWAITING_AUTH, // token fetched, waiting for the user
 	LASTFM_STATE_CONNECTED,
 	LASTFM_STATE_SESSION_EXPIRED, // Last.fm refused the session: sign in again
 	LASTFM_STATE_REFUSED,		  // Last.fm refused a request; `detail` says why
@@ -33,9 +37,10 @@ typedef enum {
 
 typedef enum {
 	LASTFM_LOGIN_OK,
-	LASTFM_LOGIN_WRONG_CREDENTIALS,
 	LASTFM_LOGIN_NO_REPLY,
 	LASTFM_LOGIN_REFUSED, // `detail` says why
+	LASTFM_LOGIN_EXPIRED, // the token was not used within its 60 minutes
+	LASTFM_LOGIN_NOT_AUTHORIZED, // error 14: the user has not approved it yet
 } lastfm_login_result_t;
 
 typedef struct {
@@ -48,6 +53,12 @@ typedef struct {
 	// Moves each time a sign-in attempt finishes; `login_result` is how it did.
 	unsigned login_serial;
 	lastfm_login_result_t login_result;
+
+	// The authorization URL for the live token, and when it was last handed
+	// out or cleared. `auth_seconds_left` counts down to the 60-minute limit.
+	char auth_url[256];
+	unsigned auth_serial;
+	int auth_seconds_left;
 } lastfm_status_t;
 
 // Reads the session and the queue and starts the worker. Call once, after
@@ -56,6 +67,25 @@ void lastfm_init(void);
 
 bool lastfm_available(void);
 
+// Keys typed in on the player, for whoever has no keys file. Checked for the
+// shape of a Last.fm key (32 hexadecimal digits), stored in the configuration
+// on the card and, if Last.fm was not running yet, started with at once.
+typedef enum {
+	LASTFM_KEYS_OK,
+	LASTFM_KEYS_AFTER_RESTART, // stored; used from the next start
+	LASTFM_KEYS_BAD_KEY,
+	LASTFM_KEYS_BAD_SECRET,
+} lastfm_keys_result_t;
+
+lastfm_keys_result_t lastfm_set_keys(const char *key, const char *secret);
+
+// True when the keys come from the streaming keys file, which wins over
+// typed ones.
+bool lastfm_keys_from_file(void);
+
+// Lower-cases `in` into `out` without spaces; true if it is 32 hex digits.
+bool lastfm_normalise_key(const char *in, char out[33]);
+
 // Stored in the configuration. GUI thread.
 void lastfm_set_enabled(bool on);
 
@@ -63,33 +93,17 @@ void lastfm_set_enabled(bool on);
 // to be renewed: plays are being counted.
 bool lastfm_active(void);
 
-// Both return at once; the worker does the work. The password is wiped as soon
-// as the request has been built.
-void lastfm_login(const char *user, const char *password);
+// Both return at once; the worker does the work. Begin fetches a token and
+// publishes its authorization URL in the status; complete trades it for a
+// session key after the user has approved it on last.fm.
+void lastfm_begin_login(void);
+void lastfm_complete_login(void);
 void lastfm_logout(void);
 
 void lastfm_get_status(lastfm_status_t *out);
 
-typedef struct {
-	bool playing;
-	const char *file; // the loaded file, "" for none
-	double position;  // seconds
-	double duration;  // seconds, 0 when unknown
-	const char *artist;
-	const char *title;
-	const char *album;
-	bool skip; // radio, audiobooks and podcasts are never scrobbled
-} lastfm_playback_t;
-
-// GUI thread, about once a second. Tags may arrive empty on the first calls
-// for a new file and be filled in later.
-void lastfm_note_playback(const lastfm_playback_t *now);
-
-// Last.fm's rule for a play that counts: a track of at least 30 seconds,
-// listened to for half its length or for four minutes, whichever comes first.
-// `listened` is time actually played, in seconds. The player's own play counts
-// (playcount.h) go by the same rule, whether Last.fm is in use or not.
-bool lastfm_play_counts(double length, double listened);
+// From playcount.c, GUI thread, about once a second while lastfm_active().
+void lastfm_note_play(const playcount_play_t *now);
 
 // True while a request is on the wire, so the Wi-Fi is not parked under it.
 bool lastfm_network_wanted(void);

@@ -23,6 +23,7 @@
 #include "src/system/library/cue.h"
 #include "src/system/decode/mp4.h"
 #include "src/system/decode/apedec.h"
+#include "src/system/decode/decode.h"
 #include "src/system/library/metadata.h"
 #include "src/system/core/utils.h"
 
@@ -57,7 +58,7 @@ static const char *const SCHEMA[] = {
 	"has_child_file INT,begin_time INT,end_time INT,cue_id INT,character TEXT COLLATE NOCASE,size INT,"
 	"sample_rate INT,bit_rate INT,bit INT,channel INT,format INT,quality TEXT COLLATE NOCASE,"
 	"album_pic_path TEXT COLLATE NOCASE,lrc_path TEXT COLLATE NOCASE,track_gain REAL,track_peak REAL,"
-	"album_artist TEXT COLLATE NOCASE,ctime INT,mtime INT,sortkey TEXT,disc INT,PRIMARY KEY(id, path, cue_id))",
+	"album_artist TEXT COLLATE NOCASE,ctime INT,mtime INT,sortkey TEXT,disc INT,duration INT,PRIMARY KEY(id, path, cue_id))",
 
 	"CREATE TABLE IF NOT EXISTS ALBUM_TABLE(id INT, album TEXT COLLATE NOCASE,character TEXT COLLATE NOCASE,"
 	" cn INT, sortkey TEXT, PRIMARY KEY(album))",
@@ -92,6 +93,9 @@ static const char *const SCHEMA[] = {
 	// rule Last.fm counts a play by, and when last. Keyed by path and kept apart
 	// from MEDIA_TABLE like the favourites, so a rescan does not forget it.
 	"CREATE TABLE IF NOT EXISTS PLAY_COUNTS(path TEXT PRIMARY KEY, plays INT NOT NULL, last_played INT)",
+	// A hand correction of a track's synced lyrics, in milliseconds (idea and
+	// table from mr-f0xx's TempoTec V1 fork).
+	"CREATE TABLE IF NOT EXISTS LYRICS_OFFSETS(path TEXT PRIMARY KEY, ms INTEGER NOT NULL)",
 
 	// Also local: every track the queue has played, one row each time, in the
 	// order it happened (the queue page's History). The title and artist are
@@ -188,6 +192,7 @@ static const char *const SCHEMA_COLUMNS[] = {
 	// it), written down with the track. Every query that tells albums apart
 	// reads this column, and so does the SonixLink app on the phone.
 	"ALTER TABLE MEDIA_TABLE ADD COLUMN album_key TEXT",
+	"ALTER TABLE MEDIA_TABLE ADD COLUMN duration INT",
 	"ALTER TABLE ALBUM_TABLE ADD COLUMN sortkey TEXT",
 	"ALTER TABLE ARTIST_TABLE ADD COLUMN sortkey TEXT",
 	"ALTER TABLE ALBUM_ARTIST_TABLE ADD COLUMN sortkey TEXT",
@@ -1457,7 +1462,8 @@ void library_close(void) {
 }
 
 #define PLAYLIST_TABLE_MAX 512
-static bool playlist_table(const char *name, char *out, size_t out_size);
+static bool prefixed_table(const char *prefix, const char *name, char *out, size_t out_size);
+static int playlist_names_locked(const char *prefix, char ***names_out);
 
 // The tables worth carrying out of a damaged file: everything the user made or
 // left where it was, which no scan can rebuild. The playlists, one table each,
@@ -1512,7 +1518,12 @@ static void rescue_user_tables(const char *damaged) {
 			const char *name = (const char *)sqlite3_column_text(stmt, 0);
 			const char *create = (const char *)sqlite3_column_text(stmt, 1);
 			char quoted[PLAYLIST_TABLE_MAX];
-			if (!name || !create || !playlist_table(name + strlen(LIBRARY_PLAYLIST_PREFIX), quoted, sizeof(quoted))) {
+			// The index's prefix, not the one in use: with the card folder on,
+			// that one would carry these over as card mirrors, and the next
+			// look at the folder would drop them for having no file.
+			if (!name || !create ||
+				!prefixed_table(LIBRARY_PLAYLIST_PREFIX, name + strlen(LIBRARY_PLAYLIST_PREFIX), quoted,
+								sizeof(quoted))) {
 				continue;
 			}
 			rescue_table(quoted, create);
@@ -1977,6 +1988,29 @@ library_quality_t library_track_quality(const char *path, int *rate_out, int *bi
 		return LIBRARY_QUALITY_NONE;
 	}
 	return (bits <= 16 && rate <= 44100) ? LIBRARY_QUALITY_CD : LIBRARY_QUALITY_HIFI;
+}
+
+long library_track_duration(const char *path) {
+	if (!path || !path[0]) {
+		return -1;
+	}
+
+	long seconds = -1;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT duration FROM MEDIA_TABLE WHERE path=? LIMIT 1", -1,
+								 &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			if (sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
+				seconds = (long)sqlite3_column_int64(stmt, 0);
+			}
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+
+	return seconds;
 }
 
 // One name and the slot it came from, for the batch below.
@@ -2546,6 +2580,7 @@ struct library_index {
 	char value[256];
 
 	bool desc; // the list reads backwards; the rows are always stored ascending
+	bool covers; // artist rows come with a track to take a cover from
 	gen_domain_t domain;
 	unsigned generation;
 
@@ -2567,15 +2602,29 @@ struct library_index {
 // typed so that the table is called what the playlist is called.
 // ---------------------------------------------------------------------------
 
-// "M3U_<name>", quoted. False when the name is too long to be one, which is the
-// only thing that can go wrong here.
-static bool playlist_table(const char *name, char *out, size_t out_size) {
+// Which set of tables "the playlists" means. The index's own are "M3U_"; the
+// ones mirrored from the card's Playlists folder are "SDM3U_", kept apart so
+// that turning the card folder on and off again leaves the index's untouched.
+static const char *playlist_prefix = LIBRARY_PLAYLIST_PREFIX;
+
+void library_playlists_use_card_folder(bool on) {
+	pthread_mutex_lock(&db_lock);
+	const char *wanted = on ? LIBRARY_CARD_PLAYLIST_PREFIX : LIBRARY_PLAYLIST_PREFIX;
+	if (playlist_prefix != wanted) {
+		playlist_prefix = wanted;
+		bump_generation(GEN_PLAYLISTS); // every playlist on screen is now another one
+	}
+	pthread_mutex_unlock(&db_lock);
+}
+
+// "<prefix><name>", quoted. False when the name is too long to be one, which is
+// the only thing that can go wrong here.
+static bool prefixed_table(const char *prefix, const char *name, char *out, size_t out_size) {
 	if (!name || !name[0] || !out || out_size < 8) {
 		return false;
 	}
 	size_t at = 0;
 	out[at++] = '"';
-	const char *prefix = LIBRARY_PLAYLIST_PREFIX;
 	while (*prefix && at + 2 < out_size) {
 		out[at++] = *prefix++;
 	}
@@ -2594,6 +2643,11 @@ static bool playlist_table(const char *name, char *out, size_t out_size) {
 	out[at++] = '"';
 	out[at] = '\0';
 	return true;
+}
+
+// "M3U_<name>", or "SDM3U_<name>" while the card folder is the playlists.
+static bool playlist_table(const char *name, char *out, size_t out_size) {
+	return prefixed_table(playlist_prefix, name, out, out_size);
 }
 
 // Which of a playlist's entries are shown, for a query that names the
@@ -2820,7 +2874,8 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 //
 // `out` is only written for the kinds whose table is named by the list itself,
 // which today is the playlists; everything else answers with a literal.
-static const char *row_by_id_sql(library_list_t kind, const char *value, char *out, size_t out_size) {
+// `covers` is library_index_set_covers().
+static const char *row_by_id_sql(library_list_t kind, const char *value, bool covers, char *out, size_t out_size) {
 	if (kind == LIBRARY_LIST_PLAYLIST) {
 		char quoted[PLAYLIST_TABLE_MAX];
 		if (!playlist_table(value, quoted, sizeof(quoted))) {
@@ -2847,10 +2902,26 @@ static const char *row_by_id_sql(library_list_t kind, const char *value, char *o
 		return "SELECT " ALBUM_GROUP_VALUE ", " ALBUM_GROUP_FIRST("m.path") ","
 			   " " ALBUM_GROUP_FIRST("COALESCE(NULLIF(m.album_artist,''), m.artist)")
 			   " FROM ALBUM_GROUP_TABLE g WHERE rowid=?";
+	// An artist has no picture of its own, so when asked the row hands out one
+	// of their tracks for the grid to take a cover from: the first they have,
+	// or, for a name only a split tag produced, the first file linked to it.
+	// Both lookups run on an index, and only for the rows of the window.
 	case LIBRARY_LIST_ARTISTS:
-		return "SELECT artist, NULL, NULL FROM ARTIST_TABLE WHERE rowid=?";
+		if (!covers) {
+			return "SELECT artist, NULL, NULL FROM ARTIST_TABLE WHERE rowid=?";
+		}
+		return "SELECT a.artist, COALESCE("
+			   "(SELECT m.path FROM MEDIA_TABLE m WHERE m.artist = a.artist ORDER BY m.ctime LIMIT 1),"
+			   " (SELECT l.path FROM ARTIST_LINK l WHERE l.artist = a.artist LIMIT 1)), NULL"
+			   " FROM ARTIST_TABLE a WHERE rowid=?";
 	case LIBRARY_LIST_ALBUM_ARTISTS:
-		return "SELECT album_artist, NULL, NULL FROM ALBUM_ARTIST_TABLE WHERE rowid=?";
+		if (!covers) {
+			return "SELECT album_artist, NULL, NULL FROM ALBUM_ARTIST_TABLE WHERE rowid=?";
+		}
+		return "SELECT a.album_artist, COALESCE("
+			   "(SELECT m.path FROM MEDIA_TABLE m WHERE m.album_artist = a.album_artist ORDER BY m.ctime LIMIT 1),"
+			   " (SELECT l.path FROM ALBUM_ARTIST_LINK l WHERE l.album_artist = a.album_artist LIMIT 1)), NULL"
+			   " FROM ALBUM_ARTIST_TABLE a WHERE rowid=?";
 	case LIBRARY_LIST_GENRES:
 		return "SELECT genre, NULL, NULL FROM GENRE_TABLE WHERE rowid=?";
 	case LIBRARY_LIST_YEARS:
@@ -3083,6 +3154,12 @@ static int row_slot(const struct library_index *ix, int index) {
 	return ix->desc ? ix->count - 1 - index : index;
 }
 
+void library_index_set_covers(library_index_t *ix, bool on) {
+	if (ix) {
+		ix->covers = on;
+	}
+}
+
 int library_index_window(const library_index_t *ix, int offset, int count, library_row_cb cb, void *user) {
 	if (!ix || !cb || offset < 0 || count <= 0 || offset >= ix->count) {
 		return 0;
@@ -3092,7 +3169,7 @@ int library_index_window(const library_index_t *ix, int offset, int count, libra
 	}
 
 	char sql_buf[PLAYLIST_TABLE_MAX + 384];
-	const char *sql = row_by_id_sql(ix->kind, ix->value, sql_buf, sizeof(sql_buf));
+	const char *sql = row_by_id_sql(ix->kind, ix->value, ix->covers, sql_buf, sizeof(sql_buf));
 	if (!sql) {
 		return 0;
 	}
@@ -4132,8 +4209,8 @@ static bool prepare_statements(void) {
 						   "INSERT OR REPLACE INTO MEDIA_TABLE"
 						   "(id,path,name,album,artist,genre,year,dis_id,ck_id,has_child_file,begin_time,end_time,"
 						   "cue_id,character,size,sample_rate,bit_rate,bit,channel,format,quality,album_pic_path,"
-						   "lrc_path,track_gain,track_peak,album_artist,ctime,mtime,sortkey,disc,album_key)"
-						   " VALUES(?,?,?,?,?,?,?,?,0,0,0,0,0,?,?,?,0,?,0,?,\'\',NULL,NULL,0,0,?,?,?,?,?,?)",
+						   "lrc_path,track_gain,track_peak,album_artist,ctime,mtime,sortkey,disc,album_key,duration)"
+						   " VALUES(?,?,?,?,?,?,?,?,0,0,0,0,0,?,?,?,0,?,0,?,\'\',NULL,NULL,0,0,?,?,?,?,?,?,?)",
 						   -1, &stmt_track, NULL) != SQLITE_OK) {
 		fprintf(stderr, "library: prepare failed: %s\n", sqlite3_errmsg(db));
 		return false;
@@ -4259,6 +4336,14 @@ static void insert_track(const char *path, const char *filename, const song_meta
 	char track_album_key[ALBUM_KEY_MAX];
 	album_key(album_artist, path, track_album_key, sizeof(track_album_key));
 	sqlite3_bind_text(stmt_track, column++, track_album_key, -1, SQLITE_TRANSIENT); // album_key
+
+	long seconds = decode_file_seconds(path);
+	// NULL when the length cannot be had (decode_file_seconds() gives -1):
+	// the list then shows no duration rather than a wrong one.
+	if (seconds > 0) {
+		sqlite3_bind_int64(stmt_track, column, seconds); // duration
+	}
+	column++;
 
 	int step_rc = sqlite3_step(stmt_track);
 	if (step_rc != SQLITE_DONE) {
@@ -5777,14 +5862,20 @@ static bool in_walked_folders(const char *path) {
 // the player plays, and is hidden; one outside them is left as it is, since
 // nothing here has looked. A track the library has is shown whatever `present`
 // says. On the scan thread, with nothing locked.
-static void playlists_follow_library(void) {
+//
+// Both sets, the index's and the card folder's, whichever is showing: the one
+// put aside is shown again the moment the setting changes, and should be as
+// current as the other.
+static int playlists_follow_library_in(const char *prefix) {
 	char **names = NULL;
-	int count = library_playlist_names(&names);
+	pthread_mutex_lock(&db_lock);
+	int count = playlist_names_locked(prefix, &names);
+	pthread_mutex_unlock(&db_lock);
 	int hidden = 0;
 
 	for (int i = 0; i < count && !scan_cancel; i++) {
 		char quoted[PLAYLIST_TABLE_MAX];
-		if (!playlist_table(names[i], quoted, sizeof(quoted))) {
+		if (!prefixed_table(prefix, names[i], quoted, sizeof(quoted))) {
 			continue;
 		}
 		char read_sql[PLAYLIST_TABLE_MAX + 160];
@@ -5838,6 +5929,12 @@ static void playlists_follow_library(void) {
 	}
 
 	library_playlist_names_free(names, count);
+	return hidden;
+}
+
+static void playlists_follow_library(void) {
+	int hidden = playlists_follow_library_in(LIBRARY_PLAYLIST_PREFIX);
+	hidden += playlists_follow_library_in(LIBRARY_CARD_PLAYLIST_PREFIX);
 	if (hidden > 0) {
 		printf("library: %d playlist entr%s no longer on the card\n", hidden, hidden == 1 ? "y is" : "ies are");
 	}
@@ -6986,7 +7083,7 @@ static bool playlist_table_exists_locked(const char *name) {
 		return false;
 	}
 	// By value, not by name in the statement: this one can be bound.
-	snprintf(table, sizeof(table), LIBRARY_PLAYLIST_PREFIX "%s", name);
+	snprintf(table, sizeof(table), "%s%s", playlist_prefix, name);
 	sqlite3_stmt *stmt = NULL;
 	bool found = false;
 	if (sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", -1, &stmt, NULL) ==
@@ -7008,22 +7105,22 @@ bool library_playlist_exists(const char *name) {
 	return found;
 }
 
-int library_playlist_names(char ***names_out) {
-	if (names_out) {
-		*names_out = NULL;
-	}
+// The names of the playlists whose tables start with `prefix`, in the order the
+// lists show them. With db_lock held.
+static int playlist_names_locked(const char *prefix, char ***names_out) {
+	*names_out = NULL;
 	char **names = NULL;
 	int count = 0, capacity = 0;
 
-	pthread_mutex_lock(&db_lock);
 	sqlite3_stmt *stmt = NULL;
-	// The underscore in the prefix is a wildcard to LIKE, hence the escape:
-	// without it "M3U_" would also match "M3UX...".
+	// The prefix compared as it is, from the first character: "M3U_" does not
+	// take in the card's "SDM3U_" tables, nor "SDM3U_" the index's.
 	if (db && sqlite3_prepare_v2(db,
 								 "SELECT name FROM sqlite_master WHERE type='table'"
-								 " AND name LIKE 'M3U\\_%' ESCAPE '\\' ORDER BY name COLLATE listorder",
+								 " AND substr(name, 1, length(?1)) = ?1 ORDER BY name COLLATE listorder",
 								 -1, &stmt, NULL) == SQLITE_OK) {
-		size_t prefix_len = strlen(LIBRARY_PLAYLIST_PREFIX);
+		sqlite3_bind_text(stmt, 1, prefix, -1, SQLITE_STATIC);
+		size_t prefix_len = strlen(prefix);
 		while (sqlite3_step(stmt) == SQLITE_ROW) {
 			const char *table = (const char *)sqlite3_column_text(stmt, 0);
 			if (!table || strlen(table) <= prefix_len) {
@@ -7046,6 +7143,14 @@ int library_playlist_names(char ***names_out) {
 		}
 		sqlite3_finalize(stmt);
 	}
+	*names_out = names;
+	return count;
+}
+
+int library_playlist_names(char ***names_out) {
+	char **names = NULL;
+	pthread_mutex_lock(&db_lock);
+	int count = playlist_names_locked(playlist_prefix, &names);
 	pthread_mutex_unlock(&db_lock);
 
 	if (names_out) {
@@ -7271,6 +7376,11 @@ struct library_playlist_writer {
 	sqlite3_stmt *stmt;
 	bool failed;
 	bool owns_transaction;
+	// What end() undoes when there is no transaction to roll back: the table,
+	// if begin() made it, or else the rows from the first this writer put in.
+	char quoted[PLAYLIST_TABLE_MAX];
+	bool created;
+	sqlite3_int64 first_idx;
 };
 
 library_playlist_writer_t *library_playlist_write_begin(const char *name) {
@@ -7286,7 +7396,10 @@ library_playlist_writer_t *library_playlist_write_begin(const char *name) {
 	char sql[PLAYLIST_TABLE_MAX + 160];
 	snprintf(sql, sizeof(sql), "INSERT INTO %s(path,title,artist,seconds,present) VALUES(?,?,?,?,?)", quoted);
 
+	snprintf(writer->quoted, sizeof(writer->quoted), "%s", quoted);
+
 	pthread_mutex_lock(&db_lock);
+	writer->created = db && !playlist_table_exists_locked(name);
 	if (!db || !playlist_create_locked(quoted) || sqlite3_prepare_v2(db, sql, -1, &writer->stmt, NULL) != SQLITE_OK) {
 		pthread_mutex_unlock(&db_lock);
 		free(writer);
@@ -7309,6 +7422,9 @@ bool library_playlist_write_row(library_playlist_writer_t *writer, const library
 	sqlite3_bind_int64(writer->stmt, 4, row->seconds);
 	sqlite3_bind_int(writer->stmt, 5, row->present ? 1 : 0);
 	bool ok = sqlite3_step(writer->stmt) == SQLITE_DONE;
+	if (ok && writer->first_idx == 0) {
+		writer->first_idx = sqlite3_last_insert_rowid(db);
+	}
 	pthread_mutex_unlock(&db_lock);
 
 	if (!ok) {
@@ -7327,10 +7443,19 @@ bool library_playlist_write_end(library_playlist_writer_t *writer, bool keep) {
 	if (writer->owns_transaction) {
 		exec(ok ? "COMMIT" : "ROLLBACK");
 	} else if (!ok) {
-		// Nothing to roll back to, since every row went in on its own. The
-		// half-written playlist is dropped instead, which is what a rollback
-		// would have left behind.
-		ok = false;
+		// Nothing to roll back to, since every row went in on its own. What
+		// this writer added is taken out instead, which is what a rollback
+		// would have left behind: the whole table if it made it, or else its
+		// rows and none of the ones that were there before.
+		char sql[PLAYLIST_TABLE_MAX + 64];
+		if (writer->created) {
+			snprintf(sql, sizeof(sql), "DROP TABLE IF EXISTS %s", writer->quoted);
+			exec(sql);
+		} else if (writer->first_idx > 0) {
+			snprintf(sql, sizeof(sql), "DELETE FROM %s WHERE idx >= %lld", writer->quoted,
+					 (long long)writer->first_idx);
+			exec(sql);
+		}
 	}
 	bump_generation(GEN_PLAYLISTS);
 	pthread_mutex_unlock(&db_lock);
@@ -7594,6 +7719,32 @@ int library_playlist_count(const char *name) {
 	}
 	pthread_mutex_unlock(&db_lock);
 	return count;
+}
+
+bool library_playlist_first_path(const char *name, char *out, size_t size) {
+	if (!out || size == 0) {
+		return false;
+	}
+	out[0] = '\0';
+	char quoted[PLAYLIST_TABLE_MAX];
+	if (!playlist_table(name, quoted, sizeof(quoted))) {
+		return false;
+	}
+	pthread_mutex_lock(&db_lock);
+	if (db && playlist_table_exists_locked(name)) {
+		char sql[PLAYLIST_TABLE_MAX + 160];
+		snprintf(sql, sizeof(sql), "SELECT p.path FROM %s p WHERE " PLAYLIST_SHOWN " ORDER BY p.idx LIMIT 1", quoted);
+		sqlite3_stmt *stmt = NULL;
+		if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+			if (sqlite3_step(stmt) == SQLITE_ROW) {
+				const char *path = (const char *)sqlite3_column_text(stmt, 0);
+				snprintf(out, size, "%s", path ? path : "");
+			}
+			sqlite3_finalize(stmt);
+		}
+	}
+	pthread_mutex_unlock(&db_lock);
+	return out[0] != '\0';
 }
 
 bool library_playlists_migrated(void) {
@@ -8065,4 +8216,45 @@ int library_search(const char *query, int per_category, library_search_cb_t cb, 
 	}
 	pthread_mutex_unlock(&db_lock);
 	return total;
+}
+
+// Per-track timing of synced lyrics. Ported from mr-f0xx's
+// sonix-player-tempotec-v1 ("Add per-track timing adjustments for synced
+// lyrics", GPL-3.0).
+int library_lyrics_offset(const char *path) {
+	int ms = 0;
+	if (!path || !path[0]) {
+		return 0;
+	}
+	sqlite3_stmt *stmt = NULL;
+	pthread_mutex_lock(&db_lock);
+	if (db && sqlite3_prepare_v2(db, "SELECT ms FROM LYRICS_OFFSETS WHERE path=?1", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			ms = sqlite3_column_int(stmt, 0);
+		}
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return ms;
+}
+
+bool library_set_lyrics_offset(const char *path, int ms) {
+	if (!path || !path[0]) {
+		return false;
+	}
+	const char *sql = ms ? "INSERT OR REPLACE INTO LYRICS_OFFSETS(path, ms) VALUES(?1, ?2)" : "DELETE FROM LYRICS_OFFSETS WHERE path=?1";
+	bool saved = false;
+	sqlite3_stmt *stmt = NULL;
+	pthread_mutex_lock(&db_lock);
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (ms) {
+			sqlite3_bind_int(stmt, 2, ms);
+		}
+		saved = sqlite3_step(stmt) == SQLITE_DONE;
+	}
+	sqlite3_finalize(stmt);
+	pthread_mutex_unlock(&db_lock);
+	return saved;
 }

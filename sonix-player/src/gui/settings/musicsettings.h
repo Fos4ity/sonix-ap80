@@ -34,6 +34,9 @@ lv_obj_t *musicsettings_playback_screen(void);
 bool musicsettings_fade_enabled(void);
 void musicsettings_set_fade_enabled(bool enabled);
 
+// Whether the playlists are the files in the card's Playlists folder.
+bool musicsettings_card_playlists(void);
+
 // Which of the two shuffles "Play in random order" starts: with this on it is
 // the one that comes round again instead of stopping at the end of the deal.
 // Only that action reads it; the player's mode button still reaches both.
@@ -46,5 +49,17 @@ void musicsettings_set_high_gain(bool enabled);
 // with what the audio engine is doing, the one state both places draw.
 bool musicsettings_gapless_enabled(void);
 void musicsettings_set_gapless_enabled(bool enabled);
+
+// The Rockbox DSP page (PBE, bass/treble, Haas surround, AFR), which the main
+// Settings list opens from a row of its own.
+lv_obj_t *musicsettings_rockbox_screen(void);
+
+// Its master switch, which the control centre also carries: the engine and
+// the page's own switch together.
+void musicsettings_set_rockbox_enabled(bool enabled);
+
+// Bit-perfect, which the control centre also carries: the engine, the settings
+// it holds off and puts back, and the page's own switch together.
+void musicsettings_set_bit_perfect(bool enabled);
 
 #endif /* MUSICSETTINGS_H */

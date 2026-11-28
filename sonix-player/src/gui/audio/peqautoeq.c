@@ -21,6 +21,7 @@
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/peqtarget.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
 #include "src/system/net/http.h"
@@ -581,8 +582,36 @@ static void *worker(void *user) {
 		if (download_index(job) && !clear_profile_cache()) {
 			snprintf(job->error, sizeof(job->error), "%s", tr("peq_autoeq_error_clear_profile_cache"));
 		}
-	} else {
-		download_profile(job);
+	} else if (download_profile(job) && peqtarget_get() != PEQTARGET_HARMAN) {
+		// AutoEq's profile is for Harman; move it to the chosen target here,
+		// off the interface thread (the fit takes a moment on this CPU). A
+		// target made for the other kind of headphone leaves it as it came.
+		int target = peqtarget_get();
+		peqtarget_form_t form = (strstr(job->selected.path, "in-ear") || strstr(job->selected.path, "earbud"))
+									? PEQTARGET_IN_EAR
+									: PEQTARGET_OVER_EAR;
+		// AutoEq fits the measurements made on a B&K 5128 or 4620 to other
+		// targets than the rest; the tables are not for those.
+		bool other_rig = strstr(job->selected.path, "5128") || strstr(job->selected.path, "4620");
+		size_t size = 0;
+		char *moved = other_rig ? NULL
+								: peqtarget_retarget(job->profile_text, job->profile_size, target, form, &size);
+		if (moved) {
+			free(job->profile_text);
+			job->profile_text = moved;
+			job->profile_size = size;
+			size_t len = strlen(job->preset);
+			char tag[48];
+			snprintf(tag, sizeof(tag), " (%s)", peqtarget_tag(target));
+			if (len + strlen(tag) < sizeof(job->preset)) {
+				memcpy(job->preset + len, tag, strlen(tag) + 1);
+			}
+			fprintf(stderr, "autoeq: %s moved to %s (%s)\n", job->selected.name, peqtarget_name(target),
+					form == PEQTARGET_IN_EAR ? "in-ear" : "over-ear");
+		} else {
+			fprintf(stderr, "autoeq: %s kept as downloaded, %s\n", job->selected.name,
+					other_rig ? "measured on a rig the targets are not made for" : "the target is for the other kind of headphone");
+		}
 	}
 
 	if (!gui_post(job_done, job)) {

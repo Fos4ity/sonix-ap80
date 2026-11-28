@@ -150,7 +150,7 @@ TARGET_CXXFLAGS = $(TARGET_CFLAGS) $(GB_CFLAGS)
 # Target only. On the host they ask for a static libstdc++ that most
 # distributions do not ship, and the link fails with "cannot find -lstdc++".
 GB_LDFLAGS = -static-libstdc++ -static-libgcc
-HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -lasound $(shell pkg-config --libs freetype2) \
+HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -rdynamic -lasound $(shell pkg-config --libs freetype2) \
 			   $(shell pkg-config --libs opusfile wavpack)
 #
 # --gc-sections: the other half of -ffunction-sections (see TARGET_CFLAGS).
@@ -200,9 +200,12 @@ OPUSFILE_SRC = $(CURDIR)/opusfile-$(OPUSFILE_VER)
 OPUSFILE_LIB = $(AUDIO_PREFIX)/lib/libopusfile.a
 
 WAVPACK_VER = 5.6.0
-WAVPACK_TARBALL = wavpack-$(WAVPACK_VER).tar.bz2
-WAVPACK_URL = https://www.wavpack.com/$(WAVPACK_TARBALL)
-WAVPACK_URL_MIRROR = https://github.com/dbry/WavPack/releases/download/$(WAVPACK_VER)/$(WAVPACK_TARBALL)
+# GitHub first: wavpack.com answers scripts with a "one moment" page instead of
+# the archive, which wget saves as if it were the download. GitHub's release
+# carries the .tar.xz only.
+WAVPACK_TARBALL = wavpack-$(WAVPACK_VER).tar.xz
+WAVPACK_URL = https://github.com/dbry/WavPack/releases/download/$(WAVPACK_VER)/$(WAVPACK_TARBALL)
+WAVPACK_URL_MIRROR = https://www.wavpack.com/$(WAVPACK_TARBALL)
 WAVPACK_SRC = $(CURDIR)/wavpack-$(WAVPACK_VER)
 WAVPACK_LIB = $(AUDIO_PREFIX)/lib/libwavpack.a
 
@@ -229,15 +232,27 @@ HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) $(APP_CXX_SRCS:src/%.cpp=build_ho
 TARGET_OBJS = $(APP_SRCS:src/%.c=build_target/%.o) $(APP_CXX_SRCS:src/%.cpp=build_target/%.opp) \
 			  $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_target/lvgl/%.o)
 
-.PHONY: all host target clean compile_commands.json
+.PHONY: all host target clean compile_commands.json test-autosleep
 
 all: host compile_commands.json
 
-host: $(HOST_BIN) compile_commands.json
+host: test-autosleep $(HOST_BIN) compile_commands.json
 
 $(HOST_BIN): $(HOST_OBJS)
 	$(HOST_LD) -o $@ $(HOST_OBJS) $(HOST_LDFLAGS)
 	@echo "Host build complete: Run './$(HOST_BIN)' to start the simulator."
+
+# Unit test for the sleep timer. It uses a virtual monotonic clock, so the
+# test's clock_gettime must replace the libc one at link time (--wrap). Run with
+# `make test-autosleep` from this directory; `make host` (and so `make all`)
+# runs it too, so a normal build cannot silently break the timer.
+TEST_AUTOSLEEP_BIN = build_host/test_autosleep
+test-autosleep: $(TEST_AUTOSLEEP_BIN)
+	./$(TEST_AUTOSLEEP_BIN)
+
+$(TEST_AUTOSLEEP_BIN): tests/test_autosleep.c src/system/playback/sleeptimer.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DHOST_BUILD=1 -Wl,--wrap=clock_gettime -o $@ $^ -lpthread
 
 # The key that opens streaming-keys.bin (src/system/streaming/streamkeys.h),
 # kept outside git and compiled into streamkeys.c. The header is rewritten only
@@ -392,12 +407,62 @@ build_target/lvgl/%.o: $(LVGL_DIR)/%.c $(TARGET_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CROSS_CC) $(TARGET_CFLAGS) $(TARGET_OPT) -c $< -o $@
 
+# The browser state format is plain POSIX, so its test needs no LVGL or audio.
+.PHONY: test-browserstate
+test-browserstate:
+	@mkdir -p build_tests
+	$(CC) -O2 -g -Wall -I. -o build_tests/browserstate_test tests/browserstate_test.c src/gui/library/browserstate.c
+	./build_tests/browserstate_test
+
+# Headless regression for the "go up after a restart" report on PR #281.
+.PHONY: test-browser-go-up
+test-browser-go-up: $(HOST_BIN)
+	python3 tests/browser_go_up_after_restart.py --host ./$(HOST_BIN)
+
 # For the Zed/clangd LSP: autofill and hover popups.
 compile_commands.json:
 	@python3 generate_compile_commands.py
 
 clean:
-	rm -rf build_host build_target build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) compile_commands.json compile_flags.txt
+	rm -rf build_host build_target build_tests build_gen $(HOST_BIN) $(TARGET_BIN) $(TARGET_DEBUG_BIN) $(LAUNCH_BIN) compile_commands.json compile_flags.txt
+
+# ---------------------------------------------------------------------------
+# Unit tests
+#
+# The pure modules (no LVGL, no device) are built and run on the host, where
+# `make host` cannot reach them: its link pulls in SDL and the audio libraries.
+# Each test is a plain main() that exits non-zero on the first failed check.
+# ---------------------------------------------------------------------------
+
+.PHONY: test
+TEST_CFLAGS = -O2 -g -Wall -Wextra -I.
+TEST_BINS = build_tests/test_seekpolicy build_tests/test_keymap build_tests/test_hookclicks
+
+test: $(TEST_BINS)
+	./build_tests/test_seekpolicy
+	./build_tests/test_keymap
+	./build_tests/test_hookclicks
+	python3 tests/check_language_keys.py
+
+# The headers are prerequisites so that editing one rebuilds the test, but they
+# stay out of the compiler command: clang would build a precompiled header from
+# a .h on the command line, and with -o naming the test binary that fails.
+
+build_tests/test_seekpolicy: tests/test_seekpolicy.c src/system/input/seekpolicy.c src/system/input/seekpolicy.h
+	@mkdir -p build_tests
+	$(CC) $(TEST_CFLAGS) -o $@ $(filter %.c,$^)
+
+build_tests/test_keymap: tests/test_keymap.c src/system/input/keymap.c \
+						 src/system/input/seekpolicy.c src/system/core/config.c \
+						 src/system/input/keymap.h src/system/input/seekpolicy.h \
+						 src/system/core/config.h
+	@mkdir -p build_tests
+	$(CC) $(TEST_CFLAGS) -o $@ $(filter %.c,$^)
+
+build_tests/test_hookclicks: tests/test_hookclicks.c src/system/input/hookclicks.c \
+							 src/system/input/hookclicks.h
+	@mkdir -p build_tests
+	$(CC) $(TEST_CFLAGS) -o $@ $(filter %.c,$^)
 
 # The bundled libraries and their extracted sources. The downloaded tarballs stay.
 .PHONY: libs-clean

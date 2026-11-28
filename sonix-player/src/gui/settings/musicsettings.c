@@ -18,6 +18,7 @@
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/settings/artistexceptions.h"
 #include "src/gui/settings/lastfmsettings.h"
+#include "src/gui/settings/listenbrainzsettings.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -29,6 +30,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/pbe.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/decode/decode.h"
 #include "src/system/audio/replaygain.h"
@@ -36,6 +38,7 @@
 #include "src/system/core/lang.h"
 #include "src/system/library/library.h"
 #include "src/system/library/metadata.h"
+#include "src/system/library/playlists.h"
 
 lv_obj_t *musicsettings_screen;
 
@@ -123,9 +126,83 @@ void musicsettings_set_gapless_enabled(bool enabled) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// True crossfade: overlap the tail of a track with the head of the next. The
+// engine lives in audio.c and crossfade.c. It reuses the gapless PCM hold, so
+// enabling it also enables gapless, and turning gapless off turns it off. DSD
+// and Bluetooth streams cannot be mixed and fall back to the old behaviour.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *crossfade_switch;
+static lv_obj_t *crossfade_card, *crossfade_value, *crossfade_slider;
+
+#define XFADE_MIN_SECONDS 1
+#define XFADE_MAX_SECONDS 12
+#define XFADE_STEPS (XFADE_MAX_SECONDS - XFADE_MIN_SECONDS + 1)
+
+static int crossfade_seconds_setting(void) {
+	int v = (int)config_get_int("audio", "crossfade_seconds", 6);
+	if (v < XFADE_MIN_SECONDS) {
+		v = XFADE_MIN_SECONDS;
+	}
+	if (v > XFADE_MAX_SECONDS) {
+		v = XFADE_MAX_SECONDS;
+	}
+	return v;
+}
+
+static void crossfade_apply_setting(void) {
+	audio_set_crossfade(config_get_bool("audio", "crossfade", false), crossfade_seconds_setting());
+}
+
+static void crossfade_refresh_labels(void) {
+	if (!crossfade_switch || !crossfade_value || !crossfade_card) {
+		return;
+	}
+	lv_label_set_text_fmt(crossfade_value, "%d s", crossfade_seconds_setting());
+	bool on = config_get_bool("audio", "crossfade", false);
+	if (on) {
+		lv_obj_add_state(crossfade_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(crossfade_switch, LV_STATE_CHECKED);
+	}
+	settingsrow_toggle_slider_expanded(crossfade_card, on);
+}
+
+static void crossfade_toggle_cb(lv_event_t *e) {
+	(void)e;
+	bool on = lv_obj_has_state(crossfade_switch, LV_STATE_CHECKED);
+	// No gapless hold means no overlap, so switch it on with crossfade.
+	if (on && !musicsettings_gapless_enabled()) {
+		musicsettings_set_gapless_enabled(true);
+	}
+	config_set_bool("audio", "crossfade", on);
+	config_save();
+	crossfade_apply_setting();
+	crossfade_refresh_labels();
+}
+
+static void crossfade_slider_cb(lv_event_t *e) {
+	(void)e;
+	int seconds = XFADE_MIN_SECONDS + (int)lv_slider_get_value(crossfade_slider);
+	config_set_int("audio", "crossfade_seconds", seconds);
+	config_save();
+	crossfade_apply_setting();
+	lv_label_set_text_fmt(crossfade_value, "%d s", seconds);
+}
+
 static void gapless_toggle_cb(lv_event_t *e) {
 	(void)e;
-	musicsettings_set_gapless_enabled(lv_obj_has_state(gapless_switch, LV_STATE_CHECKED));
+	bool enabled = lv_obj_has_state(gapless_switch, LV_STATE_CHECKED);
+	musicsettings_set_gapless_enabled(enabled);
+	// Crossfade cannot overlap without the hold. Turn it off too, so the
+	// switch does not promise an effect the engine will not produce.
+	if (!enabled && config_get_bool("audio", "crossfade", false)) {
+		config_set_bool("audio", "crossfade", false);
+		config_save();
+		crossfade_apply_setting();
+		crossfade_refresh_labels();
+	}
 }
 
 static void dre_toggle_cb(lv_event_t *e) {
@@ -306,6 +383,21 @@ static void build_fade_page(gui_config_t *cfg) {
 		lv_obj_add_state(gapless_switch, LV_STATE_CHECKED);
 	}
 
+	// True crossfade, off by default. Duration runs to 12 seconds, one step
+	// per second. The row collapses when the switch is off, like the fade row.
+	crossfade_card = settingsrow_toggle_slider(container, "musicsettings_true_crossfade", XFADE_STEPS, &crossfade_switch,
+												&crossfade_value, &crossfade_slider, crossfade_toggle_cb,
+												crossfade_slider_cb);
+	lv_slider_set_value(crossfade_slider, crossfade_seconds_setting() - XFADE_MIN_SECONDS, LV_ANIM_OFF);
+	{
+		lv_obj_t *note = lv_label_create(container);
+		lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+		lv_obj_set_width(note, lv_pct(100));
+		lv_obj_add_style(note, &theme_style_text_dim, 0);
+		lv_obj_set_style_text_font(note, &font_ui_22, 0);
+		lv_label_set_text(note, tr("musicsettings_true_crossfade_note"));
+	}
+
 	fade_card = settingsrow_toggle_slider(container, "fade", FADE_STEPS, &fade_switch, &fade_value,
 										  &fade_slider, fade_toggle_cb, fade_slider_cb);
 	lv_slider_set_value(fade_slider, fade_seconds_setting() - FADE_MIN_SECONDS, LV_ANIM_OFF);
@@ -318,6 +410,7 @@ static void build_fade_page(gui_config_t *cfg) {
 	lv_label_set_text(note, tr("musicsettings_fade_note"));
 
 	fade_refresh_labels();
+	crossfade_refresh_labels();
 	switcher_attach_back_gesture(fade_screen);
 }
 
@@ -385,6 +478,210 @@ static void build_soundfield_page(gui_config_t *cfg) {
 
 	soundfield_refresh();
 	switcher_attach_back_gesture(soundfield_screen);
+}
+
+
+// ---------------------------------------------------------------------------
+// Rockbox bass: perceptual bass enhancement (PBE) and the Bass / Treble tone
+// controls, ported from Rockbox's DSP. The engine is in src/system/audio/pbe.c.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *rbbass_screen;
+static lv_obj_t *pbe_switch, *pbe_card, *pbe_value, *pbe_slider;
+static lv_obj_t *pbe_precut_value, *pbe_precut_slider, *pbe_precut_card;
+static lv_obj_t *tone_bass_value, *tone_bass_slider, *tone_treble_value, *tone_treble_slider;
+static int pbe_last_strength = 25; // what the switch turns back on to (Rockbox users often run 25 %)
+
+// Steps as Rockbox's settings_list.c has them: PBE in 25 %, precut in 0.1 dB.
+#define PBE_STEP 25
+#define PBE_STEPS (PBE_STRENGTH_MAX / PBE_STEP + 1)
+#define PRECUT_STEPS (PBE_PRECUT_MAX - PBE_PRECUT_MIN + 1)
+
+static lv_obj_t *sr_pill[SURROUND_DELAYS], *sr_detail[5];
+static lv_obj_t *sr_bal_value, *sr_bal_slider, *sr_fx1_value, *sr_fx1_slider, *sr_fx2_value, *sr_fx2_slider;
+static lv_obj_t *sr_side_switch, *sr_mix_value, *sr_mix_slider;
+static lv_obj_t *afr_pill[4];
+static lv_obj_t *rbdsp_switch;
+
+static void rbdsp_master_cb(lv_event_t *e) {
+	(void)e;
+	rbdsp_set_enabled(lv_obj_has_state(rbdsp_switch, LV_STATE_CHECKED));
+}
+#define TONE_STEPS (TONE_MAX - TONE_MIN + 1)
+
+static void rbbass_labels(void) {
+	int s = pbe_get_strength();
+	lv_label_set_text_fmt(pbe_value, "%d%%", s > 0 ? s : pbe_last_strength);
+	int p = pbe_get_precut();
+	lv_label_set_text_fmt(pbe_precut_value, "%s%d.%d dB", p < 0 ? "-" : "", (p < 0 ? -p : p) / 10, (p < 0 ? -p : p) % 10);
+	lv_label_set_text_fmt(tone_bass_value, "%+d dB", tone_get_bass());
+	lv_label_set_text_fmt(tone_treble_value, "%+d dB", tone_get_treble());
+	lv_label_set_text_fmt(sr_bal_value, "%d%%", surround_get_balance());
+	lv_label_set_text_fmt(sr_fx1_value, "%d Hz", surround_get_fx1());
+	lv_label_set_text_fmt(sr_fx2_value, "%d Hz", surround_get_fx2());
+	lv_label_set_text_fmt(sr_mix_value, "%d%%", surround_get_mix());
+}
+
+static void rbbass_refresh(void) {
+	bool on = pbe_get_strength() > 0;
+	if (on) {
+		lv_obj_add_state(pbe_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(pbe_switch, LV_STATE_CHECKED);
+	}
+	settingsrow_toggle_slider_expanded(pbe_card, on);
+	lv_obj_set_hidden(pbe_precut_card, !on);
+	for (int i = 0; i < SURROUND_DELAYS; i++) settingsrow_pill_active(sr_pill[i], surround_get_delay() == surround_delay_table[i]);
+	for (int i = 0; i < 5; i++) lv_obj_set_hidden(sr_detail[i], surround_get_delay() == 0);
+	if (surround_get_side_only()) {
+		lv_obj_add_state(sr_side_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(sr_side_switch, LV_STATE_CHECKED);
+	}
+	for (int i = 0; i < 4; i++) settingsrow_pill_active(afr_pill[i], afr_get() == i);
+	rbbass_labels();
+}
+
+static void sr_delay_cb(lv_event_t *e) {
+	surround_set_delay((int)(intptr_t)lv_event_get_user_data(e));
+	rbbass_refresh();
+}
+static void sr_bal_cb(lv_event_t *e) { (void)e; surround_set_balance((int)lv_slider_get_value(sr_bal_slider)); rbbass_labels(); }
+static void sr_fx1_cb(lv_event_t *e) { (void)e; surround_set_fx1(600 + 200 * (int)lv_slider_get_value(sr_fx1_slider)); rbbass_labels(); }
+static void sr_fx2_cb(lv_event_t *e) { (void)e; surround_set_fx2(40 + 40 * (int)lv_slider_get_value(sr_fx2_slider)); rbbass_labels(); }
+static void sr_mix_cb(lv_event_t *e) { (void)e; surround_set_mix(5 * (int)lv_slider_get_value(sr_mix_slider)); rbbass_labels(); }
+static void sr_side_cb(lv_event_t *e) {
+	(void)e;
+	surround_set_side_only(lv_obj_has_state(sr_side_switch, LV_STATE_CHECKED));
+}
+static void afr_cb(lv_event_t *e) {
+	afr_set((int)(intptr_t)lv_event_get_user_data(e));
+	rbbass_refresh();
+}
+
+static void pbe_toggle_cb(lv_event_t *e) {
+	(void)e;
+	bool on = lv_obj_has_state(pbe_switch, LV_STATE_CHECKED);
+	if (!on && pbe_get_strength() > 0) {
+		pbe_last_strength = pbe_get_strength();
+	}
+	pbe_set_strength(on ? pbe_last_strength : 0);
+	lv_slider_set_value(pbe_slider, pbe_last_strength / PBE_STEP, LV_ANIM_OFF);
+	rbbass_refresh();
+}
+
+static void pbe_slider_cb(lv_event_t *e) {
+	(void)e;
+	int v = (int)lv_slider_get_value(pbe_slider) * PBE_STEP;
+	if (v <= 0) {
+		v = PBE_STEP; // the switch is what turns it off
+		lv_slider_set_value(pbe_slider, 1, LV_ANIM_OFF);
+	}
+	pbe_last_strength = v;
+	pbe_set_strength(v);
+	rbbass_labels();
+}
+
+static void pbe_precut_cb(lv_event_t *e) {
+	(void)e;
+	pbe_set_precut(PBE_PRECUT_MIN + (int)lv_slider_get_value(pbe_precut_slider));
+	rbbass_labels();
+}
+
+static void tone_bass_cb(lv_event_t *e) {
+	(void)e;
+	tone_set_bass(TONE_MIN + (int)lv_slider_get_value(tone_bass_slider));
+	rbbass_labels();
+}
+
+static void tone_treble_cb(lv_event_t *e) {
+	(void)e;
+	tone_set_treble(TONE_MIN + (int)lv_slider_get_value(tone_treble_slider));
+	rbbass_labels();
+}
+
+static void build_rbbass_page(gui_config_t *cfg) {
+	rbbass_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(rbbass_screen, cfg, "Rockbox DSP");
+	// Master switch: off means none of the effects below are heard.
+	settingsrow_toggle(container, "Rockbox DSP", &rbdsp_switch, rbdsp_master_cb);
+	if (rbdsp_enabled()) {
+		lv_obj_add_state(rbdsp_switch, LV_STATE_CHECKED);
+	}
+	lv_obj_t *master_note = lv_label_create(container);
+	lv_label_set_long_mode(master_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(master_note, lv_pct(100));
+	lv_obj_add_style(master_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(master_note, &font_ui_22, 0);
+	lv_label_set_text(master_note, "Turns all Rockbox effects on this page on or off. While it is off, nothing below changes the sound.");
+
+	settingsrow_heading(container, "Bass / Treble");
+
+	if (pbe_get_strength() > 0) {
+		pbe_last_strength = pbe_get_strength();
+	}
+	pbe_card = settingsrow_toggle_slider(container, "PBE (Perceptual Bass Enhancement)", PBE_STEPS, &pbe_switch, &pbe_value,
+										 &pbe_slider, pbe_toggle_cb, pbe_slider_cb);
+	{
+		// The long name scrolls beside the switch instead of running under it.
+		lv_obj_update_layout(pbe_card);
+		lv_obj_t *name = settingsrow_name_label(pbe_card);
+		int32_t w = lv_obj_get_content_width(pbe_card) - lv_obj_get_width(pbe_switch) - 12;
+		lv_label_set_long_mode(name, LV_LABEL_LONG_SCROLL_CIRCULAR);
+		lv_obj_set_width(name, w > 40 ? w : 40);
+	}
+	lv_slider_set_value(pbe_slider, pbe_last_strength / PBE_STEP, LV_ANIM_OFF);
+
+	pbe_precut_card = settingsrow_slider(container, "PBE precut", PRECUT_STEPS, &pbe_precut_value, &pbe_precut_slider,
+										 pbe_precut_cb);
+	lv_slider_set_value(pbe_precut_slider, pbe_get_precut() - PBE_PRECUT_MIN, LV_ANIM_OFF);
+
+	settingsrow_slider(container, "Bass (200 Hz)", TONE_STEPS, &tone_bass_value, &tone_bass_slider, tone_bass_cb);
+	lv_slider_set_value(tone_bass_slider, tone_get_bass() - TONE_MIN, LV_ANIM_OFF);
+	settingsrow_slider(container, "Treble (3.5 kHz)", TONE_STEPS, &tone_treble_value, &tone_treble_slider,
+					   tone_treble_cb);
+	lv_slider_set_value(tone_treble_slider, tone_get_treble() - TONE_MIN, LV_ANIM_OFF);
+
+	settingsrow_heading(container, "Haas surround");
+	lv_obj_t *pills;
+	settingsrow_pills(container, "Surround", &pills);
+	for (int i = 0; i < SURROUND_DELAYS; i++) {
+		char t[16];
+		int ms = surround_delay_table[i];
+		if (ms) {
+			snprintf(t, sizeof(t), "%d ms", ms);
+		} else {
+			snprintf(t, sizeof(t), "Off");
+		}
+		sr_pill[i] = settingsrow_pill_text(pills, t, ms, sr_delay_cb);
+	}
+	sr_detail[0] = settingsrow_slider(container, "Balance", 100, &sr_bal_value, &sr_bal_slider, sr_bal_cb);
+	lv_slider_set_value(sr_bal_slider, surround_get_balance(), LV_ANIM_OFF);
+	sr_detail[1] = settingsrow_slider(container, "fx1 (high)", 38, &sr_fx1_value, &sr_fx1_slider, sr_fx1_cb);
+	lv_slider_set_value(sr_fx1_slider, (surround_get_fx1() - 600) / 200, LV_ANIM_OFF);
+	sr_detail[2] = settingsrow_slider(container, "fx2 (low)", 10, &sr_fx2_value, &sr_fx2_slider, sr_fx2_cb);
+	lv_slider_set_value(sr_fx2_slider, (surround_get_fx2() - 40) / 40, LV_ANIM_OFF);
+	sr_detail[3] = settingsrow_toggle(container, "Side only", &sr_side_switch, sr_side_cb);
+	sr_detail[4] = settingsrow_slider(container, "Mix", 21, &sr_mix_value, &sr_mix_slider, sr_mix_cb);
+	lv_slider_set_value(sr_mix_slider, surround_get_mix() / 5, LV_ANIM_OFF);
+
+	settingsrow_heading(container, "AFR (Auditory Fatigue Reduction)");
+	settingsrow_pills(container, "AFR", &pills);
+	static const char *afr_names[4] = {"Off", "Weak", "Moderate", "Strong"};
+	for (int i = 0; i < 4; i++) afr_pill[i] = settingsrow_pill_text(pills, afr_names[i], i, afr_cb);
+
+	lv_obj_t *note = lv_label_create(container);
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(note, lv_pct(100));
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_label_set_text(note, "Rockbox's perceptual bass enhancement: the low band is delayed against the rest so the "
+							"bass sounds fuller, with Rockbox's own EQ curve on top. Lower the precut if it clips. "
+							"Haas surround widens the stage by delaying bands of one side; AFR softens 3 and 8 kHz "
+							"for long listening. Same order and values as Rockbox.");
+
+	rbbass_refresh();
+	switcher_attach_back_gesture(rbbass_screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -868,7 +1165,7 @@ static void build_mseb_page(gui_config_t *cfg) {
 	for (int i = 0; i < MSEB_BANDS; i++) {
 		lv_obj_t *card = lv_obj_create(container);
 		lv_obj_set_width(card, lv_pct(100));
-		lv_obj_set_height(card, 104);
+		lv_obj_set_height(card, 116);
 		lv_obj_add_style(card, &theme_style_card, 0);
 		lv_obj_set_style_radius(card, 12, 0);
 		lv_obj_set_style_border_width(card, 0, 0);
@@ -892,8 +1189,8 @@ static void build_mseb_page(gui_config_t *cfg) {
 
 		lv_obj_t *slider = lv_slider_create(card);
 		lv_obj_set_width(slider, lv_pct(100));
-		lv_obj_set_height(slider, 10);
-		lv_obj_align(slider, LV_ALIGN_BOTTOM_MID, 0, -10);
+		lv_obj_set_height(slider, 14);
+		lv_obj_align(slider, LV_ALIGN_BOTTOM_MID, 0, -14);
 		lv_slider_set_range(slider, -mseb_get_range(), mseb_get_range());
 		// MSEB sliders are bipolar: zero sits in the middle and the coloured
 		// bar grows from there, forwards for positives and backwards for
@@ -910,7 +1207,7 @@ static void build_mseb_page(gui_config_t *cfg) {
 		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 		lv_obj_set_style_bg_color(slider, lv_color_white(), LV_PART_KNOB);
 		theme_apply_slider_knob(slider);
-		lv_obj_set_style_pad_all(slider, 7, LV_PART_KNOB);
+		lv_obj_set_style_pad_all(slider, 10, LV_PART_KNOB);
 		lv_obj_set_style_shadow_width(slider, 6, LV_PART_KNOB);
 		lv_obj_set_style_shadow_opa(slider, LV_OPA_30, LV_PART_KNOB);
 		lv_obj_set_style_shadow_color(slider, lv_color_black(), LV_PART_KNOB);
@@ -920,9 +1217,9 @@ static void build_mseb_page(gui_config_t *cfg) {
 		// that begins on the knob; anywhere else on the track the press goes to
 		// the card behind it and scrolls the page.
 		lv_obj_set_adv_hittest(slider, true);
-		// The knob is 24 px across, and with ADV_HITTEST the extended click area
+		// The knob is 34 px across, and with ADV_HITTEST the extended click area
 		// belongs to the knob alone rather than padding the whole track.
-		lv_obj_set_ext_click_area(slider, 18);
+		lv_obj_set_ext_click_area(slider, 32);
 		lv_obj_add_event_cb(slider, mseb_slider_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
 		lv_obj_add_event_cb(slider, mseb_released_cb, LV_EVENT_RELEASED, NULL);
 
@@ -1094,6 +1391,10 @@ static lv_obj_t *allow_delete_switch;
 static lv_obj_t *library_screen;
 static lv_obj_t *album_view_switch;
 static lv_obj_t *album_head_switch;
+static lv_obj_t *album_grid_switch, *album_grid_pills;
+// Under the switch: 2, 3 or 4 tiles to a line.
+#define GRID_COLUMN_PILLS 3
+static lv_obj_t *grid_column_pill[GRID_COLUMN_PILLS];
 static lv_obj_t *quality_badges_switch;
 static lv_obj_t *go_to_current_switch;
 
@@ -1345,6 +1646,36 @@ static void album_head_cb(lv_event_t *e) {
 	medialist_set_album_head(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void album_grid_refresh(void) {
+	if (!album_grid_switch) {
+		return;
+	}
+	if (medialist_album_grid()) {
+		lv_obj_add_state(album_grid_switch, LV_STATE_CHECKED);
+		lv_obj_set_hidden(album_grid_pills, false);
+	} else {
+		lv_obj_remove_state(album_grid_switch, LV_STATE_CHECKED);
+		lv_obj_set_hidden(album_grid_pills, true);
+	}
+	for (int i = 0; i < GRID_COLUMN_PILLS; i++) {
+		settingsrow_pill_active(grid_column_pill[i], medialist_grid_columns() == i + 2);
+	}
+}
+
+static void album_grid_cb(lv_event_t *e) {
+	(void)e;
+	medialist_set_album_grid(lv_obj_has_state(album_grid_switch, LV_STATE_CHECKED));
+	album_grid_refresh();
+}
+
+static void grid_columns_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	medialist_set_grid_columns((int)(intptr_t)lv_event_get_user_data(e));
+	album_grid_refresh();
+}
+
 static lv_obj_t *nowplaying_at_boot_switch;
 
 static void nowplaying_at_boot_cb(lv_event_t *e) {
@@ -1354,6 +1685,20 @@ static void nowplaying_at_boot_cb(lv_event_t *e) {
 
 static void go_to_current_cb(lv_event_t *e) {
 	medialist_set_go_to_current(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+// Whether the playlists are the files in the card's Playlists folder rather
+// than the index's own. The switch only says which; playlists.c does the rest,
+// and the index's playlists are there again when it is turned off.
+static lv_obj_t *card_playlists_switch;
+
+bool musicsettings_card_playlists(void) { return config_get_bool("music", "card_playlists", false); }
+
+static void card_playlists_cb(lv_event_t *e) {
+	bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+	config_set_bool("music", "card_playlists", on);
+	config_save();
+	playlists_set_card_folder_mode(on);
 }
 
 static void quality_badges_cb(lv_event_t *e) {
@@ -1438,8 +1783,8 @@ static void cover_accent_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 
 static lv_obj_t *layout_standard_pill;
-static lv_obj_t *layout_alternative_pill;
-static lv_obj_t *layout_studio_pill;
+static lv_obj_t *layout_compact_pill;
+static lv_obj_t *layout_carousel_pill;
 
 static void layout_refresh(void) {
 	if (!layout_standard_pill) {
@@ -1447,8 +1792,8 @@ static void layout_refresh(void) {
 	}
 	player_layout_t chosen = player_layout_get();
 	settingsrow_pill_active(layout_standard_pill, chosen == PLAYER_LAYOUT_STANDARD);
-	settingsrow_pill_active(layout_alternative_pill, chosen == PLAYER_LAYOUT_ALTERNATIVE);
-	settingsrow_pill_active(layout_studio_pill, chosen == PLAYER_LAYOUT_STUDIO);
+	settingsrow_pill_active(layout_compact_pill, chosen == PLAYER_LAYOUT_COMPACT);
+	settingsrow_pill_active(layout_carousel_pill, chosen == PLAYER_LAYOUT_CAROUSEL);
 }
 
 static void layout_pick_cb(lv_event_t *e) {
@@ -1508,6 +1853,18 @@ static void build_library_page(gui_config_t *cfg) {
 		lv_obj_add_state(album_head_switch, LV_STATE_CHECKED);
 	}
 
+	// How the lists of albums are laid out: a row each, or a grid of covers two,
+	// three or four to a line. The pills are numbers, the same in every language.
+	settingsrow_toggle_pills(container, "musicsettings_album_grid", album_grid_cb, &album_grid_switch, &album_grid_pills);
+	for (int i = 0; i < GRID_COLUMN_PILLS; i++) {
+		char columns[4];
+		snprintf(columns, sizeof(columns), "%d", i + 2);
+		grid_column_pill[i] = settingsrow_pill_text(album_grid_pills, columns, i + 2, grid_columns_cb);
+	}
+	option_note(container, "musicsettings_album_grid_note");
+	album_grid_refresh();
+	theme_register_refresh(album_grid_refresh);
+
 	// Who a row is by, under its title, on the lists picked here.
 	settingsrow_toggle_pills(container, "musicsettings_show_artist", artist_toggle_cb, &artist_switch, &artist_pills);
 	artist_pill[0] = settingsrow_pill(artist_pills, "music_all_tracks", MEDIALIST_ARTIST_TRACKS, artist_pick_cb);
@@ -1545,6 +1902,13 @@ static void build_library_page(gui_config_t *cfg) {
 		lv_obj_add_state(allow_delete_switch, LV_STATE_CHECKED);
 	}
 
+	// The playlists as the .m3u files in the card's Playlists folder.
+	settingsrow_toggle(container, "musicsettings_card_playlists", &card_playlists_switch, card_playlists_cb);
+	option_note(container, "musicsettings_card_playlists_note");
+	if (musicsettings_card_playlists()) {
+		lv_obj_add_state(card_playlists_switch, LV_STATE_CHECKED);
+	}
+
 	switcher_attach_back_gesture(library_screen);
 }
 
@@ -1565,10 +1929,10 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 	settingsrow_pills(container, "musicsettings_player_layout", &layout_pills);
 	layout_standard_pill =
 		settingsrow_pill(layout_pills, "musicsettings_layout_standard", PLAYER_LAYOUT_STANDARD, layout_pick_cb);
-	layout_alternative_pill =
-		settingsrow_pill(layout_pills, "musicsettings_layout_alternative", PLAYER_LAYOUT_ALTERNATIVE, layout_pick_cb);
-	layout_studio_pill =
-		settingsrow_pill(layout_pills, "musicsettings_layout_studio", PLAYER_LAYOUT_STUDIO, layout_pick_cb);
+	layout_compact_pill =
+		settingsrow_pill(layout_pills, "Square", PLAYER_LAYOUT_COMPACT, layout_pick_cb);
+	layout_carousel_pill =
+		settingsrow_pill(layout_pills, "Carousel", PLAYER_LAYOUT_CAROUSEL, layout_pick_cb);
 
 	layout_refresh();
 	theme_register_refresh(layout_refresh);
@@ -1866,14 +2230,24 @@ static void bit_perfect_hold(bool on) {
 	refresh_active_chevrons();
 }
 
-static void bit_perfect_toggle_cb(lv_event_t *e) {
-	(void)e;
-	bool on = lv_obj_has_state(bit_perfect_switch, LV_STATE_CHECKED);
+static void bit_perfect_apply(bool on) {
 	config_set_int("audio", "bit_perfect", on ? 1 : 0);
 	config_save();
 	audio_set_bit_perfect(on);
 	bit_perfect_hold(on);
 	bit_perfect_paint();
+}
+
+static void bit_perfect_toggle_cb(lv_event_t *e) {
+	(void)e;
+	bit_perfect_apply(lv_obj_has_state(bit_perfect_switch, LV_STATE_CHECKED));
+}
+
+void musicsettings_set_bit_perfect(bool enabled) {
+	if (bit_perfect_switch) {
+		lv_obj_set_state(bit_perfect_switch, LV_STATE_CHECKED, enabled);
+	}
+	bit_perfect_apply(enabled);
 }
 
 static void musicsettings_loaded_cb(lv_event_t *e) {
@@ -1898,8 +2272,13 @@ void musicsettings_init(gui_config_t *cfg) {
 	build_nowplaying_page(cfg);
 	settingsrow_add(container, "musicsettings_now_playing", NULL, switch_screen_cb, nowplaying_screen);
 
+	// Upstream hides Last.fm because its release has no keys. The AP80 build
+	// keeps it: with the user's own keys in streaming-keys.ini it works.
 	lastfmsettings_init(cfg);
 	settingsrow_add(container, "lastfm", NULL, switch_screen_cb, lastfmsettings_screen());
+
+	listenbrainzsettings_init(cfg);
+	settingsrow_add(container, "listenbrainz", NULL, switch_screen_cb, listenbrainzsettings_screen());
 
 	settingsrow_heading(container, "musicsettings_section_playback");
 	build_playback_page(cfg);
@@ -1937,6 +2316,10 @@ void musicsettings_init(gui_config_t *cfg) {
 	build_mseb_page(cfg);
 	mseb_row = settingsrow_add(container, "mseb", NULL, switch_screen_cb, mseb_screen);
 
+	// Rockbox's DSP effects, next to the other sound processing.
+	build_rbbass_page(cfg);
+	settingsrow_add(container, "Rockbox DSP", NULL, switch_screen_cb, rbbass_screen);
+
 	settingsrow_heading(container, "musicsettings_section_effects");
 	build_soundfield_page(cfg);
 	soundfield_row = settingsrow_add(container, "musicsettings_soundfield", NULL, switch_screen_cb, soundfield_screen);
@@ -1945,6 +2328,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	// pulls it back inside the head.
 	build_crossfeed_page(cfg);
 	crossfeed_row = settingsrow_add(container, "musicsettings_crossfeed", NULL, switch_screen_cb, crossfeed_screen);
+
 
 	build_balance_page(cfg);
 	balance_row = settingsrow_add(container, "musicsettings_balance_mono", NULL, switch_screen_cb, balance_screen);
@@ -2004,4 +2388,14 @@ void musicsettings_init(gui_config_t *cfg) {
 	// short between switching and writing it down.
 	bit_perfect_hold(bit_perfect_on);
 	bit_perfect_paint();
+}
+
+lv_obj_t *musicsettings_rockbox_screen(void) { return rbbass_screen; }
+
+void musicsettings_set_rockbox_enabled(bool enabled) {
+	rbdsp_set_enabled(enabled);
+	config_save();
+	if (rbdsp_switch) {
+		lv_obj_set_state(rbdsp_switch, LV_STATE_CHECKED, enabled);
+	}
 }

@@ -1,12 +1,13 @@
 #include "browser.h"
+#include "browserstate.h"
 
 #include <dirent.h>
 #include <errno.h>
+#include <malloc.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <malloc.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -15,24 +16,40 @@
 
 #include <pthread.h>
 
+#include "src/gui/fonts/fonts.h"
+#include "src/gui/library/playlistpage.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
-#include "src/gui/fonts/fonts.h"
+#include "src/gui/nowplaying/player.h"
+#include "src/gui/settings/musicsettings.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
-#include "src/gui/settings/musicsettings.h"
-#include "src/gui/library/playlistpage.h"
-#include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/shell/toast.h"
+#include "src/system/core/lang.h"
+#include "src/system/core/utils.h"
+#include "src/system/device/system.h"
 #include "src/system/library/cue.h"
 #include "src/system/library/folderorder.h"
+#include "src/system/library/playlists.h"
 #include "src/system/playback/device_state.h"
+#include "src/system/playback/playlist.h"
+#include "src/system/streaming/subsonic.h"
+#include "src/system/streaming/subsoniccache.h"
+#include "src/system/device/system.h"
 #include "src/gui/shell/toast.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
+#include "src/gui/shell/azindex.h"
+#include "src/system/core/config.h"
+#include "src/system/library/library.h"
+
+// forward declarations for virtual (Navidrome/Subsonic) helpers, defined later
+static bool is_virtual_path(const char *path);
+static void virtual_path_ids(const char *path, char *artist, size_t asz, char *album, size_t bsz);
 
 // ---------------------------------------------------------------------------
 // A windowed list.
@@ -93,6 +110,7 @@ lv_obj_t *browser_screen;
 static lv_obj_t *file_list; // the scrolling viewport
 static lv_obj_t *list_body; // as tall as the whole list; the rows live in here
 static lv_timer_t *thumb_timer;
+static azindex_t *az_index;
 
 static lv_style_t style_list_btn;
 static lv_style_t style_list_error;
@@ -111,6 +129,64 @@ static char current_path[512];
 static lv_obj_t *title_label;
 static gui_config_t *config;
 
+// How the folder and scroll are kept, and when they are written.
+//
+// The boot does not decide the folder: "remember track" restores the track a
+// moment after the interface is built, so the choice is made the first time the
+// page is opened (browser_refresh), by which time the track is there. Nothing
+// is written before a listing has actually loaded -- a late card or an empty
+// root must not erase what was remembered.
+static bool browser_started;
+static bool browser_user_chose;
+static bool listing_loaded;
+static bool suppress_scroll_save;
+static bool save_after_listing;
+static bool browser_state_dirty;
+static lv_timer_t *state_timer;
+
+// Scroll positions remembered while walking DOWN the tree, restored on the
+// way back up -- so going into an album and back does not land at the top of
+// a long folder. One slot per depth level. Declared here because the state
+// writer below stores them alongside the current folder.
+#define SCROLL_STACK_DEPTH BROWSER_STATE_STACK_MAX
+static int scroll_stack[SCROLL_STACK_DEPTH];
+static int scroll_stack_len;
+static int pending_scroll = -1; // applied by adopt_listing() when >= 0
+
+static bool state_file_path(char *out, size_t size) {
+	const char *path = config_path();
+	if (!path) {
+		return false;
+	}
+	int n = snprintf(out, size, "%s.browser", path);
+	return n >= 0 && (size_t)n < size;
+}
+
+static void save_browser_state(void) {
+	if (!browser_state_dirty || !listing_loaded) {
+		return;
+	}
+	char file[1024];
+	if (state_file_path(file, sizeof(file)) && browser_state_save(file, current_path, lv_obj_get_scroll_y(file_list), scroll_stack, scroll_stack_len)) {
+		browser_state_dirty = false;
+	}
+}
+
+static void state_timer_cb(lv_timer_t *timer) {
+	save_browser_state();
+	lv_timer_pause(timer);
+}
+
+// The position belongs to the folder being left: put it down before the path
+// changes, and have the new listing written once it has actually loaded.
+static void browser_user_navigation(void) {
+	browser_user_chose = true;
+	save_browser_state();
+	save_after_listing = true;
+}
+
+static void browser_open_dir(const char *path);
+
 // ---------------------------------------------------------------------------
 // the entries
 //
@@ -127,6 +203,9 @@ typedef struct {
 	uint32_t file_offset; // what gets appended to the folder path
 	folder_place_t place; // where a track sits on its record
 	uint8_t is_dir;
+	uint8_t is_virtual;		// remote (Navidrome/Subsonic) entry, not on the card
+	char virtual_id[64];	// Subsonic id, valid when is_virtual
+	char virtual_suffix[8]; // file extension, valid when is_virtual and !is_dir
 } entry_t;
 
 typedef struct {
@@ -192,7 +271,7 @@ static bool listing_reserve(listing_t *list, size_t needed_entries, size_t neede
 
 // `file` may be NULL, which means "the same as the name" -- every entry that
 // is a real thing on the card.
-static bool listing_add(listing_t *list, const char *name, const char *file, bool is_dir) {
+static bool listing_add(listing_t *list, const char *name, const char *file, bool is_dir, bool is_virtual, const char *virtual_id, const char *virtual_suffix) {
 	size_t name_len = strlen(name) + 1;
 	size_t file_len = file ? strlen(file) + 1 : 0;
 
@@ -212,6 +291,17 @@ static bool listing_add(listing_t *list, const char *name, const char *file, boo
 	}
 
 	list->entries[list->count].is_dir = is_dir ? 1 : 0;
+	list->entries[list->count].is_virtual = is_virtual ? 1 : 0;
+	if (is_virtual && virtual_id) {
+		snprintf(list->entries[list->count].virtual_id, sizeof(list->entries[list->count].virtual_id), "%s", virtual_id);
+	} else {
+		list->entries[list->count].virtual_id[0] = '\0';
+	}
+	if (is_virtual && virtual_suffix) {
+		snprintf(list->entries[list->count].virtual_suffix, sizeof(list->entries[list->count].virtual_suffix), "%s", virtual_suffix);
+	} else {
+		list->entries[list->count].virtual_suffix[0] = '\0';
+	}
 	memset(&list->entries[list->count].place, 0, sizeof(list->entries[list->count].place));
 	list->count++;
 
@@ -337,7 +427,11 @@ static void row_update_playmark(row_t *row) {
 	bool playing = false;
 	if (row->index >= 0 && (size_t)row->index < shown.count && np_path[0]) {
 		char full[sizeof(current_path) + 256 + 1];
-		snprintf(full, sizeof(full), "%s/%s", current_path, entry_file((size_t)row->index));
+		if (shown.entries[row->index].is_virtual) {
+			snprintf(full, sizeof(full), "%s", entry_file((size_t)row->index));
+		} else {
+			snprintf(full, sizeof(full), "%s/%s", current_path, entry_file((size_t)row->index));
+		}
 		if (shown.entries[row->index].is_dir) {
 			// A folder carries the mark when the track is somewhere under it,
 			// at any depth: walking down to what is playing should not pass
@@ -449,6 +543,14 @@ static void list_scroll_cb(lv_event_t *e) {
 	(void)e;
 
 	window_update();
+	azindex_flash(az_index);
+
+	if (browser_started && listing_loaded && !suppress_scroll_save && state_timer && lv_screen_active() == browser_screen) {
+		browser_user_chose = true;
+		browser_state_dirty = true;
+		lv_timer_reset(state_timer);
+		lv_timer_resume(state_timer);
+	}
 
 	if (thumb_timer) {
 		lv_timer_resume(thumb_timer);
@@ -483,8 +585,8 @@ static void thumbs_update(void) {
 
 		// Folders keep their folder icon: reading artwork for every album just
 		// to scroll past it is memory spent on a row that already says
-		// "folder".
-		if (shown.entries[row->index].is_dir) {
+		// "folder". Virtual (remote) rows never have local artwork either.
+		if (shown.entries[row->index].is_dir || shown.entries[row->index].is_virtual) {
 			row->thumb_settled = true;
 			continue;
 		}
@@ -537,9 +639,7 @@ static bool is_playable_file(const char *name) {
 	// -- opening every container to find out would be one extra read per row
 	// of every folder. An audio-only .mp4 is still found by the library scan,
 	// which opens the container anyway (see is_video_file in library.c).
-	static const char *const playable_exts[] = {".wav",  ".mp3",  ".flac", ".ogg", ".m4b", ".m4a",
-												 ".alac", ".aac",  ".dsf",  ".dff", ".aif", ".aiff",
-												 ".aifc", ".caf",  ".opus", ".wv",   ".ape"};
+	static const char *const playable_exts[] = {".wav", ".mp3", ".flac", ".ogg", ".m4b", ".m4a", ".alac", ".aac", ".dsf", ".dff", ".aif", ".aiff", ".aifc", ".caf", ".opus", ".wv", ".ape"};
 
 	if (playlist_is_junk_name(name)) {
 		return false; // a macOS resource fork with a .flac on the end is not a track
@@ -551,16 +651,6 @@ static bool is_playable_file(const char *name) {
 	}
 	return false;
 }
-
-static void browser_open_dir(const char *path);
-
-// Scroll positions remembered while walking DOWN the tree, restored on the
-// way back up -- so going into an album and back does not land at the top of
-// a long folder. One slot per depth level.
-#define SCROLL_STACK_DEPTH 12
-static int scroll_stack[SCROLL_STACK_DEPTH];
-static int scroll_stack_len;
-static int pending_scroll = -1; // applied by adopt_listing() when >= 0
 
 // Which row the pointer is over, or -1. The pool of row objects is reused as
 // the list scrolls, so a row's index has to be looked up rather than carried.
@@ -746,6 +836,9 @@ static bool gather_add(gather_t *g, const char *path) {
 // Everything playable under `dir`, in the order the browser lists it: its
 // folders first, each walked in turn, then its own tracks.
 static bool gather_walk(gather_t *g, const char *dir, int depth) {
+	if (is_virtual_path(dir)) {
+		return true; // don't export remote tracks through the gather/send path
+	}
 	if (depth > GATHER_MAX_DEPTH) {
 		return true;
 	}
@@ -870,7 +963,9 @@ static void sel_fav_cb(lv_event_t *e) {
 
 static void sel_add_cb(lv_event_t *e) {
 	(void)e;
-	selection_send(SEND_PLAYLIST);
+	if (!playlists_card_folder_mode()) {
+		selection_send(SEND_PLAYLIST);
+	}
 }
 
 static void sel_close_cb(lv_event_t *e) {
@@ -880,7 +975,79 @@ static void sel_close_cb(lv_event_t *e) {
 
 static void screen_unloaded_cb(lv_event_t *e) {
 	(void)e;
+	save_browser_state();
+	if (state_timer) {
+		lv_timer_pause(state_timer); // nothing is moving on a page that is gone
+	}
 	selection_stop();
+}
+
+// Plays a remote (Navidrome/Subsonic) track from the cache, fetching it first.
+// Mirrors subsonicpage's do_play: queue every song of the current list, fetch
+// the tapped one, then hand the queue to the device state.
+static void virtual_play(int index) {
+	subsoniccache_set_root(storage_sd_root());
+	if (!subsoniccache_ready()) {
+		toast_error("sd_card_missing");
+		return;
+	}
+
+	// Build the queue from every (virtual, non-dir) row currently shown.
+	// Use dynamic arrays sized to shown.count.
+	int count = 0;
+	int start = -1;
+	// First pass: count
+	for (size_t i = 0; i < shown.count; i++) {
+		if (shown.entries[i].is_virtual && !shown.entries[i].is_dir)
+			count++;
+	}
+	if (count == 0)
+		return;
+
+	// Allocate queue
+	char (*queue)[512] = calloc((size_t)count, 512);
+	const char **ptrs = calloc((size_t)count, sizeof(char *));
+	if (!queue || !ptrs) {
+		free(queue);
+		free(ptrs);
+		return;
+	}
+
+	int qi = 0;
+	for (size_t i = 0; i < shown.count; i++) {
+		if (!(shown.entries[i].is_virtual && !shown.entries[i].is_dir))
+			continue;
+		char cache[512];
+		const char *suf = shown.entries[i].virtual_suffix[0] ? shown.entries[i].virtual_suffix : "bin";
+		subsoniccache_path(shown.entries[i].virtual_id, suf, cache, sizeof(cache));
+		snprintf(queue[qi], 512, "%s", cache);
+		ptrs[qi] = queue[qi];
+		if ((int)i == index)
+			start = qi;
+		qi++;
+	}
+	if (start < 0)
+		start = 0;
+
+	// Fetch the tapped song synchronously.
+	const char *suf = shown.entries[index].virtual_suffix[0] ? shown.entries[index].virtual_suffix : "bin";
+	if (!subsoniccache_has(shown.entries[index].virtual_id)) {
+		subsoniccache_set_network_wanted(true);
+		bool ok = subsoniccache_fetch(shown.entries[index].virtual_id, suf);
+		subsoniccache_set_network_wanted(false);
+		if (!ok) {
+			toast_error(subsonic_last_error());
+			free(queue);
+			free(ptrs);
+			return;
+		}
+	}
+
+	device_state_play_list(ptrs, count, start);
+	switch_screen(player_screen);
+
+	free(queue);
+	free(ptrs);
 }
 
 static void entry_clicked_cb(lv_event_t *e) {
@@ -900,7 +1067,11 @@ static void entry_clicked_cb(lv_event_t *e) {
 	}
 
 	char full_path[sizeof(current_path) + 256 + 1];
-	snprintf(full_path, sizeof(full_path), "%s/%s", current_path, entry_file((size_t)index));
+	if (shown.entries[index].is_virtual) {
+		snprintf(full_path, sizeof(full_path), "%s", entry_file((size_t)index));
+	} else {
+		snprintf(full_path, sizeof(full_path), "%s/%s", current_path, entry_file((size_t)index));
+	}
 
 	if (shown.entries[index].is_dir) {
 		// Remember where this level was scrolled to for the way back up.
@@ -908,7 +1079,12 @@ static void entry_clicked_cb(lv_event_t *e) {
 			scroll_stack[scroll_stack_len++] = lv_obj_get_scroll_y(file_list);
 		}
 		pending_scroll = -1;
+		browser_user_navigation();
 		browser_open_dir(full_path);
+	} else if (shown.entries[index].is_virtual) {
+		// Remote (Navidrome/Subsonic) track: fetch it to the cache, then play
+		// the whole album's queued cache paths, the way the subsonic page does.
+		virtual_play(index);
 	} else {
 		player_play_file(full_path);
 		switch_screen(player_screen);
@@ -938,20 +1114,37 @@ static void show_if(lv_obj_t *obj, bool show) {
 	}
 }
 
+// Where a corner button sits: slot 0 at the right edge, each one further left
+// the next slot over.
+static void corner_place(lv_obj_t *btn, int slot) {
+	if (btn) {
+		lv_obj_align(btn, LV_ALIGN_TOP_RIGHT, -config->padding - slot * 62, config->padding + config->top_bar_height);
+	}
+}
+
 static void update_corner_buttons(void) {
+	// No "add to a playlist" over the card folder's, which are read only.
+	bool can_add = selecting && !playlists_card_folder_mode();
 	show_if(root_button, !selecting && browser_can_go_up());
 	show_if(shuffle_button, !selecting && listing_has_tracks());
 	show_if(sel_queue_btn, selecting);
 	show_if(sel_fav_btn, selecting);
-	show_if(sel_add_btn, selecting);
+	show_if(sel_add_btn, can_add);
 	show_if(sel_close_btn, selecting);
+	// The favourites and the queue close up over the playlist button's slot
+	// when it is not there.
+	corner_place(sel_fav_btn, can_add ? 2 : 1);
+	corner_place(sel_queue_btn, can_add ? 3 : 2);
 	if (title_label) {
-		settingsrow_title_corner_slots(title_label, config, selecting ? 4 : 2);
+		settingsrow_title_corner_slots(title_label, config, selecting ? (can_add ? 4 : 3) : 2);
 	}
 }
 
 static void root_button_cb(lv_event_t *e) {
 	(void)e;
+	browser_user_navigation();
+	scroll_stack_len = 0;
+	pending_scroll = -1;
 	browser_open_dir(root_path);
 }
 
@@ -989,6 +1182,10 @@ static void shuffle_button_cb(lv_event_t *e) {
 			continue;
 		}
 		if (seen++ == wanted) {
+			if (shown.entries[i].is_virtual) {
+				virtual_play((int)i);
+				return;
+			}
 			name = entry_file(i);
 			break;
 		}
@@ -1000,14 +1197,108 @@ static void shuffle_button_cb(lv_event_t *e) {
 	playlist_set_mode(musicsettings_endless_shuffle() ? PLAYBACK_MODE_SHUFFLE_REPEAT : PLAYBACK_MODE_SHUFFLE);
 
 	char full_path[1024];
-	snprintf(full_path, sizeof(full_path), "%s/%s", current_path, name);
+	if (is_virtual_path(current_path)) {
+		snprintf(full_path, sizeof(full_path), "%s", name);
+	} else {
+		snprintf(full_path, sizeof(full_path), "%s/%s", current_path, name);
+	}
 	player_play_file(full_path);
 	switch_screen(player_screen);
 }
 
-void browser_open_dir_public(const char *path) { browser_open_dir(path); }
+void browser_open_dir_public(const char *path) {
+	browser_user_navigation();
+	// A direct open is not a step down from the folder on screen, so the old
+	// ancestor scrolls no longer describe the walk back from here.
+	scroll_stack_len = 0;
+	pending_scroll = -1;
+	browser_open_dir(path);
+}
+
+#ifdef HOST_BUILD
+// The simulator's test hook: scroll the list as a finger would, so the
+// debounced state write can be exercised without a pointer.
+void browser_test_scroll(int y) {
+	if (file_list) {
+		lv_obj_scroll_to_y(file_list, y, LV_ANIM_OFF);
+	}
+}
+
+void browser_test_open_child(const char *path) {
+	if (!path || !path[0]) {
+		return;
+	}
+	if (scroll_stack_len < SCROLL_STACK_DEPTH) {
+		scroll_stack[scroll_stack_len++] = lv_obj_get_scroll_y(file_list);
+	}
+	pending_scroll = -1;
+	browser_user_navigation();
+	browser_open_dir(path);
+}
+#endif
+
+// For a normal power-off or restart, which does not come back through the
+// interface: the debounced write may still be waiting.
+void browser_state_flush(void) { save_browser_state(); }
 
 void browser_refresh(void) {
+	// The first open chooses the folder. A later open may do so again until
+	// the user has actually moved or scrolled: the card can be mounted after
+	// the first open (it was not there for the fallback to find), and the
+	// remembered folder should then be picked up rather than lost for the
+	// session.
+	if (!browser_started || !browser_user_chose) {
+		// The remembered folder, then the folder of the track "remember
+		// track" has just put back, then Music, then the card root. Nothing
+		// was chosen at boot so that the track is there by the time this asks.
+		char saved[sizeof(current_path)] = "";
+		char track[sizeof(current_path)] = "";
+		char file[1024];
+		char chosen[sizeof(current_path)] = "";
+		int scroll = 0;
+		int saved_scroll = 0;
+		int loaded_stack[BROWSER_STATE_STACK_MAX] = {0};
+		int loaded_stack_len = 0;
+		bool used_saved = false;
+
+		if (state_file_path(file, sizeof(file))) {
+			browser_state_load(file, saved, sizeof(saved), &saved_scroll, loaded_stack, BROWSER_STATE_STACK_MAX, &loaded_stack_len);
+		}
+		if (config_get_int("player", "remember_track", 0)) {
+			char virtual_path[sizeof(track)];
+			double position;
+			if (library_playback_state_load(virtual_path, sizeof(virtual_path), &position)) {
+				cue_split_path(virtual_path, track, sizeof(track));
+			}
+		}
+		if (browser_state_choose(root_path, saved, saved_scroll, track, chosen, sizeof(chosen), &scroll, &used_saved)) {
+			snprintf(current_path, sizeof(current_path), "%s", chosen);
+			pending_scroll = scroll;
+			// The ancestor scrolls belong to the saved folder's branch. Put
+			// them back only when that folder was really chosen: a fallback
+			// to the track, Music or the root must start a fresh walk, or
+			// the first step up would land at a stale position.
+			scroll_stack_len = 0;
+			if (used_saved) {
+				for (int i = 0; i < loaded_stack_len; i++) {
+					scroll_stack[i] = loaded_stack[i];
+				}
+				scroll_stack_len = loaded_stack_len;
+			}
+		} else if (!current_path[0] && strlen(root_path) < sizeof(current_path)) {
+			// Nothing came back at all (a root too long for the buffer): show
+			// the root rather than a page with no listing and no message.
+			snprintf(current_path, sizeof(current_path), "%s", root_path);
+			pending_scroll = 0;
+			scroll_stack_len = 0;
+		}
+		browser_started = true;
+	} else if (listing_loaded) {
+		// Re-read the folder on the way back in (the card may have changed):
+		// put the position down first, and come back to it after the listing.
+		save_browser_state();
+		pending_scroll = lv_obj_get_scroll_y(file_list);
+	}
 	if (current_path[0]) {
 		browser_open_dir(current_path);
 	}
@@ -1016,9 +1307,40 @@ void browser_refresh(void) {
 // Whether the chevron/swipe would walk up a folder rather than leave the
 // page. The swipe-back drag asks, because "up a folder" has no ready-made
 // previous page to show underneath.
-bool browser_can_go_up(void) { return current_path[0] && strcmp(current_path, root_path) != 0; }
+bool browser_can_go_up(void) {
+	if (is_virtual_path(current_path)) {
+		// virtual root has no parent inside the scheme
+		char a[SUBSONIC_ID_MAX], b[SUBSONIC_ID_MAX];
+		virtual_path_ids(current_path, a, sizeof(a), b, sizeof(b));
+		return a[0] != '\0'; // artists level -> can go up to root? no; deeper -> up
+	}
+	return current_path[0] && strcmp(current_path, root_path) != 0;
+}
 
 bool browser_go_up(void) {
+	if (is_virtual_path(current_path)) {
+		char a[SUBSONIC_ID_MAX], b[SUBSONIC_ID_MAX];
+		virtual_path_ids(current_path, a, sizeof(a), b, sizeof(b));
+		if (b[0] != '\0') {
+			// songs -> albums
+			char parent[512];
+			snprintf(parent, sizeof(parent), "subsonic:/%s", a);
+			pending_scroll = scroll_stack_len > 0 ? scroll_stack[--scroll_stack_len] : -1;
+			browser_open_dir(parent);
+			return true;
+		}
+		if (a[0] != '\0') {
+			// albums -> artists (virtual root)
+			pending_scroll = scroll_stack_len > 0 ? scroll_stack[--scroll_stack_len] : -1;
+			browser_open_dir("subsonic:");
+			return true;
+		}
+		// at virtual root: leave to SD root
+		pending_scroll = scroll_stack_len > 0 ? scroll_stack[--scroll_stack_len] : -1;
+		browser_open_dir(root_path);
+		return true;
+	}
+
 	if (strcmp(current_path, root_path) == 0) {
 		return false; // already at root: the caller leaves the browser instead
 	}
@@ -1041,6 +1363,7 @@ bool browser_go_up(void) {
 	// Going up: restore where this level was left, if it was remembered.
 	pending_scroll = scroll_stack_len > 0 ? scroll_stack[--scroll_stack_len] : -1;
 
+	browser_user_navigation();
 	browser_open_dir(parent);
 	return true;
 }
@@ -1135,9 +1458,95 @@ static void listing_place_tracks(const char *path, listing_t *list) {
 // in it, as the browser lists them. `sheets` is a buffer for parsing its cue
 // sheets (NULL leaves them unsplit) and `claims` room for CUE_CLAIM_MAX names.
 // False when the folder cannot be opened. Off the UI thread.
+// ---------------------------------------------------------------------------
+// Virtual entries: the Navidrome/Subsonic catalog, shown inside the native
+// browser as a "Navidrome" folder. Paths use the "subsonic:" scheme:
+//   "subsonic:"            -> artists
+//   "subsonic:/<artist>"   -> albums of that artist
+//   "subsonic:/<a>/<album>"-> songs of that album
+// ---------------------------------------------------------------------------
+static bool is_virtual_path(const char *path) { return path && strncmp(path, "subsonic", 8) == 0; }
+
+static void virtual_path_ids(const char *path, char *artist, size_t asz, char *album, size_t bsz) {
+	artist[0] = '\0';
+	album[0] = '\0';
+	if (!path)
+		return;
+	const char *p = path + strlen("subsonic");
+	if (*p == ':')
+		p++;
+	if (*p == '/')
+		p++;
+	if (!*p)
+		return;
+	// first segment = artist id
+	char buf[256];
+	snprintf(buf, sizeof(buf), "%s", p);
+	char *slash = strchr(buf, '/');
+	if (slash) {
+		*slash = '\0';
+		snprintf(artist, asz, "%s", buf);
+		snprintf(album, bsz, "%s", slash + 1);
+	} else {
+		snprintf(artist, asz, "%s", buf);
+	}
+}
+
+static bool list_virtual_directory(const char *path, listing_t *out) {
+	out->count = 0;
+	out->pool_used = 0;
+
+	if (!subsonic_configured())
+		return false;
+
+	subsoniccache_set_root(storage_sd_root());
+
+	char artist[SUBSONIC_ID_MAX] = {0};
+	char album[SUBSONIC_ID_MAX] = {0};
+	virtual_path_ids(path, artist, sizeof(artist), album, sizeof(album));
+
+	if (artist[0] == '\0') {
+		// artists
+		subsonic_artist_t arr[256];
+		int n = subsonic_get_artists(arr, 256);
+		for (int i = 0; i < n; i++) {
+			char child[512];
+			snprintf(child, sizeof(child), "subsonic:/%s", arr[i].id);
+			listing_add(out, arr[i].name, child, true, true, arr[i].id, "");
+		}
+		return true;
+	}
+	if (album[0] == '\0') {
+		// albums of artist
+		subsonic_album_t arr[256];
+		int n = subsonic_get_albums(artist, arr, 256);
+		for (int i = 0; i < n; i++) {
+			char child[512];
+			snprintf(child, sizeof(child), "subsonic:/%s/%s", artist, arr[i].id);
+			listing_add(out, arr[i].name, child, true, true, arr[i].id, "");
+		}
+		return true;
+	}
+	// songs of album
+	subsonic_song_t arr[512];
+	int n = subsonic_get_songs(album, arr, 512);
+	for (int i = 0; i < n; i++) {
+		char cache[512];
+		subsoniccache_path(arr[i].id, arr[i].suffix[0] ? arr[i].suffix : "bin", cache, sizeof(cache));
+		char suf[8];
+		snprintf(suf, sizeof(suf), "%s", arr[i].suffix[0] ? arr[i].suffix : "bin");
+		listing_add(out, arr[i].title, cache, false, true, arr[i].id, suf);
+	}
+	return true;
+}
+
 static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets, char (*claims)[512]) {
 	out->count = 0;
 	out->pool_used = 0;
+
+	if (is_virtual_path(path)) {
+		return list_virtual_directory(path, out);
+	}
 
 	DIR *dir = opendir(path);
 	if (!dir) {
@@ -1183,7 +1592,7 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 					snprintf(label, sizeof(label), "%d", sheets->tracks[t].number);
 				}
 
-				if (out->count >= MAX_ENTRIES || !listing_add(out, label, file, false)) {
+				if (out->count >= MAX_ENTRIES || !listing_add(out, label, file, false, false, NULL, NULL)) {
 					break;
 				}
 			}
@@ -1253,7 +1662,7 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 			continue;
 		}
 
-		if (!listing_add(out, de->d_name, NULL, is_dir)) {
+		if (!listing_add(out, de->d_name, NULL, is_dir, false, NULL, NULL)) {
 			fprintf(stderr, "browser: out of memory at %zu entries\n", out->count);
 			break;
 		}
@@ -1263,8 +1672,7 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 	// Telling them apart matters: a truncated listing otherwise just looks like
 	// a folder with fewer files in it.
 	if (errno != 0) {
-		fprintf(stderr, "browser: readdir stopped after %zu entries in '%s': %s\n", out->count, path,
-				strerror(errno));
+		fprintf(stderr, "browser: readdir stopped after %zu entries in '%s': %s\n", out->count, path, strerror(errno));
 	}
 
 	closedir(dir);
@@ -1277,6 +1685,14 @@ static bool list_directory(const char *path, listing_t *out, cue_sheet_t *sheets
 
 	sort_pool = out->pool;
 	qsort(out->entries, out->count, sizeof(*out->entries), entry_cmp);
+
+	// Virtual entry: when at the SD root and a Subsonic/Navidrome server is
+	// configured, offer the remote catalog as a folder. It is not on the card,
+	// so it sorts after the real folders via is_dir (it is a dir) and the name.
+	if (root_path[0] && strcmp(path, root_path) == 0 && subsonic_configured()) {
+		listing_add(out, tr("subsonic"), "subsonic:", true, true, "", "");
+	}
+
 	return true;
 }
 
@@ -1383,6 +1799,8 @@ static void reader_start(void) {
 }
 
 static void browser_open_dir(const char *path) {
+	listing_loaded = false;
+
 	// The chosen rows are entries of the listing about to go.
 	selection_stop();
 
@@ -1406,6 +1824,7 @@ static void browser_open_dir(const char *path) {
 	shown.pool_used = 0;
 	lv_obj_set_height(list_body, ROW_PITCH);
 	lv_obj_scroll_to_y(file_list, 0, LV_ANIM_OFF);
+	azindex_set_rows(az_index, NULL, 0, false);
 
 	clear_message();
 	set_message("reading");
@@ -1422,6 +1841,32 @@ static void browser_open_dir(const char *path) {
 
 // Takes the finished listing over from the reader thread. Runs on the UI
 // thread, from the list tick.
+// Where each letter starts in the list on screen, so the A-Z strip can jump
+// to it. The list is sorted folders first, then files, each group alphabetically,
+// so a letter may appear in both groups; the first row that carries it is the one
+// the strip lands on.
+static void browser_rebuild_index(void) {
+	if (!az_index) {
+		return;
+	}
+	if (shown.count < AZINDEX_MIN_ROWS) {
+		azindex_set_rows(az_index, NULL, 0, false);
+		return;
+	}
+
+	int first[LIBRARY_INDEX_BUCKETS];
+	for (int i = 0; i < LIBRARY_INDEX_BUCKETS; i++) {
+		first[i] = -1;
+	}
+	for (size_t i = 0; i < shown.count; i++) {
+		int bucket = library_index_slot(library_index_letter(entry_name(i)));
+		if (first[bucket] < 0) {
+			first[bucket] = (int)i;
+		}
+	}
+	azindex_set_rows(az_index, first, (int)shown.count, false);
+}
+
 static void adopt_listing(void) {
 	// The rows point into `shown`, which is about to change hands. Park them
 	// first -- while `shown` is still the listing their indices refer to --
@@ -1481,7 +1926,17 @@ static void adopt_listing(void) {
 	if (target_scroll > max_scroll) {
 		target_scroll = max_scroll > 0 ? max_scroll : 0;
 	}
+	suppress_scroll_save = true;
 	lv_obj_scroll_to_y(file_list, target_scroll, LV_ANIM_OFF);
+	suppress_scroll_save = false;
+	listing_loaded = !failed;
+	if (save_after_listing) {
+		save_after_listing = false;
+		if (listing_loaded) {
+			browser_state_dirty = true;
+			save_browser_state();
+		}
+	}
 
 	if (failed) {
 		set_message("browser_open_failed");
@@ -1492,9 +1947,10 @@ static void adopt_listing(void) {
 	}
 
 	update_corner_buttons();
+	browser_rebuild_index();
+	azindex_flash(az_index);
 
-	fprintf(stderr, "browser: '%s': %zu entries, %d row widgets, %zu KB of names\n", current_path, shown.count,
-			ROW_POOL, shown.pool_used / 1024);
+	fprintf(stderr, "browser: '%s': %zu entries, %d row widgets, %zu KB of names\n", current_path, shown.count, ROW_POOL, shown.pool_used / 1024);
 }
 
 // ---------------------------------------------------------------------------
@@ -1545,10 +2001,7 @@ static void build_rows(int width) {
 		// Two lines at most: the cap on the height is what makes LV_LABEL_LONG_DOT
 		// cut the name there, with the ellipsis, instead of wrapping on past the
 		// row. A cap and not a height, so a one-line name stays centred.
-		lv_obj_set_style_max_height(row->label,
-									2 * lv_font_get_line_height(&font_ui_24) +
-										lv_obj_get_style_text_line_space(row->label, LV_PART_MAIN),
-									0);
+		lv_obj_set_style_max_height(row->label, 2 * lv_font_get_line_height(&font_ui_24) + lv_obj_get_style_text_line_space(row->label, LV_PART_MAIN), 0);
 
 		row->check = lv_image_create(row->button);
 		lv_image_set_src(row->check, &icon_check);
@@ -1581,14 +2034,14 @@ static void build_rows(int width) {
 
 // A button in the title row's corner, `slot` places from the right edge.
 // Hidden until something shows it.
-static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
+static lv_obj_t *corner_button(int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
 	lv_obj_t *btn = lv_btn_create(browser_screen);
 	lv_obj_set_size(btn, 56, 56);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_pad_all(btn, 0, 0);
-	lv_obj_align(btn, LV_ALIGN_TOP_RIGHT, -cfg->padding - slot * 62, cfg->padding + cfg->top_bar_height);
+	corner_place(btn, slot);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_set_hidden(btn, true);
 
@@ -1623,20 +2076,20 @@ void browser_init(gui_config_t *cfg) {
 	// Straight back to the top of the card, from however deep the walk went.
 	// Same corner, size and spacing as the buttons on the Music page, so the
 	// two pages' top right corners are the same place.
-	root_button = corner_button(cfg, 0, &icon_folder_root, root_button_cb);
+	root_button = corner_button(0, &icon_folder_root, root_button_cb);
 
 	// And this folder in a random order, in the slot to its left. Only where
 	// there is something to play: in a folder of nothing but folders it would
 	// be a control with no meaning, and the walk down to an album passes
 	// through several of those.
-	shuffle_button = corner_button(cfg, 1, &icon_shuffle, shuffle_button_cb);
+	shuffle_button = corner_button(1, &icon_shuffle, shuffle_button_cb);
 
 	// Selection mode's buttons, in the same corner while it lasts, from the
 	// right: close, a playlist, the favourites, the queue.
-	sel_close_btn = corner_button(cfg, 0, &icon_close, sel_close_cb);
-	sel_add_btn = corner_button(cfg, 1, &icon_list_plus, sel_add_cb);
-	sel_fav_btn = corner_button(cfg, 2, &icon_star_plus, sel_fav_cb);
-	sel_queue_btn = corner_button(cfg, 3, &icon_list_queue, sel_queue_cb);
+	sel_close_btn = corner_button(0, &icon_close, sel_close_cb);
+	sel_add_btn = corner_button(1, &icon_list_plus, sel_add_cb);
+	sel_fav_btn = corner_button(2, &icon_star_plus, sel_fav_cb);
+	sel_queue_btn = corner_button(3, &icon_list_queue, sel_queue_cb);
 	lv_obj_add_event_cb(browser_screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 
 	int content_top = settingsrow_content_top(cfg);
@@ -1670,6 +2123,7 @@ void browser_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_ver(file_list, 0, 0);
 	lv_obj_set_flex_grow(file_list, 1);
 	lv_obj_set_scroll_dir(file_list, LV_DIR_VER);
+	lv_obj_set_scrollbar_mode(file_list, LV_SCROLLBAR_MODE_AUTO);
 	lv_obj_add_event_cb(file_list, list_scroll_cb, LV_EVENT_SCROLL, NULL);
 
 	// As tall as the entire list. This is what gives the viewport something to
@@ -1693,6 +2147,10 @@ void browser_init(gui_config_t *cfg) {
 	player_sheet_attach_drag(file_list, true);
 	switcher_attach_back_gesture(file_list);
 
+	// A-Z strip down the right edge, like the Artist/Album lists: it appears
+	// while the list moves and jumps to a letter on tap or slide.
+	az_index = azindex_create(browser_screen, cfg, file_list, ROW_PITCH, window_update);
+
 	// Artwork is decoded on one thread, directories are read on another; the
 	// interface thread only ever draws.
 	coverloader_start();
@@ -1700,6 +2158,10 @@ void browser_init(gui_config_t *cfg) {
 
 	thumb_timer = lv_timer_create(thumb_timer_cb, THUMB_TICK_PERIOD_MS, NULL);
 	lv_timer_pause(thumb_timer);
+	state_timer = lv_timer_create(state_timer_cb, 1000, NULL);
+	lv_timer_pause(state_timer);
 
-	browser_open_dir(root_path);
+	// The folder is not read here. Opening the page calls browser_refresh(),
+	// which is late enough for "remember track" to have put its track back and
+	// for the card to have been mounted.
 }

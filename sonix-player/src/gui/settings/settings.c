@@ -28,6 +28,10 @@
 #include "src/system/device/power.h"
 #include "src/system/device/screenshot.h"
 #include "src/system/device/system.h"
+#include "src/system/input/keymap.h"
+#include "src/system/input/seekpolicy.h"
+#include "src/system/playback/device_state.h"
+#include "src/system/playback/sleeptimer.h"
 
 lv_obj_t *settings_screen;
 
@@ -37,7 +41,7 @@ static void clock_clicked_cb(lv_event_t *e) {
 }
 
 // In-line remote keys on the headphone cable: play/pause and the two skips.
-// Under More, since it is touched when headphones change, not daily.
+// Under Buttons, since it is touched when headphones change, not daily.
 static lv_obj_t *headset_switch;
 
 static void headset_toggled_cb(lv_event_t *e) {
@@ -46,6 +50,76 @@ static void headset_toggled_cb(lv_event_t *e) {
 }
 
 // Firmware update lives on the System page; see systempage.c.
+
+// ---------------------------------------------------------------------------
+// Nightly automatic sleep timer. The two time rows borrow the duration wheels:
+// they already run 0-23 and 00-59. Their own switches are hidden because one
+// switch governs the whole window.
+// ---------------------------------------------------------------------------
+static lv_obj_t *auto_sleep_switch;
+static settingsrow_duration_t auto_start_row;
+static settingsrow_duration_t auto_end_row;
+
+static void auto_sleep_refresh(void) {
+	if (!auto_sleep_switch) {
+		return;
+	}
+	sleeptimer_auto_t value;
+	sleeptimer_auto_get(&value);
+	if (value.enabled) {
+		lv_obj_add_state(auto_sleep_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(auto_sleep_switch, LV_STATE_CHECKED);
+	}
+	lv_obj_set_hidden(auto_start_row.card, !value.enabled);
+	lv_obj_set_hidden(auto_end_row.card, !value.enabled);
+}
+
+static void auto_sleep_toggle_cb(lv_event_t *e) {
+	(void)e;
+	sleeptimer_auto_t value;
+	sleeptimer_auto_get(&value);
+	value.enabled = lv_obj_has_state(auto_sleep_switch, LV_STATE_CHECKED);
+	sleeptimer_auto_set(&value);
+	player_sleep_timer_sync();
+	auto_sleep_refresh();
+}
+
+static void auto_sleep_start_cb(lv_event_t *e) {
+	(void)e;
+	sleeptimer_auto_t value;
+	sleeptimer_auto_get(&value);
+	value.start = settingsrow_duration_minutes(&auto_start_row);
+	sleeptimer_auto_set(&value);
+	player_sleep_timer_sync();
+}
+
+static void auto_sleep_end_cb(lv_event_t *e) {
+	(void)e;
+	sleeptimer_auto_t value;
+	sleeptimer_auto_get(&value);
+	value.end = settingsrow_duration_minutes(&auto_end_row);
+	sleeptimer_auto_set(&value);
+	player_sleep_timer_sync();
+}
+
+static void build_auto_sleep_rows(lv_obj_t *container) {
+	settingsrow_toggle(container, "auto_sleep_timer", &auto_sleep_switch, auto_sleep_toggle_cb);
+
+	settingsrow_toggle_duration(container, "auto_sleep_start", NULL, auto_sleep_start_cb, &auto_start_row);
+	settingsrow_duration_expanded(&auto_start_row, true);
+	lv_obj_set_hidden(auto_start_row.toggle, true);
+
+	settingsrow_toggle_duration(container, "auto_sleep_end", NULL, auto_sleep_end_cb, &auto_end_row);
+	settingsrow_duration_expanded(&auto_end_row, true);
+	lv_obj_set_hidden(auto_end_row.toggle, true);
+
+	sleeptimer_auto_t value;
+	sleeptimer_auto_get(&value);
+	settingsrow_duration_set_minutes(&auto_start_row, value.start);
+	settingsrow_duration_set_minutes(&auto_end_row, value.end);
+	auto_sleep_refresh();
+}
 
 // ---------------------------------------------------------------------------
 // Screen: the panel brightness, a continuous slider written straight to the
@@ -61,11 +135,15 @@ static lv_obj_t *brightness_value;
 static lv_obj_t *screen_off_value;
 static lv_obj_t *screen_off_slider;
 static lv_obj_t *doubletap_switch;
+static lv_obj_t *rotate_switch;
+
+static lv_obj_t *screensaver_card;
 static lv_obj_t *screensaver_switch;
 static lv_obj_t *screensaver_pills;
 static lv_obj_t *screensaver_album_pill;
 static lv_obj_t *screensaver_images_pill;
-static lv_obj_t *rotate_switch;
+static lv_obj_t *screensaver_show_date_row;
+static lv_obj_t *screensaver_show_date_switch;
 
 static void doubletap_toggle_cb(lv_event_t *e) {
 	(void)e;
@@ -76,8 +154,8 @@ static void doubletap_toggle_cb(lv_event_t *e) {
 }
 
 // The two pills under the switch, and which of them is lit. Hidden with the
-// screensaver off: "album or pictures" means nothing when there is no
-// screensaver to show either.
+// screensaver off: "album or pictures" and "show date" mean nothing when there
+// is no screensaver to show either.
 static void screensaver_refresh(void) {
 	if (!screensaver_switch) {
 		return;
@@ -86,13 +164,26 @@ static void screensaver_refresh(void) {
 	if (on) {
 		lv_obj_add_state(screensaver_switch, LV_STATE_CHECKED);
 		lv_obj_set_hidden(screensaver_pills, false);
+		if (screensaver_show_date_row) {
+			lv_obj_set_hidden(screensaver_show_date_row, false);
+		}
 	} else {
 		lv_obj_remove_state(screensaver_switch, LV_STATE_CHECKED);
 		lv_obj_set_hidden(screensaver_pills, true);
+		if (screensaver_show_date_row) {
+			lv_obj_set_hidden(screensaver_show_date_row, true);
+		}
 	}
 	screensaver_source_t source = screensaver_source();
 	settingsrow_pill_active(screensaver_album_pill, source == SCREENSAVER_SOURCE_ALBUM);
 	settingsrow_pill_active(screensaver_images_pill, source == SCREENSAVER_SOURCE_IMAGES);
+	if (screensaver_show_date_switch) {
+		if (screensaver_get_show_date()) {
+			lv_obj_add_state(screensaver_show_date_switch, LV_STATE_CHECKED);
+		} else {
+			lv_obj_remove_state(screensaver_show_date_switch, LV_STATE_CHECKED);
+		}
+	}
 }
 
 static void screensaver_toggle_cb(lv_event_t *e) {
@@ -121,6 +212,11 @@ static void screensaver_source_cb(lv_event_t *e) {
 
 	screensaver_set_source(chosen);
 	screensaver_refresh();
+}
+
+static void screensaver_show_date_cb(lv_event_t *e) {
+	(void)e;
+	screensaver_set_show_date(lv_obj_has_state(screensaver_show_date_switch, LV_STATE_CHECKED));
 }
 
 // Rotate screen: the picture turns 180 degrees and the touch panel with it.
@@ -264,8 +360,8 @@ static void build_screen_page(gui_config_t *cfg) {
 	// The Adwaita slider: thin round trough, accent fill, white knob.
 	brightness_slider = lv_slider_create(card);
 	lv_obj_set_width(brightness_slider, lv_pct(100));
-	lv_obj_set_height(brightness_slider, 10);
-	lv_obj_align(brightness_slider, LV_ALIGN_BOTTOM_MID, 0, -14);
+	lv_obj_set_height(brightness_slider, 14);
+	lv_obj_align(brightness_slider, LV_ALIGN_BOTTOM_MID, 0, -18);
 	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, 100);
 
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
@@ -278,7 +374,7 @@ static void build_screen_page(gui_config_t *cfg) {
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(brightness_slider, lv_color_white(), LV_PART_KNOB);
 	theme_apply_slider_knob(brightness_slider);
-	lv_obj_set_style_pad_all(brightness_slider, 8, LV_PART_KNOB);
+	lv_obj_set_style_pad_all(brightness_slider, 10, LV_PART_KNOB);
 	lv_obj_set_style_shadow_width(brightness_slider, 8, LV_PART_KNOB);
 	lv_obj_set_style_shadow_opa(brightness_slider, LV_OPA_30, LV_PART_KNOB);
 	lv_obj_set_style_shadow_color(brightness_slider, lv_color_black(), LV_PART_KNOB);
@@ -286,7 +382,7 @@ static void build_screen_page(gui_config_t *cfg) {
 
 	// A slim trough is a hard touch target; let the finger land anywhere in
 	// the card's lower half.
-	lv_obj_set_ext_click_area(brightness_slider, 24);
+	lv_obj_set_ext_click_area(brightness_slider, 34);
 
 	lv_obj_add_event_cb(brightness_slider, brightness_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_add_event_cb(brightness_slider, brightness_released_cb, LV_EVENT_RELEASED, NULL);
@@ -310,29 +406,51 @@ static void build_screen_page(gui_config_t *cfg) {
 		}
 	}
 
-	// The screensaver: a picture, the track and the time over everything else
-	// the moment the panel lights back up. A swipe up puts it away. The pills
-	// say where the picture comes from -- the record being played, or the
-	// card's own Screensaver folder.
-	settingsrow_toggle_pills(container, "screensaver", screensaver_toggle_cb, &screensaver_switch,
-							 &screensaver_pills);
-	screensaver_album_pill =
-		settingsrow_pill(screensaver_pills, "screensaver_source_album", SCREENSAVER_SOURCE_ALBUM, screensaver_source_cb);
-	screensaver_images_pill =
-		settingsrow_pill(screensaver_pills, "screensaver_source_images", SCREENSAVER_SOURCE_IMAGES, screensaver_source_cb);
-	screensaver_refresh();
-
 	// Upside down, for holding the player the other way up.
 	settingsrow_toggle(container, "settings_rotate_screen", &rotate_switch, rotate_toggle_cb);
 	if (config_get_int("screen", "rotate_180", 0)) {
 		lv_obj_add_state(rotate_switch, LV_STATE_CHECKED);
 	}
 
+	// Screensaver settings grouped in one card after Rotate screen: source and
+	// "Show date" appear inside the same box and only when enabled.
+	screensaver_card = settingsrow_toggle_pills(container, "screensaver", screensaver_toggle_cb, &screensaver_switch,
+												&screensaver_pills);
+	screensaver_album_pill =
+		settingsrow_pill(screensaver_pills, "screensaver_source_album", SCREENSAVER_SOURCE_ALBUM, screensaver_source_cb);
+	screensaver_images_pill =
+		settingsrow_pill(screensaver_pills, "screensaver_source_images", SCREENSAVER_SOURCE_IMAGES, screensaver_source_cb);
+
+	screensaver_show_date_row = lv_obj_create(screensaver_card);
+	lv_obj_set_size(screensaver_show_date_row, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(screensaver_show_date_row, 0, 0);
+	lv_obj_set_style_border_width(screensaver_show_date_row, 0, 0);
+	lv_obj_set_style_shadow_width(screensaver_show_date_row, 0, 0);
+	lv_obj_set_style_pad_all(screensaver_show_date_row, 0, 0);
+	lv_obj_set_scrollable(screensaver_show_date_row, false);
+	lv_obj_set_event_bubble(screensaver_show_date_row, true);
+	lv_obj_set_flex_flow(screensaver_show_date_row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(screensaver_show_date_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_gap(screensaver_show_date_row, 12, 0);
+
+	lv_obj_t *date_name = lv_label_create(screensaver_show_date_row);
+	lv_label_set_text(date_name, tr("screensaver_show_date"));
+	lv_obj_add_style(date_name, &theme_style_text, 0);
+	lv_obj_set_style_text_font(date_name, &font_ui_24, 0);
+	lv_label_set_long_mode(date_name, LV_LABEL_LONG_WRAP);
+	lv_obj_set_flex_grow(date_name, 1);
+
+	screensaver_show_date_switch = settingsrow_switch(screensaver_show_date_row, screensaver_show_date_cb);
+	if (screensaver_get_show_date()) {
+		lv_obj_add_state(screensaver_show_date_switch, LV_STATE_CHECKED);
+	}
+
+	screensaver_refresh();
+	theme_register_refresh(screensaver_refresh);
+
 	lv_obj_add_event_cb(screensettings_screen, screensettings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(screensettings_screen);
 	theme_register_refresh(refresh_brightness_slider);
-	// The pills carry hand-set colours, so a theme change has to repaint them.
-	theme_register_refresh(screensaver_refresh);
 }
 
 // The developer options row is kept in a global because it appears and
@@ -435,6 +553,43 @@ static void screenshot_toggled_cb(lv_event_t *e) {
 
 static void build_screenshot_card(lv_obj_t *container);
 
+// Skip buttons: whether next/previous change track or move inside the current
+// item. The values are cached in keymap.c for the input threads; the two pills
+// and the step row are only the interface to them.
+static lv_obj_t *skip_track_pill;
+static lv_obj_t *skip_seek_pill;
+static lv_obj_t *seek_step_pills[3];
+
+static const int SEEK_STEPS[3] = {10, 30, 60};
+
+static void refresh_seek_pills(void) {
+	if (!skip_track_pill || !skip_seek_pill) {
+		return;
+	}
+	settingsrow_pill_active(skip_track_pill, keymap_skip_mode() == SEEK_SKIP_TRACK);
+	settingsrow_pill_active(skip_seek_pill, keymap_skip_mode() == SEEK_SKIP_SEEK);
+
+	int step = keymap_seek_step();
+	for (int i = 0; i < 3; i++) {
+		settingsrow_pill_active(seek_step_pills[i], SEEK_STEPS[i] == step);
+	}
+}
+
+static void skip_mode_cb(lv_event_t *e) {
+	// A mode change while a hold is open must not leave the old direction
+	// running, and it is not a seek: drop the scrub rather than landing it.
+	device_state_scrub_cancel();
+	keymap_set_skip_mode((seek_skip_mode_t)(intptr_t)lv_event_get_user_data(e));
+	player_apply_seek_steps();
+	refresh_seek_pills();
+}
+
+static void seek_step_cb(lv_event_t *e) {
+	keymap_set_seek_step((int)(intptr_t)lv_event_get_user_data(e));
+	player_apply_seek_steps();
+	refresh_seek_pills();
+}
+
 static void build_other_page(gui_config_t *cfg) {
 	othersettings_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(othersettings_screen, cfg, "settings_keys");
@@ -445,6 +600,36 @@ static void build_other_page(gui_config_t *cfg) {
 	}
 
 	settingsrow_add(container, "remap_buttons", NULL, switch_screen_cb, remap_screen);
+
+	// What a skip gesture means, and how far one step goes. The two settings
+	// live beside the remap row because they describe the buttons, not the
+	// music; a book or a podcast still has its own jump sizes.
+	lv_obj_t *skip_pills = NULL;
+	lv_obj_t *skip_card = settingsrow_pills(container, "settings_skip_buttons", &skip_pills);
+	skip_track_pill =
+		settingsrow_pill(skip_pills, "settings_skip_track", SEEK_SKIP_TRACK, skip_mode_cb);
+	skip_seek_pill = settingsrow_pill(skip_pills, "settings_skip_seek", SEEK_SKIP_SEEK, skip_mode_cb);
+
+	// The note belongs to the card it explains, not floating between this card
+	// and the step below it at the same distance from both. One note for the
+	// whole model also keeps the step row above the fold on the 720 px panel.
+	lv_obj_t *skip_note = lv_label_create(skip_card);
+	lv_label_set_long_mode(skip_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(skip_note, lv_pct(100));
+	lv_obj_add_style(skip_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(skip_note, &font_ui_22, 0);
+	lv_label_set_text(skip_note, tr("settings_skip_note"));
+
+	lv_obj_t *step_pills = NULL;
+	settingsrow_pills(container, "settings_seek_step", &step_pills);
+	for (int i = 0; i < 3; i++) {
+		char label[8];
+		snprintf(label, sizeof(label), "%d s", SEEK_STEPS[i]);
+		seek_step_pills[i] = settingsrow_pill_text(step_pills, label, SEEK_STEPS[i], seek_step_cb);
+	}
+
+	refresh_seek_pills();
+	theme_register_refresh(refresh_seek_pills);
 
 	settingsrow_slider(container, "settings_volume_steps", VOLUME_STEP_MAX - VOLUME_STEP_MIN + 1, &volume_step_value,
 					   &volume_step_slider, volume_step_changed_cb);
@@ -555,6 +740,7 @@ void settings_init(gui_config_t *cfg) {
 	settingsrow_add(container, "settings_keyboard", NULL, switch_screen_cb, keyboard_screen);
 
 	settingsrow_heading(container, "settings_section_device");
+	build_auto_sleep_rows(container);
 	settingsrow_add(container, "date_and_time", NULL, clock_clicked_cb, NULL);
 	settingsrow_add(container, "power", NULL, switch_screen_cb, powersettings_screen);
 	settingsrow_add(container, "system", NULL, switch_screen_cb, systempage_screen);

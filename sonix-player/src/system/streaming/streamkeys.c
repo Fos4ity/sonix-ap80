@@ -7,6 +7,9 @@
 #include "build_gen/streamkeys_key.h"
 #include "src/system/core/config.h"
 #include "src/system/core/sha1.h"
+#include "src/system/streaming/hibykeys.h"
+#include "src/system/streaming/hibytidal.h"
+#include "src/system/streaming/tidalsource.h"
 
 #define STREAMKEYS_MAX_FILE 16384 // mirrored as MAX_FILE in the tool
 
@@ -21,6 +24,8 @@ static char qobuz_app_id[64];
 static char qobuz_app_secret[128];
 static char tidal_client_id[64];
 static char tidal_client_secret[128];
+static char youtube_client_id[128];
+static char youtube_client_secret[128];
 static char podcast_key[64];
 static char podcast_secret[128];
 static char lastfm_key[64];
@@ -112,6 +117,14 @@ static void parse_line(char *line, char section[32]) {
 		} else if (strcmp(key, "api_secret") == 0) {
 			dest = lastfm_secret;
 			dest_size = sizeof(lastfm_secret);
+		}
+	} else if (strcmp(section, "youtube") == 0) {
+		if (strcmp(key, "client_id") == 0) {
+			dest = youtube_client_id;
+			dest_size = sizeof(youtube_client_id);
+		} else if (strcmp(key, "client_secret") == 0) {
+			dest = youtube_client_secret;
+			dest_size = sizeof(youtube_client_secret);
 		}
 	} else if (strcmp(section, "tidal") == 0) {
 		if (strcmp(key, "client_id") == 0) {
@@ -259,10 +272,58 @@ void streamkeys_init(void) {
 		path = STREAMKEYS_PLAIN_PATH;
 	}
 
-	if (!path) {
+	// No Qobuz keys in a file: beside the stock firmware they can be read from
+	// the stock player itself (hibykeys.h). A file always wins, so keys someone
+	// put on the card are never overridden.
+	bool from_hiby = false;
+	if (!(qobuz_app_id[0] && qobuz_app_secret[0])) {
+		from_hiby = hibykeys_qobuz(qobuz_app_id, sizeof(qobuz_app_id), qobuz_app_secret, sizeof(qobuz_app_secret));
+		if (from_hiby) {
+			loaded_any = true;
+			printf("streamkeys: Qobuz keys read from the stock player on this device\n");
+		}
+	}
+
+	// Tidal, same source: the stock player holds its client secret as plain
+	// text, and the client id it pairs with is a public value (hibytidal.h).
+	// The keys file always wins here as well.
+	bool from_hiby_tidal = false;
+	if (!(tidal_client_id[0] && tidal_client_secret[0])) {
+		char secret[128];
+		if (hibytidal_secret(secret, sizeof(secret))) {
+			if (!tidal_client_secret[0]) {
+				snprintf(tidal_client_secret, sizeof(tidal_client_secret), "%s", secret);
+			}
+			if (!tidal_client_id[0]) {
+				snprintf(tidal_client_id, sizeof(tidal_client_id), "%s", HIBYTIDAL_CLIENT_ID);
+			}
+			from_hiby_tidal = true;
+			loaded_any = true;
+			printf("streamkeys: Tidal keys read from the stock player on this device\n");
+		}
+		wipe(secret, sizeof(secret));
+	}
+
+	// No stock player to read from, or its layout not recognised: the keys can
+	// come from a source file the owner saved to the card (tidalsource.h).
+	// Lowest priority; a keys file and the stock player both win over it.
+	bool from_source = false;
+	if (!(tidal_client_id[0] && tidal_client_secret[0])) {
+		from_source = tidalsource_read(tidal_client_id, sizeof(tidal_client_id), tidal_client_secret,
+									   sizeof(tidal_client_secret));
+		if (from_source) {
+			loaded_any = true;
+			printf("streamkeys: Tidal keys read from %s\n", TIDALSOURCE_PATH);
+		}
+	}
+
+	if (!path && !from_hiby && !from_hiby_tidal && !from_source) {
 		printf("streamkeys: no %s, Tidal, Qobuz, podcasts and Last.fm stay off\n",
 			   configured && configured[0] ? configured : STREAMKEYS_PATH);
 		return;
+	}
+	if (!path) {
+		path = (from_hiby || from_hiby_tidal) ? HIBYKEYS_BIN : TIDALSOURCE_PATH;
 	}
 
 	snprintf(source_path, sizeof(source_path), "%s", path);
@@ -283,6 +344,8 @@ const char *streamkeys_qobuz_app_id(void) { return or_null(qobuz_app_id); }
 const char *streamkeys_qobuz_app_secret(void) { return or_null(qobuz_app_secret); }
 const char *streamkeys_tidal_client_id(void) { return or_null(tidal_client_id); }
 const char *streamkeys_tidal_client_secret(void) { return or_null(tidal_client_secret); }
+const char *streamkeys_youtube_client_id(void) { return or_null(youtube_client_id); }
+const char *streamkeys_youtube_client_secret(void) { return or_null(youtube_client_secret); }
 
 const char *streamkeys_podcast_key(void) { return or_null(podcast_key); }
 const char *streamkeys_podcast_secret(void) { return or_null(podcast_secret); }

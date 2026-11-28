@@ -8,6 +8,7 @@
 // getter, and both places here have to read the period before changing it.
 #include "lvgl/src/misc/lv_timer_private.h"
 
+#include "src/gui/library/browser.h"
 #include "src/system/audio/waveform.h"
 #include "src/system/device/ota.h"
 #include "src/system/device/system.h"
@@ -22,12 +23,16 @@
 #include "src/system/library/audiobookdb.h"
 #include "src/system/device/clock.h"
 #include "src/system/playback/device_state.h"
+#include "src/system/playback/sleeptimer.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/remote/sonixlink.h"
+#include "src/system/streaming/abs_download.h"
 #include "src/system/streaming/qobuzcache.h"
+#include "src/system/streaming/subsoniccache.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcastdl.h"
 #include "src/system/streaming/tidalcache.h"
+#include "src/system/streaming/ytmcache.h"
 #include "src/system/device/adb.h"
 #include "src/system/library/library.h"
 #include "src/system/remote/airplay.h"
@@ -35,6 +40,7 @@
 #include "src/system/net/wifi.h"
 #include "src/system/net/wifitransfer.h"
 #include "src/system/lastfm/lastfm.h"
+#include "src/system/listenbrainz/listenbrainz.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/config.h"
@@ -620,13 +626,13 @@ static bool streaming_playback_active(void) {
 	if (!path[0]) {
 		return false;
 	}
-	return qobuzcache_owns(path) || tidalcache_owns(path) || podcastcache_owns(path);
+	return qobuzcache_owns(path) || tidalcache_owns(path) || ytmcache_owns(path) || podcastcache_owns(path);
 }
 
 // Whether the network is the point rather than an idle drain: an AirPlay
 // receiver waiting to be found, a DLNA server, a browser halfway through an
-// upload, a station streaming, a Qobuz/Tidal/podcast fetch or a Last.fm request
-// in flight.
+// upload, a station streaming, a Qobuz/Tidal/podcast/Subsonic fetch or a
+// Last.fm request in flight.
 //
 // The *_network_wanted() halves matter as much as the downloading ones: between
 // the end of one track and the first bytes of the next there is an HTTPS request
@@ -640,8 +646,10 @@ static bool wifi_in_use(void) {
 		   dlna_get_enabled() || sonixlink_get_enabled() ||
 		   wifitransfer_get_enabled() || qobuzcache_downloading_id() > 0 ||
 		   qobuzcache_network_wanted() || tidalcache_downloading_id() > 0 || tidalcache_network_wanted() ||
+		   ytmcache_downloading_id() > 0 || ytmcache_network_wanted() ||
 		   podcastcache_downloading_id() > 0 || podcastcache_network_wanted() || podcastdl_busy() ||
-		   lastfm_network_wanted() || ota_busy();
+		   subsoniccache_fetching() || subsoniccache_network_wanted() ||
+		   lastfm_network_wanted() || listenbrainz_network_wanted() || ota_busy() || abs_download_busy();
 }
 
 // Pushes the next suspend attempt out by the anti-hammer delay. A radio that has
@@ -697,8 +705,9 @@ static bool player_is_busy(bool playing, uint32_t input_idle) {
 		   library_scan_running() ||			   // a scan, which is also writing to the card
 		   audiobookdb_scan_running() || wifitransfer_running() || dlna_running() || airplay_running() ||
 		   sonixlink_is_connected() || // a phone driving the player, not a switch left on
-		   qobuzcache_downloading_id() > 0 || tidalcache_downloading_id() > 0 || podcastcache_downloading_id() > 0 ||
-		   ota_busy(); // a firmware update being fetched
+		   qobuzcache_downloading_id() > 0 || tidalcache_downloading_id() > 0 || ytmcache_downloading_id() > 0 ||
+		   podcastcache_downloading_id() > 0 || subsoniccache_fetching() ||
+		   ota_busy() || abs_download_busy(); // a firmware update being fetched
 }
 
 static void park_bluetooth_now(void) {
@@ -1021,6 +1030,10 @@ void power_shutdown(void) {
 	// never be written.
 	device_state_remember_flush();
 
+	// And where the file browser had got to: its scroll is written on a debounce
+	// too, and the page is not unloaded on the way down.
+	browser_state_flush();
+
 	// The time goes into the RTC before anything else, exactly as the stock
 	// player does on its way out: whatever the clock has learned since it was
 	// last set is otherwise lost the moment the power goes.
@@ -1035,6 +1048,7 @@ void power_shutdown(void) {
 	// the user never put there and will not listen to again.
 	qobuzcache_clear_on_exit();
 	tidalcache_clear_on_exit();
+	ytmcache_clear_on_exit();
 	podcastcache_clear_on_exit();
 	dlna_clear_on_exit();
 
@@ -1815,6 +1829,7 @@ void power_notify_activity(void) {
 	pthread_mutex_lock(&g_lock);
 	g_last_button_activity_ms = lv_tick_get();
 	pthread_mutex_unlock(&g_lock);
+	sleeptimer_note_activity();
 }
 
 // On the UI thread: the press is taken now rather than at the timer's next

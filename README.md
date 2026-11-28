@@ -1,4 +1,5 @@
 # Sonix Player, ported to the Hidizs AP80 Pro Max
+
 https://github.com/user-attachments/assets/0696cef4-4f2b-4466-b268-2802ee65116c
 
 A port of [Sonix Player](https://github.com/Tartarus6/sonix-player), the modern
@@ -21,13 +22,13 @@ when you switch it on, a small menu lets you pick Sonix or HiBy OS (or
 > **no warranty** and is **not responsible for any damage** to your device, your
 > data or anything else. If you are not comfortable with that, do not install it.
 
-| Home | Rockbox DSP | PEQdB target | YouTube Music |
+| Home | Rockbox DSP | AutoEQ targets | YouTube Music |
 |:---:|:---:|:---:|:---:|
-| ![Home screen](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/home.png) | ![Rockbox DSP](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/rockbox-dsp.png) | ![PEQdB Diamond target](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/peqdb.png) | ![YouTube Music](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/ytm.png) |
+| ![Home screen](ap80/screenshots/home.png) | ![Rockbox DSP](ap80/screenshots/rockbox-dsp.png) | ![AutoEQ target list, 20 targets from AutoEq and PEQdB](ap80/screenshots/autoeq-targets.png) | ![YouTube Music](ap80/screenshots/ytm.png) |
 
-| Nothing skin | Nothing Light skin | Icon packs and fonts | Appearance |
+| Nothing skin | Nothing Light skin | Icon packs and fonts | Whole skin |
 |:---:|:---:|:---:|:---:|
-| ![Nothing skin](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/nothing-home.png) | ![Nothing Light skin](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/nothing-light.png) | ![Phosphor icons, Comfortaa font](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/phosphor.png) | ![Appearance settings](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/nothing-appearance.png) |
+| ![Nothing skin](ap80/screenshots/nothing-home.png) | ![Nothing Light skin](ap80/screenshots/nothing-light.png) | ![Phosphor icons, Comfortaa font](ap80/screenshots/phosphor.png) | ![Appearance with the Whole skin switch](ap80/screenshots/nothing-appearance.png) |
 
 Screenshots come from the PC simulator at the AP80's resolution (360x640).
 
@@ -91,7 +92,7 @@ and the player works as before, with HiBy OS from the menu.
 **YouTube Music** works without an account: Wi-Fi is all it needs. What it shows
 follows the language you pick in Sonix (English: US). Signing in (likes, your
 playlists) needs your own Google OAuth client, see
-[ap80/BUILD.md](https://github.com/Fos4ity/sonix-ap80/blob/ap80/ap80/BUILD.md#streaming-keys); without one there is no sign-in button.
+[ap80/BUILD.md](ap80/BUILD.md#streaming-keys); without one there is no sign-in button.
 
 **Updates** come straight from this repository's [Releases](https://github.com/Fos4ity/sonix-ap80/releases).
 About half a minute after Sonix starts and Wi-Fi is connected, it asks GitHub once
@@ -133,8 +134,8 @@ confirm it.
 
 ## What you get
 
-Everything Sonix already does is described in [FEATURES.md](https://github.com/Fos4ity/sonix-ap80/blob/ap80/FEATURES.md) and in the
-original [README](https://github.com/Fos4ity/sonix-ap80/blob/ap80/README.sonix.md). On top of that:
+Everything Sonix already does is described in [FEATURES.md](FEATURES.md) and in the
+original [README](README.sonix.md). On top of that:
 
 - **Hidizs AP80 Pro Max support.** The 360x640 screen, and running from the SD card
   instead of from the firmware.
@@ -157,7 +158,7 @@ original [README](https://github.com/Fos4ity/sonix-ap80/blob/ap80/README.sonix.m
 - **YouTube Music.** Search, albums, artists, playlists and playback, with no
   account: Wi-Fi is all it needs. The catalogue follows the language you pick in
   Sonix (English: US). Signing in (likes, your playlists) needs your own Google
-  OAuth client, see [ap80/BUILD.md](https://github.com/Fos4ity/sonix-ap80/blob/ap80/ap80/BUILD.md#streaming-keys); without one
+  OAuth client, see [ap80/BUILD.md](ap80/BUILD.md#streaming-keys); without one
   there is no sign-in button.
 - **Small fixes for the narrow screen**: scrolling labels, Flappy Bird, the top bar.
 
@@ -235,7 +236,7 @@ Also in 1.9, more from other Sonix forks (see Credits):
 
   | Two to a line | Three to a line |
   |:---:|:---:|
-  | ![Album grid, two covers to a line](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/album-grid-2.png) | ![Album grid, three covers to a line](https://github.com/Fos4ity/sonix-ap80/raw/ap80/ap80/screenshots/album-grid-3.png) |
+  | ![Album grid, two covers to a line](ap80/screenshots/album-grid-2.png) | ![Album grid, three covers to a line](ap80/screenshots/album-grid-3.png) |
 
 - **Playlists from the card.** Use the `.m3u` files in the `Playlists` folder on
   the card as your playlists, read only. *Music > gear icon > Library.*
@@ -300,7 +301,7 @@ and a `sonix` folder there.
 **TOOLS > Run script > sonix.sh**. Sonix starts. If this is enough for you, stop here.
 
 **4. Optional: add SONIX to the boot menu.** This is the only step that writes to the
-player's firmware. Read [ap80/BUILD.md](https://github.com/Fos4ity/sonix-ap80/blob/ap80/ap80/BUILD.md), it is short:
+player's firmware. Read [ap80/BUILD.md](ap80/BUILD.md), it is short:
 
 ```
 # build the boot menu from Rockbox + our patch   -> bootloader.ap80max
@@ -363,7 +364,7 @@ This fork stands on other people's work. Thank you.
 
 The Rockbox effects were rewritten from fixed point to floating point to fit Sonix's
 audio path; the original copyright notices are kept in
-[`sonix-player/src/system/audio/pbe.c`](https://github.com/Fos4ity/sonix-ap80/blob/ap80/sonix-player/src/system/audio/pbe.c).
+[`sonix-player/src/system/audio/pbe.c`](sonix-player/src/system/audio/pbe.c).
 
 Not affiliated with Hidizs, HiBy, Rockbox, Google, Nothing or the Sonix authors.
 All product names belong to their owners.
@@ -379,6 +380,6 @@ and see the [upstream project](https://github.com/Tartarus6/sonix-player).
 
 ## Licence
 
-GPL v3, the same as Sonix Player, see [LICENSE](https://github.com/Fos4ity/sonix-ap80/blob/ap80/LICENSE). The parts taken from
+GPL v3, the same as Sonix Player, see [LICENSE](LICENSE). The parts taken from
 Rockbox are GPL v2 *or later*, which allows using them under v3. The boot menu
 patch and `ap80/make_upt.sh` stay GPL v2 or later, like the Rockbox files they change.

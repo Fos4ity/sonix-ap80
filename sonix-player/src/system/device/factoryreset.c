@@ -11,8 +11,11 @@
 #include "src/system/core/logging.h"
 #include "src/system/bluetooth/btlog.h"
 #include "src/system/streaming/qobuzcache.h"
+#include "src/system/streaming/subsoniccache.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/tidalcache.h"
+#include "src/system/streaming/ytmcache.h"
+#include "src/system/streaming/abs_profiles.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/device/sysserver.h"
 #include "src/system/device/system.h"
@@ -140,17 +143,69 @@ static bool write_flag(void) {
 
 #endif /* !HOST_BUILD */
 
+// The Sonix firmware packer removes the stock player from the rootfs; when it
+// is still there, the stock firmware is the one installed and Sonix is a guest.
+#define STOCK_PLAYER_BIN "/usr/bin/hiby_player"
+
+bool factoryreset_beside_stock(void) {
+#ifdef HOST_BUILD
+	return false;
+#else
+	struct stat st;
+	return stat(STOCK_PLAYER_BIN, &st) == 0;
+#endif
+}
+
 bool factoryreset_supported(void) {
+	if (factoryreset_beside_stock()) {
+		return false; // the stock reset would wipe the stock firmware's data
+	}
 	struct stat st;
 	return stat(RECOVERY_SCRIPT, &st) == 0 && stat(RECOVERY_INIT, &st) == 0;
 }
 
 void factoryreset_run(void) {
 #ifdef HOST_BUILD
+	// The simulated reset mirrors the device's: profile credentials (§11.6) go
+	// with the configuration, so a host test can model what the R1 does.
+	abs_profiles_factory_reset();
 	printf("factoryreset: (build host) would delete %s and %s, write the note and reboot\n", CONFIG_FILE,
 		   EBOOK_CONFIG_FILE);
 #else
 	printf("factoryreset: starting the reset\n");
+
+	if (factoryreset_beside_stock()) {
+		// Beside the stock firmware the reset is ours alone: this player's
+		// settings, which live on the card (see main.c), and nothing of the
+		// stock firmware's. No recovery note, and the card stays mounted: the
+		// program itself runs from it. The reboot lands in the boot menu.
+		audio_stop();
+		const char *cfg = config_path();
+		char dir[512], path[600];
+		snprintf(dir, sizeof(dir), "%s", cfg ? cfg : "");
+		char *slash = strrchr(dir, '/');
+		if (slash) {
+			*slash = '\0';
+			static const char *const NAMES[] = {"device_config.ini", "ebook_config.ini", "tidal_session.ini",
+												"ytmusic_session.ini", "lastfm.session",
+												"listenbrainz.session", "audiobookshelf_profiles.ini",
+												"device_config.ini.browser", "device_config.ini.subsonic-account"};
+			for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+				snprintf(path, sizeof(path), "%s/%s", dir, NAMES[i]);
+				if (unlink(path) == 0) {
+					printf("factoryreset: %s deleted\n", path);
+				}
+			}
+		}
+		sync();
+		int rc = system("reboot");
+		(void)rc;
+		sleep(10);
+		reboot(RB_AUTOBOOT);
+		for (;;) {
+			sleep(1);
+		}
+	}
 
 	if (!factoryreset_supported()) {
 		// Not a reason to stop: the configuration is deleted anyway and the
@@ -174,7 +229,9 @@ void factoryreset_run(void) {
 	// after unmount_card() those files are unreachable, and a factory reset
 	// must not leave streamed tracks behind.
 	qobuzcache_clear_on_exit();
+	subsoniccache_clear_on_exit();
 	tidalcache_clear_on_exit();
+	ytmcache_clear_on_exit();
 	podcastcache_clear_on_exit();
 	dlna_clear_on_exit();
 
@@ -188,7 +245,11 @@ void factoryreset_run(void) {
 	unmount_card();
 
 	// This player's configuration goes now, without waiting for the reboot.
-	static const char *const OURS[] = {CONFIG_FILE, EBOOK_CONFIG_FILE};
+	// The file browser's own state lives beside it (browserstate.c), so it goes
+	// with it: a reset that leaves the browser at the folder the last owner was
+	// in is not a reset.
+	abs_profiles_factory_reset(); // server tokens (abs_profiles.c)
+	static const char *const OURS[] = {CONFIG_FILE, CONFIG_FILE ".browser", CONFIG_FILE ".browser.tmp", EBOOK_CONFIG_FILE};
 	for (size_t i = 0; i < sizeof(OURS) / sizeof(OURS[0]); i++) {
 		if (unlink(OURS[i]) == 0) {
 			printf("factoryreset: %s deleted\n", OURS[i]);
@@ -243,10 +304,14 @@ static const char *const KEEP[] = {
 	"bt_macaddr.txt",
 	"device_config.ini",
 	"device_config.ini.tmp",
+	"device_config.ini.browser",
+	"device_config.ini.browser.tmp",
 	"ebook_config.ini",
 	"ebook_config.ini.tmp",
 	"tidal_session.ini",
+	"ytmusic_session.ini",
 	"lastfm.session",
+	"listenbrainz.session",
 };
 
 static bool kept(const char *name) {
@@ -294,7 +359,7 @@ static void clear_folder(const char *folder) {
 }
 
 void factoryreset_clear_stock_data(bool first_start) {
-	if (!first_start) {
+	if (!first_start || factoryreset_beside_stock()) {
 		return;
 	}
 

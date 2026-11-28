@@ -1,4 +1,5 @@
 #include "audiobooks.h"
+#include "src/gui/shell/scrolltext.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -989,7 +990,7 @@ static void build_names_page(gui_config_t *cfg) {
 		lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 		row->label = lv_label_create(row->button);
-		lv_label_set_long_mode(row->label, LV_LABEL_LONG_DOT);
+		scrolltext_auto(row->label);
 		lv_obj_set_flex_grow(row->label, 1);
 		lv_obj_set_height(row->label, lv_font_get_line_height(&font_ui_24));
 		lv_obj_add_style(row->label, &theme_style_text, 0);
@@ -1074,6 +1075,7 @@ static void build_section_page(gui_config_t *cfg) {
 	// The Music page's grid of two by three, so the tiles are the same size.
 	section_grid =
 		gridpage_build(audiobooks_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
+	gridpage_set_arrangeable(section_grid, "audiobooks", NULL);
 	section_empty =
 		gridpage_empty_panel(audiobooks_screen, cfg, &icon_book_headphones, "audiobook_no_database", section_scan_cb);
 

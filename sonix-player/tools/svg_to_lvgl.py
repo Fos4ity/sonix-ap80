@@ -65,6 +65,7 @@ ICONS = [
     ("repeat.svg", "repeat_all", 30),
     ("repeat-1.svg", "repeat_one", 30),
     ("repeat-off.svg", "repeat_off", 30),
+    ("repeat-stop.svg", "repeat_stop", 30),
     ("play.svg", "play", 40),
     ("pause.svg", "pause", 40),
     # A live stream has no position to come back to, so on a radio the same
@@ -200,6 +201,10 @@ ICONS = [
     # circle size: the toggle and the symbol it raises must read as one thing.
     ("airplay-status.svg", "airplay_quick", 46),
     ("peq.svg", "peq_quick", 46),
+    # The control centre's Rockbox DSP switch (Lucide "audio-lines").
+    ("rockbox-dsp.svg", "rockbox_dsp_quick", 46),
+    # The control centre's bit-perfect switch (own drawing: a square wave).
+    ("bit-perfect.svg", "bit_perfect_quick", 46),
     ("sonixlink-status.svg", "sonixlink_quick", 46),
     # DLNA's menu tile is a coloured square, so the circle carries the line
     # drawing of the logo instead.
@@ -232,6 +237,8 @@ ICONS = [
     # The bin in a file's action menu. Not icon_delete, which despite the name
     # is the keyboard's backspace arrow.
     ("trash.svg", "trash", 34),
+    # The edit button at the right of a profile row (audiobookshelf picker).
+    ("pencil.svg", "pencil", 30),
     ("folder-new.svg", "folder_new", 34),
     # The grip at the right of a draggable row, in the keyboard layout page.
     ("grip-horizontal.svg", "grip", 36),
@@ -432,6 +439,10 @@ COLOR_ICONS = [
     ("qobuz.png", "menu_qobuz", SECTION_ICON_SIZE),
     ("radio.png", "menu_radio", SECTION_ICON_SIZE),
     ("podcast.png", "menu_podcast", SECTION_ICON_SIZE),
+    ("lastfm.png", "menu_lastfm", SECTION_ICON_SIZE),
+    # The Subsonic/Navidrome app: the server's own logo, so the tile is
+    # branded rather than a generic streaming glyph.
+    ("navidrome.png", "menu_navidrome", SECTION_ICON_SIZE),
     ("audiobooks.png", "menu_audiobooks", MAIN_MENU_ICON_SIZE),
     ("audiobook-library.png", "menu_audiobook_library", SECTION_ICON_SIZE),
     ("audiobook-series.png", "menu_audiobook_series", SECTION_ICON_SIZE),

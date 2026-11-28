@@ -23,7 +23,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 > Scan the library from Settings > Music. You choose which folders of the card are scanned.
 
 - **Main page** - All tracks, Albums, Artists, Album artists, Genres, Years, Favourites, Most played, Playlists and Browse. You can rearrange the tiles and hide the ones you don't use.
-- **Browse** - go through the folders of the card as they are.
+- **Browse** - go through the folders of the card as they are. The browser remembers the folder and scroll position it was left at, and the scroll of the folders above it, so going back up after a restart lands where you left that folder; with nothing remembered it opens the restored track's folder when **Remember track** is on, then `Music`, then the card root.
 - **Search** across tracks, albums and artists.
 - **Sorting** - by name (A-Z or Z-A), by date added (newest or oldest first) or by year.
 - **A-Z bar** on the side when you scroll a long list.
@@ -33,27 +33,32 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
 - **Alternative album view** - the album opens with its big cover on top, with title, artist, genre and year, and the tracks underneath.
+- **Album grid** - Albums, Artists, Album artists and Playlists, and the albums of an artist, a genre or a year, as a grid of covers, two, three or four to a line. An artist shows the cover of one of their albums, a playlist the cover of its first track.
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.
 - **Quality badge** under the title: lossy, CD, Hi-Res or DSD.
+- **Track length** beside every track in the lists. A library scanned by an older version shows it after the next full scan.
 - **Go to current track** - the lists open on what is playing.
 - **Favourites** and **Most played** - the player counts how many times you listen to every track.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
 - **Playlists** - create, rename, reorder and delete. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
+- **Use card playlists** - the `.m3u` and `.m3u8` files in the card's `Playlists` folder become your playlists, so you can keep them on a computer and copy them over. They are read only on the player, and the songs must be listed with paths relative to the playlist file. The player's own playlists come back when you turn it off.
 
 ## Playback
 
-- **Playback modes** - normal, repeat all, repeat one, shuffle, and a continuous shuffle that deals a new order every round.
+- **Playback modes** - normal, stop after the current track, repeat all, repeat one, shuffle, and a continuous shuffle that deals a new order every round.
 - **Play albums back to back** - when an album ends, the next one starts.
 - **Play by folder** - when a folder ends, playback goes on with the next folder.
 - **Add to queue** - as the next track or at the end.
 - **Queue** - reorder it, select tracks in it, and see the **history** of what you played today, yesterday and before.
-- **Gapless** - no silence between tracks of the same album, also over Bluetooth.
-- **Fade** - the end of a track fades into the next one, from 1 to 12 seconds.
+- **Gapless** - no silence between tracks of the same album, also over Bluetooth. Tracks must share sample rate, bit depth and channel count.
+- **Crossfade** - overlap the last seconds of one track with the first seconds of the next, from 1 to 12 seconds. Two equal-power envelopes cross in the overlap, so the level stays even. The setting lives in Music settings > Playback options. It builds on gapless: turning crossfade on turns gapless on, and turning gapless off turns crossfade off. Both tracks must share sample rate, bit depth and channel count. DSD is excluded because DoP markers cannot be mixed, and Bluetooth streams are excluded because the A2DP link cannot mix two tracks. Either falls back to gapless. The control centre has no crossfade toggle; its Fade button still drives the sequential fade.
+- **Fade** - the sequential version of the effect, from 1 to 10 seconds: the end of a track ramps down to silence and the start of the next ramps up. Crossfade takes precedence at a boundary it handles, so the two never ramp the same track end twice. With crossfade off, Fade works as before, with or without gapless.
 - **ReplayGain** - off, by track or by album, read from the tags.
 - **Remember track** - the queue and the position are still there after a restart. You can also open Now Playing straight away at startup.
 - **Sleep timer** - set a time and the playback pauses by itself when it runs out. There is one for music, one for audiobooks and one for podcasts.
+- **Auto sleep timer** - switch it on in Settings and pick a start and end time; music and audiobooks arm themselves every night in that window with a 30-minute stretch when no manual sleep duration is set (otherwise that configured duration is used), and a button press starts the countdown again. No manual sleep duration needs to be set, and a manual timer already counting is left alone.
 
 ## Now Playing
 
@@ -61,7 +66,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Three layouts** - Standard, Waveform (the progress bar becomes the waveform of the track) and Alternative.
 - **Cover colour** - the buttons and the bar take the main colour of the cover.
 - **Cover Flow** - swipe up from the bottom edge of the Music page to flip through your albums.
-- **Queue**, **Details** (format, bitrate, size, ReplayGain and more) and **Show album** from the menu.
+- **Queue**, **Details** (format, bitrate, length, size, ReplayGain and more) and **Show album** from the menu.
 - **Chapters** and **speed** when an audiobook or a podcast is playing.
 
 ## Lyrics
@@ -102,7 +107,14 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Qobuz** - sign in with your account. MP3 320, FLAC 16/44.1, 24/96 and 24/192. Search, albums, artists, playlists, favourites and new releases. You can add and remove favourites and manage your playlists from the player.
 - **Radio** - thousands of stations by country, language or genre, plus search, favourites and recently played. MP3, AAC and FLAC stations.
   > **My stations** - write your own list in a `radio.txt` file in the root of the card, one station per line: `name, address`.
-- **Last.fm** - scrobbles what you listen to. Without Wi-Fi the plays are kept and sent the next time the player connects.
+- **ListenBrainz** - scrobbles what you listen to to ListenBrainz with a user token. Without Wi-Fi the plays are kept and sent the next time the player connects.
+
+> [!NOTE]
+> **last.fm**
+>
+> The code fully supports last.fm, but the standard Sonix OS release does not have this feature enabled due to issues with sourcing the API keys for it.
+> 
+> To re-enable it (if you are forking Sonix) just edit `musicsettings.c`, uncommenting the lines for initializing last.fm and for adding the last.fm settings to the page. Also edit `main.c` to uncomment the `lastfm_init()` call.
 
 ## Podcasts
 
@@ -115,6 +127,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Heard and to hear** - filter the episodes and mark them as heard or not. An episode counts as heard when you stop in its last 30 seconds, 1 minute or 2 minutes (you choose).
 - **Play next**, delete downloaded episodes, newest or oldest first.
 - **Speed** and **stop at the end of the episode**.
+- **Skip buttons** - choose how far back and forward they jump: 10, 30 or 60 seconds.
 - **OPML** - import the podcasts you follow in another app, and export yours.
   > Put the `.opml` file in the root of the card or in the `Podcast` folder.
 
@@ -126,7 +139,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **A book can be one file or a whole folder** - an `.m4b`, an `.mp3` or any other file with chapters, or a folder of files (with `CD 1`, `Disc 2` subfolders too).
 - **Chapters** are read from the file, and the position is remembered for every book.
 - **Speed** from 0.5x to 2.0x without changing the pitch.
-- **Skip buttons** - choose how far back and forward they jump: 10, 30 or 60 seconds.
+- **Skip buttons** - choose how far back and forward they jump: 10, 30 or 60 seconds. The same sizes are used when a physical skip button is held, or when the wired headset's hold code seeks.
 - **Rewind after pause** by a few seconds, so you don't lose the thread.
 - **Stop at the end of the chapter**.
 - **Bookmarks** (up to 64 per book) and the **summary** from the tags.
@@ -145,7 +158,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## More
 
-- **File manager** - browse the card, create folders, rename, move, copy and delete. Pictures and text files open right there.
+- **File manager** - browse the card, with an A-Z index and scrollbar in long lists, create folders, rename, move, copy and delete. Pictures and text files open right there.
 - **Metronome** - 30 to 250 BPM, up to 7 beats per bar, and tap tempo.
 - **Game Boy** (Gearboy) - plays Game Boy and Game Boy Color games, with their real names, save states, five palettes, shaders and color correction.
   > ROMs go in `Games/GB` and `Games/GBC`. The boot ROMs (optional) go in `Games/Bios`: `dmg_boot.bin` and `cgb_boot.bin`.
@@ -153,7 +166,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## Wireless
 
-- **Wi-Fi** - see the networks around you, connect, forget, and see the details of the one you are on.
+- **Wi-Fi** - see the networks around you, connect, forget, and see the details of the one you are on. A network that does not broadcast its name is joined by typing the name and the password on the same page.
 - **Bluetooth headphones and speakers** - pair, connect and forget. The best codec your device supports is chosen by itself, and you can see the list. The volume can be synced with the headphones, and you can rename your paired devices.
 - **AirPods** - battery for each earbud and the case, and noise control (off, noise cancellation, transparency, adaptive). You choose which modes the stem switches between.
 - **Bluetooth receiver** - a phone or a computer connects to the player and plays through it, like a speaker. The codec and the quality of what comes in are shown.
@@ -174,10 +187,11 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 - **Remap buttons** - give each media and volume button another action.
 - **Double click** - two quick presses of a button do the action you choose.
-- **In-line remote** - on wired headphones: one click play/pause, two clicks next, three clicks previous. USB-C headphones with buttons work too.
+- **Skip buttons** - choose **Track change** (a short press changes track, holding seeks) or **Seek** (a short press seeks, holding repeats; on the R1, holding play rewinds). **Seek step** sets the music jump to 10, 30 or 60 seconds; books and podcasts use their own skip sizes.
+- **In-line remote** - on wired headphones: one click play/pause, two clicks next chapter or track, three clicks previous, hold rewind, click then hold fast-forward. USB-C headphones with buttons work too.
 - **Lock the buttons** with the screen off: volume down + power. The power button and the remote always work.
 - **Keyboard** - eleven layouts (English, Italian, German, Spanish, French, Dutch, Polish, Brazilian Portuguese, Czech, Russian, Japanese), as a full keyboard or as a phone keypad (T9). Japanese types romaji as hiragana or katakana, has a ten-key kana pad (tap a key again, or flick it, for the next kana of its row) and offers kanji candidates for the hiragana before the caret.
-- **Screenshots** - turn them on in Settings > More, then press volume up + power to save the screen to the card.
+- **Screenshots** - turn them on in Settings > Buttons, then press volume up + power to save the screen to the card.
 
 ## Screen and appearance
 
@@ -201,7 +215,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 ## System
 
 - **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand, with 24-hour or AM/PM clock and daylight saving time.
-- **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Polski, Português BR, Čeština, Russian, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
+- **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Norsk, Polski, Português BR, Čeština, Russian, Українська, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
 - **Firmware update** - over the internet with the full list of changes, or from a `.upt` file on the card.
 - **About** - device, serial number, card space and version.
 - **Factory reset** - settings, Wi-Fi networks and Bluetooth devices are erased. The music on the card is not touched.
