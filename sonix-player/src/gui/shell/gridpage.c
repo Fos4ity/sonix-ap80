@@ -41,7 +41,8 @@ static void apply_tile_icon_mode(lv_obj_t *icon) {
 	}
 	const void *show = own;
 	bool tint = false;
-	if (theme_get_mono_grid_icons()) {
+	// Flat tiles are their own plates: nothing to take off or tint.
+	if (theme_get_mono_grid_icons() && !theme_flat_tiles()) {
 		switch (monotile_kind(own)) {
 		case MONOTILE_GLYPH:
 			tint = true;
@@ -69,6 +70,7 @@ static void apply_tile_icon_mode(lv_obj_t *icon) {
 }
 
 static void refresh_grid_icons(void);
+static void shape_tile(lv_obj_t *tile);
 
 // The tiles' pixels have changed under them (another icon pack): every tile
 // goes back to its own picture before the plate-less copies are thrown away,
@@ -99,7 +101,8 @@ static void refresh_grid_icons(void) {
 		uint32_t cnt = lv_obj_get_child_count(grid);
 		for (uint32_t i = 0; i < cnt; i++) {
 			lv_obj_t *tile = lv_obj_get_child(grid, (int32_t)i);
-			if (tile && lv_obj_get_child_count(tile) > 0) {
+			if (tile && lv_obj_get_child_count(tile) > 1) {
+				shape_tile(tile);
 				apply_tile_icon_mode(lv_obj_get_child(tile, 0));
 			}
 		}
@@ -302,6 +305,19 @@ static lv_obj_t *make_ghost(lv_obj_t *tile) {
 	lv_label_set_long_mode(label, lv_label_get_long_mode(src_label));
 	lv_obj_set_height(label, lv_obj_get_height(src_label));
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+
+	if (theme_flat_tiles()) {
+		// The flat square as it is, with the accent round it.
+		lv_obj_set_style_bg_color(ghost, lv_obj_get_style_bg_color(tile, 0), 0);
+		lv_obj_set_style_radius(ghost, 0, 0);
+		lv_obj_set_style_pad_all(ghost, 0, 0);
+		lv_obj_remove_style(label, &theme_style_text, 0);
+		lv_obj_set_style_text_color(label, lv_color_white(), 0);
+		lv_obj_add_flag(label, LV_OBJ_FLAG_FLOATING);
+		lv_obj_set_size(label, lv_obj_get_width(src_label), lv_obj_get_height(src_label));
+		lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+		lv_obj_align(label, LV_ALIGN_BOTTOM_LEFT, 10, -6);
+	}
 
 	return ghost;
 }
@@ -512,29 +528,98 @@ void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, co
 	}
 }
 
-static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int height) {
-	lv_obj_t *tile = lv_btn_create(grid);
-	// The tile's name, for a grid whose order is kept (see order_save()).
-	lv_obj_set_user_data(tile, (void *)entry->label);
-	lv_obj_set_size(tile, width, height);
+// The colour of a flat tile: its picture's corner, which for a pack made for
+// flat tiles is the plate (see ap80/tools/mosaic_pack.py), so the picture and
+// the rest of the cell read as one square. Artwork with a see-through corner
+// sits on the accent.
+static lv_color_t plate_colour(const lv_image_dsc_t *img) {
+	if (img && img->data && img->header.cf == LV_COLOR_FORMAT_ARGB8888 && img->header.w > 4 && img->header.h > 4) {
+		const uint8_t *p = img->data + 2 * img->header.stride + 2 * 4; // B G R A
+		if (p[3] >= 200) {
+			return lv_color_make(p[2], p[1], p[0]);
+		}
+	}
+	return theme()->accent;
+}
+
+// Pressed flat tile: a touch smaller, eased, the way a tile gives under a
+// finger. Not darker: the picture would keep its colour and show its edge.
+static const lv_style_prop_t press_props[] = {LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y, 0};
+static lv_style_transition_dsc_t press_trans;
+static bool press_trans_ready;
+
+// The props shape_tile() sets in flat mode, taken off again for a card.
+static const lv_style_prop_t flat_props[] = {
+	LV_STYLE_BG_COLOR,	 LV_STYLE_BG_OPA,		   LV_STYLE_RADIUS,			LV_STYLE_BORDER_WIDTH,
+	LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y, LV_STYLE_TRANSFORM_PIVOT_X, LV_STYLE_TRANSFORM_PIVOT_Y,
+	LV_STYLE_TRANSITION,
+};
+
+// Lays a tile out as a card (picture over a centred caption, in the theme's
+// card style) or, while a skin with "tiles = flat" is worn whole, as a flat
+// square in the picture's own colour with the caption in its lower left
+// corner. Called on every theme or pack change, so it undoes either way.
+static void shape_tile(lv_obj_t *tile) {
+	lv_obj_t *icon = lv_obj_get_child(tile, TILE_ICON_CHILD);
+	lv_obj_t *label = lv_obj_get_child(tile, TILE_LABEL_CHILD);
+	if (!icon || !label) {
+		return;
+	}
+	int width = lv_obj_get_style_width(tile, 0);
+	int height = lv_obj_get_style_height(tile, 0);
+	bool flat = theme_flat_tiles();
+	lv_style_selector_t pressed = LV_STATE_PRESSED;
+	for (size_t i = 0; i < sizeof(flat_props) / sizeof(flat_props[0]); i++) {
+		lv_obj_remove_local_style_prop(tile, flat_props[i], 0);
+		lv_obj_remove_local_style_prop(tile, flat_props[i], pressed);
+	}
+	lv_obj_remove_style(tile, &theme_style_card, 0);
+	lv_obj_remove_style(tile, &theme_style_card_pressed, LV_STATE_PRESSED);
+
+	if (flat) {
+		const lv_image_dsc_t *own = lv_obj_get_user_data(icon);
+		lv_color_t plate = plate_colour(own ? own : lv_image_get_src(icon));
+		if (!press_trans_ready) {
+			lv_style_transition_dsc_init(&press_trans, press_props, lv_anim_path_ease_out, 120, 0, NULL);
+			press_trans_ready = true;
+		}
+		lv_obj_set_style_bg_color(tile, plate, 0);
+		lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+		lv_obj_set_style_radius(tile, 0, 0);
+		lv_obj_set_style_border_width(tile, 0, 0);
+		lv_obj_set_style_pad_all(tile, 0, 0);
+		lv_obj_set_style_text_color(tile, lv_color_white(), 0);
+		lv_obj_set_style_transform_pivot_x(tile, width / 2, 0);
+		lv_obj_set_style_transform_pivot_y(tile, height / 2, 0);
+		lv_obj_set_style_transition(tile, &press_trans, 0);
+		lv_obj_set_style_transition(tile, &press_trans, pressed);
+		lv_obj_set_style_bg_color(tile, plate, pressed);
+		lv_obj_set_style_transform_scale_x(tile, 236, pressed);
+		lv_obj_set_style_transform_scale_y(tile, 236, pressed);
+
+		// The picture as large as the cell lets it be: its plate meets the
+		// tile's own colour, so the square has no visible edge.
+		int side = width < height ? width : height;
+		lv_obj_set_size(icon, side, side);
+		lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CONTAIN);
+
+		const lv_font_t *font = &font_ui_20;
+		lv_obj_add_flag(label, LV_OBJ_FLAG_FLOATING);
+		lv_obj_remove_style(label, &theme_style_text, 0);
+		lv_obj_set_style_text_color(label, lv_color_white(), 0);
+		lv_obj_set_style_text_font(label, font, 0);
+		lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+		lv_obj_set_size(label, width - 2 * 10, lv_font_get_line_height(font));
+		lv_obj_align(label, LV_ALIGN_BOTTOM_LEFT, 10, -6);
+		return;
+	}
+
 	lv_obj_add_style(tile, &theme_style_card, 0);
 	lv_obj_add_style(tile, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_shadow_width(tile, 0, 0);
 	lv_obj_set_style_pad_all(tile, 8, 0);
+	lv_obj_remove_local_style_prop(tile, LV_STYLE_TEXT_COLOR, 0);
 
-	// Presses bubble up to the grid so a swipe can start on a tile: the whole
-	// page has to be draggable, not just the gaps between the tiles.
-	lv_obj_set_event_bubble(tile, true);
-
-	lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_gap(tile, 8, 0);
-	lv_obj_set_scrollable(tile, false);
-
-	// The tile artwork keeps its own colours unless Monochrome Grid Icons is on.
-	lv_obj_t *icon = lv_image_create(tile);
-	lv_obj_set_user_data(icon, (void *)entry->icon);
-	lv_image_set_src(icon, entry->icon);
 	// A narrow panel (AP80 Pro Max, 360 px) leaves tiles too small for the
 	// artwork plus a wrapped caption: shrink the artwork into what is left
 	// under a one-line caption.
@@ -551,22 +636,57 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 		}
 		lv_obj_set_size(icon, avail, avail);
 		lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CONTAIN);
+	} else {
+		lv_obj_set_size(icon, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
 	}
-	apply_tile_icon_mode(icon);
 
 	// The caption wraps rather than running out of the tile: a translated label
 	// such as "Album-Interpreten" does not fit on one line. Centred, because a
 	// tile is read as a block under its picture.
-	lv_obj_t *label = lv_label_create(tile);
-	lv_label_set_text(label, tr(entry->label));
+	lv_obj_remove_flag(label, LV_OBJ_FLAG_FLOATING);
+	lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
+	lv_obj_remove_local_style_prop(label, LV_STYLE_ALIGN, 0);
+	lv_obj_remove_local_style_prop(label, LV_STYLE_X, 0);
+	lv_obj_remove_local_style_prop(label, LV_STYLE_Y, 0);
+	lv_obj_remove_style(label, &theme_style_text, 0);
 	lv_obj_add_style(label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(label, font, 0);
 	lv_obj_set_width(label, lv_pct(100));
 	if (narrow) {
 		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 		lv_obj_set_height(label, lv_font_get_line_height(font));
+	} else {
+		lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+		lv_obj_set_height(label, LV_SIZE_CONTENT);
 	}
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int height) {
+	lv_obj_t *tile = lv_btn_create(grid);
+	// The tile's name, for a grid whose order is kept (see order_save()).
+	lv_obj_set_user_data(tile, (void *)entry->label);
+	lv_obj_set_size(tile, width, height);
+	lv_obj_set_style_shadow_width(tile, 0, 0);
+
+	// Presses bubble up to the grid so a swipe can start on a tile: the whole
+	// page has to be draggable, not just the gaps between the tiles.
+	lv_obj_set_event_bubble(tile, true);
+
+	lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_gap(tile, 8, 0);
+	lv_obj_set_scrollable(tile, false);
+
+	// The tile artwork keeps its own colours unless Monochrome Grid Icons is on.
+	lv_obj_t *icon = lv_image_create(tile);
+	lv_obj_set_user_data(icon, (void *)entry->icon);
+	lv_image_set_src(icon, entry->icon);
+	lv_obj_t *label = lv_label_create(tile);
+	lv_label_set_text(label, tr(entry->label));
+	lv_obj_add_style(label, &theme_style_text, 0);
+	shape_tile(tile);
+	apply_tile_icon_mode(icon);
 
 	if (arrange_for(grid)) {
 		attach_carry(tile);
