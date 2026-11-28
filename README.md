@@ -99,7 +99,8 @@ You can also look yourself in *Settings > System > Update Sonix*, and switch the
 automatic look off there. An update downloads the SD card package, checks its
 SHA-256 against the one GitHub publishes, and replaces only the files in `sonix/`
 and `sonix.sh` that changed. The old copies are moved, not deleted, into a folder
-`sonix-zaloha-<old version>` on the card (with a list, `zmeny.txt`), so you can put
+`sonix-zaloha-<old version>` on the card (*zaloha* is Czech for backup; the list of
+moved files is `zmeny.txt`, *changes*), so you can put
 any of them back. Your settings, sign-ins and anything else of yours in `sonix/`
 are left alone. Then restart the player. The boot menu (the `.upt` firmware) is
 never updated this way: that stays a manual step in HiBy OS.
@@ -279,7 +280,7 @@ this you already have a boot menu with ROCKBOX, TOOLS and HIBY PLAYER.
 **1. Build Sonix.**
 
 ```
-git clone https://github.com/Fos4ity/sonix-ap80.git
+git clone -b ap80 https://github.com/Fos4ity/sonix-ap80.git
 cd sonix-ap80/sonix-player
 make -j8 target
 ```
@@ -323,10 +324,12 @@ Everything here is provided **as is, with no warranty**, as the GPL says.
 | `ap80/sdcard/` | `sonix.sh` and the extra resources: fonts, icon packs, skins |
 | `ap80/tools/` | Scripts that generated the Nothing icon tiles and the Doto font variant |
 | `ap80/musicbee/` | Optional MusicBee add-on: send tracks to the player over Wi-Fi |
+| `docs/`, `tools/`, `screenshots/`, `scripts/` | Notes, host tests and pictures that came with the merged Sonix forks (Audiobookshelf, auto sleep timer) and upstream's language check |
 | `ap80/BUILD.md` | Build details |
 
-Want the changes as plain patches against upstream Sonix?
-`git format-patch 5d8bb174..ap80 -- sonix-player` gives you one file per feature.
+Want the changes against upstream Sonix? This branch is based on upstream Sonix 1.3.3
+(commit `c54f8e4`): `git diff c54f8e4 ap80 -- sonix-player` gives you all of them as
+one patch, and `git log --no-merges c54f8e4..ap80` lists the commits one by one.
 
 ## Credits: what we borrowed and from whom
 

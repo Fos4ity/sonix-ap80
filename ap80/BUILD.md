@@ -36,12 +36,16 @@ The card ends up like this:
 ```
 sonix.sh                         started by the boot menu
 .rockbox/                        only a note; Rockbox goes here if you install it
+└── rb_bl_mode.txt               the boot menu's last choice (written by the menu)
 sonix/
 ├── sonix_player                 the program
 ├── device_config.ini            Sonix's settings (written by Sonix, not in the package)
 ├── sonix_player.log             Sonix's log, overwritten at every start
+├── sonix_log.txt                what sonix.sh saw (overwritten at every start)
+├── boot_direct.txt              only while "Boot straight into Sonix" is on
 └── resource/
-    ├── components/              system-info.json says "Hidizs AP80 Pro Max"
+    ├── components/              system-info.json says "Hidizs AP80 Pro Max";
+    │                            streaming-keys.ini.example, an empty keys template
     ├── fonts/  fonts/custom/    Sonix's fonts, and the extra ones
     ├── icons/                   icon packs
     ├── themes/                  skins (*.theme)
@@ -75,8 +79,12 @@ accent = 0xD71921        # optional
 
 ### Streaming keys
 
-Tidal, Qobuz, podcasts and Last.fm need API keys, which are **not** in this
-repository. See "Streaming keys" in the original [README](../README.sonix.md).
+No API keys are in this repository. On the AP80 Pro Max, Qobuz and Tidal need no
+keys file since 1.8: Sonix reads the application keys from the stock HiBy player
+on the same device (`/usr/bin/hiby_player`) each time it starts, keeps them in
+memory only and never writes them anywhere (`src/system/streaming/hibykeys.h`,
+`hibytidal.h`). A keys file still wins over that. Podcast Index and Last.fm need
+your own keys; see "Streaming keys" in the original [README](../README.sonix.md).
 YouTube Music searches and plays without any key. To sign in to your account,
 create your own OAuth client of type "TVs and Limited Input devices" in Google
 Cloud and put it in `sonix/resource/components/streaming-keys.ini`:
@@ -105,8 +113,8 @@ Sonix updates itself from this repository's releases
 It only does so when it runs from the card beside HiBy OS (`/usr/bin/hiby_player`
 exists and the program is `<card>/sonix/sonix_player`). For a release:
 
-1. Set `SONIXPKG_VERSION` in `sonixpkg.h` to the new version, e.g. `"1.3"`, and build.
-2. Tag it `ap80-v1.3`. Releases marked *pre-release* or *draft* are ignored.
+1. Set `SONIXPKG_VERSION` in `sonixpkg.h` to the new version, e.g. `"2.0"`, and build.
+2. Tag it `ap80-v2.0`. Releases marked *pre-release* or *draft* are ignored.
 3. Attach the card package under exactly this name: `sonix-ap80-sdcard.zip`
    (made by `make_sdcard.sh`, zipped from inside the output folder so that
    `sonix.sh` and `sonix/` are at the top of the zip). GitHub's SHA-256 digest of
