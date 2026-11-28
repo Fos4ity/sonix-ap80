@@ -20,13 +20,13 @@ when you switch it on, a small menu lets you pick Sonix or HiBy OS (or
 > **no warranty** and is **not responsible for any damage** to your device, your
 > data or anything else. If you are not comfortable with that, do not install it.
 
-| Home | Rockbox DSP | PEQdB target | YouTube Music |
+| Home | Rockbox DSP | AutoEQ targets | YouTube Music |
 |:---:|:---:|:---:|:---:|
-| ![Home screen](ap80/screenshots/home.png) | ![Rockbox DSP](ap80/screenshots/rockbox-dsp.png) | ![PEQdB Diamond target](ap80/screenshots/peqdb.png) | ![YouTube Music](ap80/screenshots/ytm.png) |
+| ![Home screen](ap80/screenshots/home.png) | ![Rockbox DSP](ap80/screenshots/rockbox-dsp.png) | ![AutoEQ target list, 20 targets from AutoEq and PEQdB](ap80/screenshots/autoeq-targets.png) | ![YouTube Music](ap80/screenshots/ytm.png) |
 
-| Nothing skin | Nothing Light skin | Icon packs and fonts | Appearance |
+| Nothing skin | Nothing Light skin | Icon packs and fonts | Whole skin |
 |:---:|:---:|:---:|:---:|
-| ![Nothing skin](ap80/screenshots/nothing-home.png) | ![Nothing Light skin](ap80/screenshots/nothing-light.png) | ![Phosphor icons, Comfortaa font](ap80/screenshots/phosphor.png) | ![Appearance settings](ap80/screenshots/nothing-appearance.png) |
+| ![Nothing skin](ap80/screenshots/nothing-home.png) | ![Nothing Light skin](ap80/screenshots/nothing-light.png) | ![Phosphor icons, Comfortaa font](ap80/screenshots/phosphor.png) | ![Appearance with the Whole skin switch](ap80/screenshots/nothing-appearance.png) |
 
 Screenshots come from the PC simulator at the AP80's resolution (360x640).
 
