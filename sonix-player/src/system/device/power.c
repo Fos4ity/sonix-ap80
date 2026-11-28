@@ -766,80 +766,20 @@ static bool wifi_wanted(void) {
 #define SAVER_TICK_MS 1000		  // the power tick with the screen dark
 #define SAVER_LOOP_SLEEP_MS 1000  // the main loop's longest sleep, likewise
 #define SAVER_HEALTH_MS 60000	  // the playback health line, likewise
-#define SAVER_RADIO_PARK_MS 15000 // an unused radio goes off after this
-#define SAVER_READ_AHEAD_KB 512	  // the card's read-ahead while the saver is on
 
 static bool g_energy_saver;
 static bool g_saver_dark; // the saver's dark-screen settings are in force
-static char g_sd_ra_path[96];
-static long g_sd_ra_orig = -1;
 
 bool power_energy_saver(void) { return g_energy_saver; }
 
-static uint32_t radio_park_after_ms(void) {
-	if (g_energy_saver && g_radio_park_after_ms > SAVER_RADIO_PARK_MS) {
-		return SAVER_RADIO_PARK_MS;
-	}
-	return g_radio_park_after_ms;
-}
+// The radios are left exactly as they are without the saver. On the AP80 the
+// first 2.0 test parked Wi-Fi after 15 s and touched its power-save mode, and
+// the device was reset by the hardware watchdog during that Wi-Fi power-off
+// (bcmdhd dhd_stop on an SDIO bus already throwing errors), 2026-11-28. Until
+// the radio teardown is understood the saver does not go near it.
+static uint32_t radio_park_after_ms(void) { return g_radio_park_after_ms; }
 
 uint32_t power_main_loop_max_sleep_ms(void) { return g_saver_dark ? SAVER_LOOP_SLEEP_MS : POWER_TICK_MS; }
-
-// The block device under the music card, from /proc/mounts: /dev/mmcblk1p1 on
-// .../sd_0 gives /sys/block/mmcblk1/queue/read_ahead_kb.
-static bool find_sd_read_ahead(void) {
-	if (g_sd_ra_path[0]) {
-		return true;
-	}
-	FILE *f = fopen("/proc/mounts", "r");
-	if (!f) {
-		return false;
-	}
-	char dev[64], mnt[160];
-	bool found = false;
-	while (fscanf(f, "%63s %159s %*s %*s %*d %*d", dev, mnt) == 2) {
-		if (strncmp(dev, "/dev/mmcblk", 11) != 0 || !strstr(mnt, "sd_0")) {
-			continue;
-		}
-		char disk[64];
-		snprintf(disk, sizeof(disk), "%s", dev + 5);
-		char *part = strchr(disk + 6, 'p'); // mmcblk1p1 -> mmcblk1
-		if (part) {
-			*part = '\0';
-		}
-		snprintf(g_sd_ra_path, sizeof(g_sd_ra_path), "/sys/block/%s/queue/read_ahead_kb", disk);
-		found = access(g_sd_ra_path, W_OK) == 0;
-		if (!found) {
-			g_sd_ra_path[0] = '\0';
-		}
-		break;
-	}
-	fclose(f);
-	return found;
-}
-
-// Bigger read-ahead: the decoder's small reads are served from memory and the
-// card is woken for one longer read instead of several short ones. The
-// kernel's value is kept and put back when the saver goes off. Lives only
-// until the next boot; nothing is written anywhere but the kernel.
-static void sd_read_ahead_apply(bool saver) {
-	if (!find_sd_read_ahead()) {
-		return;
-	}
-	if (saver) {
-		if (g_sd_ra_orig < 0) {
-			g_sd_ra_orig = read_long_from_file(g_sd_ra_path);
-		}
-		if (g_sd_ra_orig >= 0 && g_sd_ra_orig < SAVER_READ_AHEAD_KB) {
-			write_long_to_file(g_sd_ra_path, SAVER_READ_AHEAD_KB);
-			printf("power: saver: card read-ahead %ld -> %d kB\n", g_sd_ra_orig, SAVER_READ_AHEAD_KB);
-		}
-	} else if (g_sd_ra_orig >= 0) {
-		write_long_to_file(g_sd_ra_path, g_sd_ra_orig);
-		printf("power: saver: card read-ahead back to %ld kB\n", g_sd_ra_orig);
-		g_sd_ra_orig = -1;
-	}
-}
 
 // Wi-Fi power save (the radio sleeps between beacons), the same two calls
 // wifitransfer.c makes to switch it off, the other way round. Only while
@@ -883,7 +823,7 @@ static int wl_pm_ioctl(int fd, unsigned int cmd, int *pm) {
 	return ioctl(fd, SIOCDEVPRIVATE, &ifr);
 }
 
-static void wifi_power_save_on(void) {
+__attribute__((unused)) static void wifi_power_save_on(void) {
 	if (!wifi_get_enabled() || wifitransfer_get_enabled() || airplay_get_enabled() || dlna_get_enabled() ||
 		sonixlink_get_enabled()) {
 		return;
@@ -920,7 +860,7 @@ static void wifi_power_save_on(void) {
 		   r1 == 0 ? "ok" : strerror(e1), r2 == 0 ? "ok" : strerror(e2));
 }
 
-static void wifi_power_save_restore(void) {
+__attribute__((unused)) static void wifi_power_save_restore(void) {
 	if (g_wifi_pm_saved < 0) {
 		return;
 	}
@@ -976,12 +916,54 @@ static void saver_dark_apply(bool dark) {
 	}
 	audio_set_health_period_ms(dark ? SAVER_HEALTH_MS : 0);
 	if (dark) {
-		wifi_power_save_on();
 		log_running_timers();
-	} else {
-		wifi_power_save_restore();
 	}
 	printf("power: saver: %s\n", dark ? "screen dark, waking less often" : "screen on, normal pace");
+}
+
+// Online features off: switching the saver on takes Wi-Fi and Bluetooth down,
+// switching it off brings back the ones it took down. Through the same
+// switches the control centre uses, one radio per power tick, and never under
+// something using the radio -- a stream, a download, a server, headphones --
+// which is left alone until it is done. A radio the user switches on again
+// while the saver is on stays on.
+static bool g_saver_radios_pending; // still to be taken down
+static bool g_saver_took_wifi, g_saver_took_bt;
+
+static void saver_radios_tick(void) {
+	if (!g_saver_radios_pending) {
+		return;
+	}
+	if (bluetooth_get_enabled() && !bluetooth_in_use() && !bluetooth_busy()) {
+		g_saver_took_bt = true;
+		printf("power: saver: Bluetooth off\n");
+		bluetooth_set_enabled_transient(false);
+		mem_defer_after_radio_change();
+		return; // one radio per pass, as park_radios_if_idle() does
+	}
+	if (wifi_get_enabled() && !wifi_wanted()) {
+		g_saver_took_wifi = true;
+		printf("power: saver: Wi-Fi off\n");
+		wifi_set_enabled_transient(false);
+		mem_defer_after_radio_change();
+		return;
+	}
+	if ((!wifi_get_enabled() || g_saver_took_wifi) && (!bluetooth_get_enabled() || g_saver_took_bt)) {
+		g_saver_radios_pending = false;
+	}
+}
+
+static void saver_radios_restore(void) {
+	g_saver_radios_pending = false;
+	if (g_saver_took_wifi && !wifi_get_enabled()) {
+		printf("power: saver: Wi-Fi back on\n");
+		wifi_set_enabled_transient(true);
+	}
+	if (g_saver_took_bt && !bluetooth_get_enabled()) {
+		printf("power: saver: Bluetooth back on\n");
+		bluetooth_set_enabled_transient(true);
+	}
+	g_saver_took_wifi = g_saver_took_bt = false;
 }
 
 void power_set_energy_saver(bool enabled) {
@@ -990,7 +972,11 @@ void power_set_energy_saver(bool enabled) {
 	}
 	g_energy_saver = enabled;
 	printf("power: Energy Saver %s\n", enabled ? "on" : "off");
-	sd_read_ahead_apply(enabled);
+	if (enabled) {
+		g_saver_radios_pending = true;
+	} else {
+		saver_radios_restore();
+	}
 	saver_dark_apply(enabled && !g_screen_on);
 }
 
@@ -2113,6 +2099,9 @@ static void power_timer_cb(lv_timer_t *timer) {
 
 	// 4a-bis-2. the radios, a minute after the screen goes dark
 	park_radios_if_idle(now);
+
+	// 4a-bis-2b. Energy Saver's online features off, once nothing uses them
+	saver_radios_tick();
 
 	// 4a-bis-3. the real sleep, a minute after the screen goes dark. Stopped and
 	//           off the network, the SoC halts the way the stock binary makes it

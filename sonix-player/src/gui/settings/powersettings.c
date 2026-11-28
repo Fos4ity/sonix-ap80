@@ -286,6 +286,11 @@ static void standby_toggled_cb(lv_event_t *e) {
 	refresh_labels();
 }
 
+static void screen_loaded_cb(lv_event_t *e) {
+	(void)e;
+	refresh_labels();
+}
+
 void powersettings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(powersettings_screen, cfg, "power");
 
@@ -367,6 +372,10 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(charge_note, &font_ui_22, 0);
 	lv_label_set_text(charge_note, pmic || power_charge_limit_supported() ? tr("power_auto_off_note")
 																	   : tr("power_charge_limit_unavailable"));
+
+	// The control centre has the same Energy Saver switch: the page shows
+	// whatever it was last set to, wherever.
+	lv_obj_add_event_cb(powersettings_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 
 	// Everything saved becomes effective now, at startup -- including the LED
 	// standby option, which lives in led.c rather than power.c.

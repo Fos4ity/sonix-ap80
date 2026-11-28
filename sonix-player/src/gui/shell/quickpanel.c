@@ -10,6 +10,7 @@
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/musicsettings.h"
+#include "src/gui/settings/powersettings.h"
 #include "src/gui/audio/peqpage.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/nowplaying/player.h"
@@ -103,6 +104,7 @@ static lv_obj_t *wifi_transfer_btn;
 static lv_obj_t *gapless_btn;
 static lv_obj_t *rockbox_btn;
 static lv_obj_t *bit_perfect_btn;
+static lv_obj_t *energy_saver_btn;
 
 // ---------------------------------------------------------------------------
 // Which buttons the panel carries, and where
@@ -139,6 +141,7 @@ static const char *const button_key[QP_BTN_COUNT] = {
 	[QP_BTN_GAPLESS] = "gapless",
 	[QP_BTN_ROCKBOX] = "rockbox",
 	[QP_BTN_BIT_PERFECT] = "bit_perfect",
+	[QP_BTN_ENERGY_SAVER] = "energy_saver",
 };
 
 static const char *const button_tag[QP_BTN_COUNT] = {
@@ -161,6 +164,7 @@ static const char *const button_tag[QP_BTN_COUNT] = {
 	// The page's own name, which no language translates.
 	[QP_BTN_ROCKBOX] = "Rockbox DSP",
 	[QP_BTN_BIT_PERFECT] = "musicsettings_bit_perfect",
+	[QP_BTN_ENERGY_SAVER] = "power_energy_saver",
 };
 
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
@@ -1193,6 +1197,8 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return rockbox_btn;
 	case QP_BTN_BIT_PERFECT:
 		return bit_perfect_btn;
+	case QP_BTN_ENERGY_SAVER:
+		return energy_saver_btn;
 	default:
 		return NULL;
 	}
@@ -1411,6 +1417,8 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_rockbox_dsp_quick;
 	case QP_BTN_BIT_PERFECT:
 		return &icon_bit_perfect_quick;
+	case QP_BTN_ENERGY_SAVER:
+		return &icon_energy_saver_quick;
 	default:
 		return &icon_wifi;
 	}
@@ -1500,6 +1508,7 @@ static void refresh_audio_buttons(void) {
 	circle_button_set_on(wifi_transfer_btn, wifitransfer_get_enabled());
 	circle_button_set_on(rockbox_btn, rbdsp_enabled());
 	circle_button_set_on(bit_perfect_btn, audio_get_bit_perfect());
+	circle_button_set_on(energy_saver_btn, power_energy_saver());
 
 	// Bit-perfect holds the effects off (musicsettings.c): their buttons are
 	// greyed out and take no touch, the press that opens their page included.
@@ -1700,6 +1709,19 @@ static void bit_perfect_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	musicsettings_set_bit_perfect(!audio_get_bit_perfect());
+	toggled();
+}
+
+// Energy Saver: the same switch as the one at the top of Settings > Power.
+static void energy_saver_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	config_set_bool("power", "energy_saver", !power_energy_saver());
+	config_save();
+	powersettings_apply();
 	toggled();
 }
 
@@ -2206,6 +2228,12 @@ void quickpanel_init(gui_config_t *cfg) {
 	bit_perfect_btn = make_circle_button(row, &icon_bit_perfect_quick);
 	lv_obj_add_event_cb(bit_perfect_btn, bit_perfect_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(bit_perfect_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_screen);
+
+	// Energy Saver: tap for the switch, hold for the Power settings where it
+	// lives with its explanation.
+	energy_saver_btn = make_circle_button(row, &icon_energy_saver_quick);
+	lv_obj_add_event_cb(energy_saver_btn, energy_saver_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(energy_saver_btn, open_page_cb, LV_EVENT_LONG_PRESSED, powersettings_screen);
 
 	gapless_btn = make_circle_button(row, &icon_gapless_off_quick);
 	lv_obj_add_event_cb(gapless_btn, gapless_clicked_cb, LV_EVENT_CLICKED, NULL);
