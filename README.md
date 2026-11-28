@@ -323,7 +323,6 @@ Everything here is provided **as is, with no warranty**, as the GPL says.
 | `ap80/make_sdcard.sh` | Collects everything that goes on the SD card |
 | `ap80/sdcard/` | `sonix.sh` and the extra resources: fonts, icon packs, skins |
 | `ap80/tools/` | Scripts that generated the Nothing icon tiles and the Doto font variant |
-| `ap80/musicbee/` | Optional MusicBee add-on: send tracks to the player over Wi-Fi |
 | `docs/`, `tools/`, `screenshots/`, `scripts/` | Notes, host tests and pictures that came with the merged Sonix forks (Audiobookshelf, auto sleep timer) and upstream's language check |
 | `ap80/BUILD.md` | Build details |
 
