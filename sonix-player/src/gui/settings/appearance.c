@@ -188,6 +188,27 @@ static bool have_skin(const char *name) {
 	return false;
 }
 
+// The pack or font a skin brings: one of its own name or, for "<name> Light",
+// the one named "<name>" (one pack and font serve both, as for Mosaic).
+// Empty when there is none.
+static void skin_asset(const char *skin, bool (*have)(const char *), char *out, size_t cap) {
+	out[0] = '\0';
+	if (have(skin)) {
+		snprintf(out, cap, "%s", skin);
+		return;
+	}
+	size_t n = strlen(skin);
+	const char *suffix = " Light";
+	size_t k = strlen(suffix);
+	if (n > k && strcmp(skin + n - k, suffix) == 0) {
+		char base[64];
+		snprintf(base, sizeof(base), "%.*s", (int)(n - k), skin);
+		if (have(base)) {
+			snprintf(out, cap, "%s", base);
+		}
+	}
+}
+
 // Whether the theme now on has a whole look to give, more than its colours:
 // Sonix's own dark and light (the built-in font and icons), the Nothing skins,
 // and any skin the card holds an icon pack or a font of the same name for. The
@@ -201,7 +222,10 @@ static bool theme_has_whole_look(void) {
 	char skin[64];
 	snprintf(skin, sizeof(skin), "%s", theme_skin_name(idx));
 	bool nothing = strcmp(skin, NOTHING_SKIN) == 0 || strcmp(skin, NOTHING_SKIN_LIGHT) == 0;
-	return have_iconpack(skin) || have_font(skin) || (nothing && have_font(NOTHING_FONT));
+	char pack[64], font[64];
+	skin_asset(skin, have_iconpack, pack, sizeof(pack));
+	skin_asset(skin, have_font, font, sizeof(font));
+	return pack[0] || font[0] || (nothing && have_font(NOTHING_FONT));
 }
 
 // The font and the icons that belong to the theme now on. Copies of the names:
@@ -220,11 +244,11 @@ static void apply_whole_skin(void) {
 	} else if (idx >= 0) {
 		snprintf(skin, sizeof(skin), "%s", theme_skin_name(idx));
 		bool nothing = strcmp(skin, NOTHING_SKIN) == 0 || strcmp(skin, NOTHING_SKIN_LIGHT) == 0;
-		if (have_iconpack(skin)) snprintf(pack, sizeof(pack), "%s", skin);
+		skin_asset(skin, have_iconpack, pack, sizeof(pack));
 		if (nothing && have_font(NOTHING_FONT)) {
 			snprintf(font, sizeof(font), "%s", NOTHING_FONT);
-		} else if (have_font(skin)) {
-			snprintf(font, sizeof(font), "%s", skin);
+		} else {
+			skin_asset(skin, have_font, font, sizeof(font));
 		}
 	}
 	if (strcmp(fonts_get_custom(), font) != 0) {

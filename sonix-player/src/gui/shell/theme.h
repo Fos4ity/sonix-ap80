@@ -154,6 +154,13 @@ theme_card_surface_t theme_get_card_surface(void);
 void theme_set_card_surface(theme_card_surface_t surface);
 
 int theme_get_card_radius(void); // 0, 6, 12 (default), 20
+
+// A whole skin's shape (keys "tiles = flat" and "corners = square" in its
+// .theme file), honoured while the icon pack of the skin's name is on.
+bool theme_skin_dressed(void);
+bool theme_flat_tiles(void);
+// The icon pack changed: the shape a skin gives may have come or gone.
+void theme_look_changed(void);
 void theme_set_card_radius(int px);
 
 theme_border_style_t theme_get_border_style(void);
