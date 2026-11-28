@@ -2826,8 +2826,11 @@ int main(int argc, char **argv) {
 			}
 		}
 		power_keep_animations_paused();
-		if (time_till_next > MAIN_LOOP_MAX_SLEEP_MS) {
-			time_till_next = MAIN_LOOP_MAX_SLEEP_MS; // also catches LV_NO_TIMER_READY
+		// Energy Saver lets the loop sleep a second at a time with the screen
+		// dark; still capped, for the reason above.
+		uint32_t max_sleep = power_main_loop_max_sleep_ms();
+		if (time_till_next > max_sleep) {
+			time_till_next = max_sleep; // also catches LV_NO_TIMER_READY
 		}
 
 		struct pollfd wake = {.fd = gui_post_wake_fd(), .events = POLLIN};
