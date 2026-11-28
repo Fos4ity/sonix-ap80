@@ -222,11 +222,11 @@ void power_set_standby_after(uint32_t seconds);
 
 // Energy Saver (Settings > Power, [power] energy_saver, off by default). While
 // it is on and the screen is dark the player wakes less often: the power tick
-// and the main loop's longest sleep go from 250 ms to a second, the playback
-// health line from every 10 s to every minute (each one is a write to the
-// card), unused radios go off after 15 s instead of a minute, Wi-Fi is put in
-// power-save mode when nothing listens for inbound traffic, and the card is
-// read in bigger pieces. Nothing about sound changes.
+// and the main loop's longest sleep go from 250 ms to a second and the
+// playback health line from every 10 s to every minute (each one is a write to
+// the card). And the online features go off: Wi-Fi and Bluetooth are switched
+// off as soon as nothing uses them, and back on when the saver is switched
+// off. Nothing about sound changes.
 void power_set_energy_saver(bool enabled);
 bool power_energy_saver(void);
 
