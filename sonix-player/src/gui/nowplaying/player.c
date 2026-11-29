@@ -5502,9 +5502,17 @@ static void smooth_timer_cb(lv_timer_t *timer) {
 		seconds = view_start + view_length; // the poll will say what happens next
 	}
 
+	// Told only when the knob would land on another pixel. The scale has a
+	// thousand steps on a bar about a third as many pixels wide, and every
+	// value given redraws the whole strip of the bar over the blurred picture:
+	// three redraws in four changed nothing on the panel.
 	int value = view_value(seconds);
-	if (value != lv_slider_get_value(progress_slider)) {
-		lv_slider_set_value(progress_slider, value, LV_ANIM_OFF);
+	int shown = lv_slider_get_value(progress_slider);
+	if (value != shown) {
+		int32_t w = lv_obj_get_content_width(progress_slider);
+		if (w <= 0 || (int64_t)value * w / 1000 != (int64_t)shown * w / 1000) {
+			lv_slider_set_value(progress_slider, value, LV_ANIM_OFF);
+		}
 	}
 	wave_preview(seconds);
 	lyrics_follow(seconds);
@@ -5837,6 +5845,121 @@ static void sheet_anim_x_cb(void *obj, int32_t value) {
 	back_btn_translate(value >= sheet_width ? 0 : value);
 }
 
+// --- The sheet's slide, as pictures (Smooth animations on) ------------------
+//
+// Sliding the real sheet over the real page makes LVGL draw both of them in
+// full for every frame of the slide: the artwork, the blurred backdrop, every
+// label of the player and of the page under it. On the AP80 that is a handful
+// of frames for the whole slide. So, with the switch on, both are drawn once
+// into a picture each, the pictures slide (a plain copy per frame), and the
+// sheet and the page wait off screen until the slide lands, where they are put
+// back exactly as the pictures showed them.
+static lv_obj_t *proxy_page_img, *proxy_sheet_img;
+static lv_draw_buf_t *proxy_page_buf, *proxy_sheet_buf;
+static lv_obj_t *proxy_page;
+static int32_t proxy_target;
+static bool proxy_then_hidden_cb; // run sheet_hidden_anim_ready_cb when it lands
+
+static void sheet_hidden_anim_ready_cb(lv_anim_t *a);
+
+static void proxy_x_cb(void *obj, int32_t value) {
+	lv_obj_set_x((lv_obj_t *)obj, (int)value);
+	back_btn_translate(value >= sheet_width ? 0 : value);
+}
+
+static void sheet_proxy_finish(void) {
+	if (!proxy_sheet_img) {
+		return;
+	}
+	lv_anim_delete(proxy_sheet_img, proxy_x_cb);
+	lv_obj_delete(proxy_sheet_img);
+	proxy_sheet_img = NULL;
+	if (proxy_page_img) {
+		lv_obj_delete(proxy_page_img);
+		proxy_page_img = NULL;
+	}
+	if (proxy_sheet_buf) {
+		lv_draw_buf_destroy(proxy_sheet_buf);
+		proxy_sheet_buf = NULL;
+	}
+	if (proxy_page_buf) {
+		lv_draw_buf_destroy(proxy_page_buf);
+		proxy_page_buf = NULL;
+	}
+	if (proxy_page && gui_obj_alive(proxy_page)) {
+		lv_obj_set_x(proxy_page, 0);
+	}
+	proxy_page = NULL;
+	lv_obj_set_x(player_screen, proxy_target);
+	back_btn_translate(proxy_target >= sheet_width ? 0 : proxy_target);
+	if (proxy_then_hidden_cb) {
+		proxy_then_hidden_cb = false;
+		sheet_hidden_anim_ready_cb(NULL);
+	}
+}
+
+static void proxy_done_cb(lv_anim_t *a) {
+	(void)a;
+	sheet_proxy_finish();
+}
+
+// Starts the pictured slide from where the sheet is to `to`. False when it
+// cannot (switch off, no memory): the caller slides the real sheet.
+static bool sheet_proxy_start(int32_t to, bool then_hidden_cb) {
+	sheet_proxy_finish();
+	if (!motion_enabled()) {
+		return false;
+	}
+	lv_obj_t *page = lv_screen_active();
+	motion_page_settle(page);
+	int32_t from = lv_obj_get_x(player_screen);
+	if (from == to) {
+		return false;
+	}
+
+	lv_obj_update_layout(player_screen);
+	lv_obj_update_layout(page);
+	proxy_sheet_buf = lv_snapshot_take(player_screen, LV_COLOR_FORMAT_RGB565);
+	proxy_page_buf = proxy_sheet_buf ? lv_snapshot_take(page, LV_COLOR_FORMAT_RGB565) : NULL;
+	if (!proxy_sheet_buf || !proxy_page_buf) {
+		if (proxy_sheet_buf) {
+			lv_draw_buf_destroy(proxy_sheet_buf);
+			proxy_sheet_buf = NULL;
+		}
+		return false;
+	}
+
+	// Both under the status bar and the chevron, like the sheet itself.
+	proxy_page_img = lv_image_create(lv_layer_top());
+	lv_image_set_src(proxy_page_img, proxy_page_buf);
+	lv_obj_set_clickable(proxy_page_img, false);
+	lv_obj_set_pos(proxy_page_img, 0, 0);
+	lv_obj_move_to_index(proxy_page_img, 0);
+
+	proxy_sheet_img = lv_image_create(lv_layer_top());
+	lv_image_set_src(proxy_sheet_img, proxy_sheet_buf);
+	lv_obj_set_clickable(proxy_sheet_img, false);
+	lv_obj_set_pos(proxy_sheet_img, from, 0);
+	lv_obj_move_to_index(proxy_sheet_img, 1);
+
+	proxy_page = page;
+	proxy_target = to;
+	proxy_then_hidden_cb = then_hidden_cb;
+	lv_obj_set_x(page, 2 * sheet_width);
+	lv_obj_set_x(player_screen, 2 * sheet_width);
+
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, proxy_sheet_img);
+	lv_anim_set_exec_cb(&a, proxy_x_cb);
+	lv_anim_set_values(&a, from, to);
+	lv_anim_set_duration(&a, SHEET_ANIM_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, proxy_done_cb);
+	lv_anim_start(&a);
+	return true;
+}
+
 // Moves the sheet to `x` (0 = fully open, sheet_width = fully out of the way).
 static void sheet_move_to(int x, bool animate) {
 	if (x < 0) {
@@ -5851,10 +5974,15 @@ static void sheet_move_to(int x, bool animate) {
 	// believes it is open -- the page underneath showing, no status bar, and no
 	// way back to the player.
 	lv_anim_delete(player_screen, sheet_anim_x_cb);
+	sheet_proxy_finish();
 
 	if (!animate) {
 		lv_obj_set_x(player_screen, x);
 		back_btn_translate(x >= sheet_width ? 0 : x);
+		return;
+	}
+
+	if (sheet_proxy_start(x, false)) {
 		return;
 	}
 
@@ -5992,11 +6120,18 @@ void player_sheet_close(bool animate) {
 	// tells it to look at its list again.
 	medialist_refresh_visible();
 
+	sheet_proxy_finish();
 	if (!animate) {
+		lv_anim_delete(player_screen, sheet_anim_x_cb);
 		lv_obj_set_x(player_screen, sheet_width);
 		back_btn_translate(0);
 		lv_obj_set_hidden(player_screen, true);
 		back_btn_sync_visibility();
+		return;
+	}
+
+	lv_anim_delete(player_screen, sheet_anim_x_cb);
+	if (sheet_proxy_start(sheet_width, true)) {
 		return;
 	}
 
