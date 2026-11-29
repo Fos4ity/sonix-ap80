@@ -45,46 +45,88 @@ int32_t motion_path_settle(const lv_anim_t *a) {
 					   LV_BEZIER_VAL_FLOAT(1));
 }
 
-static void page_x_cb(void *var, int32_t v) {
+// The page glide moves a picture, not the page.
+//
+// Moving the page itself makes LVGL draw every label, icon and tile of it again
+// for each frame of the glide, which on this processor is the better part of a
+// tenth of a second a frame. So the page is drawn once, into a snapshot, and
+// for the glide that picture slides in on the top layer (under the status bar
+// and the chevron, which are on that layer too) while the page waits off
+// screen, where it costs nothing to draw. A frame of the glide is then a plain
+// copy of the picture. When it lands the picture goes and the page is put back
+// in its place, looking exactly as the picture did.
+static lv_obj_t *glide_img;
+static lv_draw_buf_t *glide_buf;
+static lv_obj_t *glide_screen;
+
+static void glide_x_cb(void *var, int32_t v) {
 	lv_obj_set_x((lv_obj_t *)var, v);
 	back_btn_translate(v);
 }
 
-static void page_done_cb(lv_anim_t *a) {
-	lv_obj_set_x((lv_obj_t *)a->var, 0);
+static void glide_finish(void) {
+	if (glide_img) {
+		lv_anim_delete(glide_img, glide_x_cb);
+		lv_obj_delete(glide_img);
+		glide_img = NULL;
+	}
+	if (glide_buf) {
+		lv_draw_buf_destroy(glide_buf);
+		glide_buf = NULL;
+	}
+	if (glide_screen) {
+		lv_obj_set_x(glide_screen, 0);
+		glide_screen = NULL;
+	}
 	back_btn_translate(0);
 }
 
+static void glide_done_cb(lv_anim_t *a) {
+	(void)a;
+	glide_finish();
+}
+
 void motion_page_enter(lv_obj_t *screen, int dir) {
+	glide_finish(); // a glide still running lands at once
 	if (!screen || !motion_enabled() || dir == 0) {
 		return;
 	}
-	// The strip the page uncovers while it glides shows the bottom layer;
-	// painted the page colour, the page simply seems to move.
+
+	lv_obj_update_layout(screen);
+	glide_buf = lv_snapshot_take(screen, LV_COLOR_FORMAT_RGB565);
+	if (!glide_buf) {
+		return; // no memory for the picture: the page simply appears
+	}
+
+	// The strip the picture uncovers shows the bottom layer; painted the page
+	// colour, the page simply seems to move.
 	lv_obj_t *bottom = lv_layer_bottom();
 	lv_obj_set_style_bg_color(bottom, theme()->screen_bg, 0);
 	lv_obj_set_style_bg_opa(bottom, LV_OPA_COVER, 0);
 
-	lv_anim_delete(screen, page_x_cb);
 	int32_t from = dir > 0 ? MOTION_PAGE_SHIFT : -MOTION_PAGE_SHIFT;
-	lv_obj_set_x(screen, from);
+	glide_img = lv_image_create(lv_layer_top());
+	lv_image_set_src(glide_img, glide_buf);
+	lv_obj_set_clickable(glide_img, false);
+	lv_obj_move_to_index(glide_img, 0); // under the status bar and the chevron
+	lv_obj_set_pos(glide_img, from, 0);
 	back_btn_translate(from);
+
+	glide_screen = screen;
+	lv_obj_set_x(screen, lv_obj_get_width(screen) + MOTION_PAGE_SHIFT);
 
 	lv_anim_t a;
 	lv_anim_init(&a);
-	lv_anim_set_var(&a, screen);
-	lv_anim_set_exec_cb(&a, page_x_cb);
+	lv_anim_set_var(&a, glide_img);
+	lv_anim_set_exec_cb(&a, glide_x_cb);
 	lv_anim_set_values(&a, from, 0);
 	lv_anim_set_duration(&a, MOTION_PAGE_MS);
 	lv_anim_set_path_cb(&a, page_path);
-	lv_anim_set_completed_cb(&a, page_done_cb);
+	lv_anim_set_completed_cb(&a, glide_done_cb);
 	lv_anim_start(&a);
 }
 
 void motion_page_settle(lv_obj_t *screen) {
-	if (screen && lv_anim_get(screen, page_x_cb)) {
-		lv_anim_delete(screen, page_x_cb);
-		lv_obj_set_x(screen, 0);
-		back_btn_translate(0);
-	}
+	(void)screen;
+	glide_finish();
 }
