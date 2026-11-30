@@ -548,6 +548,8 @@ static void load_screen(lv_obj_t *target_screen, int dir) {
 		// Before the glide takes its picture of the page.
 		settingsrow_big_heading(target_screen, 0);
 		if (!back_swipe_landing) {
+			// The word that opened this page grows into its heading.
+			gridpage_text_fly_to(settingsrow_big_heading_of(target_screen), 96);
 			motion_page_enter(target_screen, dir);
 		}
 	}

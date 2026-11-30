@@ -1,3 +1,4 @@
+#include <math.h>
 #include "motion.h"
 
 #include "src/gui/shell/switcher.h"
@@ -44,6 +45,37 @@ int32_t motion_path_settle(const lv_anim_t *a) {
 	return bezier_path(a, LV_BEZIER_VAL_FLOAT(0.3), LV_BEZIER_VAL_FLOAT(1.25), LV_BEZIER_VAL_FLOAT(0.5),
 					   LV_BEZIER_VAL_FLOAT(1));
 }
+
+// The eases of the text look (Mosaic's text menu and its player), as plain
+// arithmetic on the animation's progress.
+static int32_t shaped(const lv_anim_t *a, float (*shape)(float)) {
+	if (a->duration == 0 || a->act_time >= (int32_t)a->duration) {
+		return a->end_value;
+	}
+	float t = a->act_time <= 0 ? 0.0f : (float)a->act_time / (float)a->duration;
+	float v = shape(t);
+	return a->start_value + (int32_t)lroundf((float)(a->end_value - a->start_value) * v);
+}
+
+static float shape_exp_out(float t) { return 1.0f - (expf(6.0f * (1.0f - t)) - 1.0f) / (expf(6.0f) - 1.0f); }
+static float shape_pow_out(float t) { return 1.0f - powf(1.0f - t, 1.5f); }
+static float shape_pow_in(float t) { return powf(t, 1.5f); }
+static float shape_cubic_out(float t) { return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t); }
+static float shape_quad_out(float t) { return t * (2.0f - t); }
+static float shape_quad_in(float t) { return t * t; }
+static float shape_smooth(float t) { return t * t * (3.0f - 2.0f * t); }
+
+int32_t motion_path_decel(const lv_anim_t *a) {
+	return bezier_path(a, LV_BEZIER_VAL_FLOAT(0.1), LV_BEZIER_VAL_FLOAT(0.9), LV_BEZIER_VAL_FLOAT(0.2),
+					   LV_BEZIER_VAL_FLOAT(1));
+}
+int32_t motion_path_exp_out(const lv_anim_t *a) { return shaped(a, shape_exp_out); }
+int32_t motion_path_pow_out(const lv_anim_t *a) { return shaped(a, shape_pow_out); }
+int32_t motion_path_pow_in(const lv_anim_t *a) { return shaped(a, shape_pow_in); }
+int32_t motion_path_cubic_out(const lv_anim_t *a) { return shaped(a, shape_cubic_out); }
+int32_t motion_path_quad_out(const lv_anim_t *a) { return shaped(a, shape_quad_out); }
+int32_t motion_path_quad_in(const lv_anim_t *a) { return shaped(a, shape_quad_in); }
+int32_t motion_path_smooth(const lv_anim_t *a) { return shaped(a, shape_smooth); }
 
 // The page glide moves a picture, not the page.
 //

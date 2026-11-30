@@ -113,6 +113,8 @@ bool fonts_set_custom(const char *name);
 // For the font picker: `name`'s regular face ("" = built-in) at `size`, apart
 // from the interface's fonts. Close it once nothing draws with it any more.
 lv_font_t *fonts_preview_open(const char *name, int size);
+// The same for its bold face (the regular one where it has none).
+lv_font_t *fonts_preview_open_bold(const char *name, int size);
 void fonts_preview_close(lv_font_t *font);
 
 // For the developer options page: which font files are in use, e.g.

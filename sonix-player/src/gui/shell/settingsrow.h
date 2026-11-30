@@ -21,6 +21,8 @@ int settingsrow_content_top(gui_config_t *cfg);
 // place of the usual one (and undoes it with the menu off). Called when the
 // page is shown; `dir` as for the page glide, 0 for no movement.
 void settingsrow_big_heading(lv_obj_t *screen, int dir);
+// That heading, once it is up; NULL on a page without one.
+lv_obj_t *settingsrow_big_heading_of(lv_obj_t *screen);
 // The heading settingsrow_title() put on `screen`, or NULL.
 lv_obj_t *settingsrow_title_of(lv_obj_t *screen);
 

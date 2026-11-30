@@ -62,6 +62,9 @@
 #include "src/system/audio/waveform.h"
 #include "src/system/net/wifi.h"
 #include "src/gui/shell/motion.h"
+#include "src/gui/shell/clocklabel.h"
+#include "src/gui/shell/gridpage.h"
+#include "src/gui/shell/iconpack.h"
 
 #include "lvgl/src/core/lv_obj_event_private.h"
 #include "lvgl/lvgl.h"
@@ -118,6 +121,23 @@ static bool sheet_open; // the player panel is the page on show
 // picture already, moves down under it instead, the chevron and the heading
 // with it (back_btn_player_below_bar).
 static bool bar_always;
+
+// The player in the text look (textplayer.inc, included further down): the
+// places below that tell the usual player something tell it too.
+static bool tnp_on(void);
+static bool tnp_words_showing(void);
+static void tnp_ensure(void);
+static void tnp_enter(void);
+static void tnp_closed(void);
+static void tnp_sync_texts(void);
+static void tnp_sync_buttons(void);
+static void tnp_time(double shown, double length);
+static void tnp_smooth(double seconds);
+static void tnp_status(audio_status_t status);
+static void tnp_cover_sync(void);
+static void tnp_cover_drop(void);
+static void tnp_lyrics_changed(void);
+static void tnp_lyrics_follow(double seconds);
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
 static double progress_anchor_secs;
@@ -1017,6 +1037,7 @@ void player_motion_refresh(void) {
 
 static void apply_playback_status(audio_status_t status) {
 	bool playing = (status == AUDIO_STATUS_PLAYING);
+	tnp_status(status);
 
 	// The glyph is the accent colour, always: play and pause are the same
 	// control in two states. Only the disc under it changes (see
@@ -1198,6 +1219,7 @@ static void set_progress_label(double current_secs, double total_secs) {
 
 	formatDoubleSeconds(view_length, progress_label_text, sizeof(progress_label_text));
 	lv_label_set_text(remaining_label, progress_label_text);
+	tnp_time(shown, view_length);
 
 	// Written from here because this is the one place that runs on every poll
 	// and on every track change, which is exactly when the answer can move.
@@ -1826,6 +1848,7 @@ static void lyrics_arrived(void *user) {
 		lyrics_offset_ms = job->offset_ms;
 		lyrics_fill();
 		lyrics_settle();
+		tnp_lyrics_changed();
 	} else {
 		lyrics_free(&job->lyrics);
 	}
@@ -1859,7 +1882,9 @@ static bool lyrics_on_screen(void) { return lyrics_pane && !lv_obj_is_hidden(lyr
 // player, the idle timer does not blank the panel under them. Asked again
 // wherever either half changes; the hold itself ignores a call that changes
 // nothing.
-static void lyrics_screen_hold_update(void) { power_hold_screen_for_view(sheet_open && lyrics_on_screen()); }
+static void lyrics_screen_hold_update(void) {
+	power_hold_screen_for_view(sheet_open && (lyrics_on_screen() || tnp_words_showing()));
+}
 
 // The words of the file playing are known before any swipe: on a track with
 // none the swipe asks to download them, and the page goes away by itself on
@@ -1882,6 +1907,7 @@ static void lyrics_request(const device_state_t *state) {
 	lyrics_offset_ms = 0;
 	lyrics_generation++;
 	lyrics_fill();
+	tnp_lyrics_changed();
 
 	lyrics_job_t *job = calloc(1, sizeof(*job));
 	if (!job) {
@@ -1947,6 +1973,7 @@ static void lyrics_repaint_lit(void) { lyrics_paint_line(lyrics_lit, true); }
 // after the finger stops -- or, with the music paused, once it plays again:
 // until then the words stay where the finger left them.
 static void lyrics_follow(double seconds) {
+	tnp_lyrics_follow(seconds);
 	if (!lyrics_on_screen() || !lyrics_view || !lyrics_cur.synced || lyrics_cur.count == 0) {
 		return;
 	}
@@ -2005,6 +2032,7 @@ static const lv_image_dsc_t *lyrics_backdrop(void) {
 
 // Keeps the title and artist at the top saying what the row below says.
 static void lyrics_head_sync(void) {
+	tnp_sync_texts();
 	if (!lyrics_head || !song_title_label || !song_artist_label) {
 		return;
 	}
@@ -2909,6 +2937,7 @@ static void lyrics_bg_arrived(void *user) {
 		cover_free(&lyrics_screen_pic);
 		lyrics_screen_pic = job->out;
 		lyrics_screen_pic.dsc.data = lyrics_screen_pic.pixels; // struct moved, buffer didn't
+		tnp_cover_sync();
 		if (lyrics_progress > 0) {
 			lyrics_look(true);
 		}
@@ -2932,6 +2961,7 @@ static void *lyrics_bg_worker(void *arg) {
 // Drops the blur that belongs to the sleeve going away, and Studio's look
 // with it while the words are up.
 static void lyrics_bg_forget(void) {
+	tnp_cover_drop();
 	lyrics_bg_generation++;
 	if (lyrics_look_on && !layout_studio_now) {
 		lyrics_look(false);
@@ -4133,6 +4163,7 @@ static void apply_cover_result(void) {
 		studio_refresh_cover();
 	}
 	// No artwork: the placeholder is already showing.
+	tnp_cover_sync();
 
 	prefetch_next_cover();
 }
@@ -4206,6 +4237,7 @@ static void player_refresh_theme(void) {
 	if (lyrics_pane) {
 		lyrics_look(lyrics_look_on); // the words in the new theme's colours
 	}
+	tnp_ensure(); // the text look's own page, put up or taken down with the look
 }
 
 static void update_qobuz_badge(void);
@@ -4497,6 +4529,7 @@ static void update_fav_button(void) {
 		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : lv_color_make(150, 150, 150), 0);
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
+	tnp_sync_buttons();
 }
 
 // The outcome of a Qobuz star, from the qobuzsync worker. Success says
@@ -4818,6 +4851,7 @@ static void update_repeat_button(void) {
 	lv_image_set_src(repeat_btn_icon, icon);
 	lv_obj_set_style_image_recolor(repeat_btn_icon, color, 0);
 	lv_obj_set_style_image_recolor_opa(repeat_btn_icon, LV_OPA_COVER, 0);
+	tnp_sync_buttons();
 }
 
 // Called when the current track finished on its own: advances the folder queue
@@ -5516,6 +5550,7 @@ static void smooth_timer_cb(lv_timer_t *timer) {
 	}
 	wave_preview(seconds);
 	lyrics_follow(seconds);
+	tnp_smooth(seconds);
 }
 
 static void progress_slider_timer_cb(lv_timer_t *timer) {
@@ -6060,6 +6095,10 @@ void player_sheet_open(bool animate) {
 		return;
 	}
 
+	// Opened from nothing (a tap, a key) and not let go half way across by a
+	// finger: the text look's page arrives in its own way then.
+	bool from_rest = animate && (lv_obj_is_hidden(player_screen) || lv_obj_get_x(player_screen) >= sheet_width);
+
 	if (!sheet_open) {
 		// Remember the opener: leaving the player must always land back here,
 		// whatever the pages under the sheet did in the meantime.
@@ -6086,6 +6125,12 @@ void player_sheet_open(bool animate) {
 		topbar_set_hidden(true);
 	}
 
+	tnp_ensure();
+	if (tnp_on() && from_rest && motion_enabled()) {
+		sheet_move_to(0, false);
+		tnp_enter();
+		return;
+	}
 	sheet_move_to(0, animate);
 }
 
@@ -6103,6 +6148,7 @@ static void sheet_hidden_anim_ready_cb(lv_anim_t *a) {
 void player_sheet_close(bool animate) {
 	bool was_open = sheet_open;
 	sheet_open = false;
+	tnp_closed();
 	smooth_timer_sync();
 	back_btn_player_mode(false);
 	lyrics_screen_hold_update();
@@ -6310,6 +6356,8 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_RELEASED, (void *)(uintptr_t)opening);
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_PRESS_LOST, (void *)(uintptr_t)opening);
 }
+
+#include "src/gui/nowplaying/textplayer.inc"
 
 // Builds the player sheet: artwork, controls and the poll that drives them.
 void player_init(gui_config_t *cfg) {
@@ -7042,6 +7090,7 @@ void player_init(gui_config_t *cfg) {
 	apply_player_visual_style();
 
 	theme_register_refresh(player_refresh_theme);
+	tnp_ensure();
 }
 
 

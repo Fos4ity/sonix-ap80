@@ -578,10 +578,13 @@ static const lv_style_prop_t flat_props[] = {
 #define TEXT_WORD_PX 46
 #define TEXT_HEAD_PX 132
 #define TEXT_LEFT 22
-#define TEXT_ENTER_MS 300
-#define TEXT_ENTER_STEP_MS 38
-#define TEXT_ENTER_SHIFT 72
-#define TEXT_LEAVE_MS 140
+
+// One end of a word's flight between its line and a heading (see fly_start()).
+typedef struct {
+	int32_t x, y;	// top left of the line, on the screen
+	int32_t scale; // of the heading's face, 256 at full size
+	int32_t opa;
+} fly_end_t;
 
 typedef struct {
 	lv_obj_t *grid;
@@ -590,6 +593,11 @@ typedef struct {
 	int top;		 // where the grid starts on its page as tiles
 	bool scrolls;	 // whether it scrolled as tiles
 	bool is_text;
+	// The word of this page that grew into a heading, for the way back: where
+	// that heading stood, in which face, how faint (see fly_end_t).
+	lv_obj_t *back_tile;
+	fly_end_t back_from;
+	const lv_font_t *back_font;
 } text_grid_t;
 
 static text_grid_t text_grids[MAX_GRIDS];
@@ -655,6 +663,8 @@ static void text_case(char *dst, size_t cap, const char *src, bool upper) {
 	}
 	dst[o] = 0;
 }
+
+void gridpage_text_case(char *dst, size_t cap, const char *src, bool upper) { text_case(dst, cap, src, upper); }
 
 static void text_fonts_drop(void) {
 	// Whoever still draws with them is restyled first (text_fonts_changed).
@@ -752,37 +762,156 @@ static void text_tile_words(lv_obj_t *tile) {
 }
 
 static void text_x_cb(void *obj, int32_t v) { lv_obj_set_style_translate_x(obj, v, 0); }
+static void text_y_cb(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
 static void text_opa_cb(void *obj, int32_t v) { lv_obj_set_style_text_opa(obj, (lv_opa_t)v, 0); }
+
+// A subtitle that is fading in on its own takes the tile's opacity back when
+// it is done.
+static void text_sub_done_cb(lv_anim_t *a) { lv_obj_remove_local_style_prop(a->var, LV_STYLE_TEXT_OPA, 0); }
 
 static void text_rest(lv_obj_t *obj) {
 	lv_anim_delete(obj, text_x_cb);
+	lv_anim_delete(obj, text_y_cb);
 	lv_anim_delete(obj, text_opa_cb);
 	lv_obj_set_style_translate_x(obj, 0, 0);
+	lv_obj_set_style_translate_y(obj, 0, 0);
 	lv_obj_set_style_text_opa(obj, LV_OPA_COVER, 0);
 }
 
-static void text_move(lv_obj_t *obj, int32_t x0, int32_t x1, int32_t o0, int32_t o1, uint32_t ms, uint32_t delay) {
-	lv_anim_delete(obj, text_x_cb);
-	lv_anim_delete(obj, text_opa_cb);
-	lv_obj_set_style_translate_x(obj, x0, 0);
-	lv_obj_set_style_text_opa(obj, (lv_opa_t)o0, 0);
+static void text_anim(lv_obj_t *obj, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, uint32_t delay, uint32_t ms,
+					  lv_anim_path_cb_t path) {
+	lv_anim_delete(obj, cb);
 	lv_anim_t a;
 	lv_anim_init(&a);
 	lv_anim_set_var(&a, obj);
-	lv_anim_set_duration(&a, ms);
+	lv_anim_set_exec_cb(&a, cb);
+	lv_anim_set_values(&a, from, to);
 	lv_anim_set_delay(&a, delay);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-	if (x0 != x1) {
-		lv_anim_set_exec_cb(&a, text_x_cb);
-		lv_anim_set_values(&a, x0, x1);
-		lv_anim_start(&a);
+	lv_anim_set_duration(&a, ms ? ms : 1);
+	lv_anim_set_path_cb(&a, path);
+	lv_anim_set_early_apply(&a, false);
+	lv_anim_start(&a);
+}
+
+// --- A word on its way to being a heading, and back ---------------------------
+//
+// The word that was touched grows into the heading of the page it opens, and
+// shrinks back into its line on the way back. One label on the top layer, in
+// the heading's own face, drawn smaller until it lands; what it stands for (the
+// heading, or the word) is put away until then.
+//
+// The one place the text look scales anything: a single label for a third of a
+// second, which is as much of a layer as this processor is asked for.
+static lv_obj_t *fly;
+static lv_obj_t *fly_stands_for;
+static bool fly_for_hidden; // put away with the hidden flag (a heading) or by its opacity (a word)
+static fly_end_t fly_a, fly_b;
+
+static void fly_cb(void *var, int32_t v) {
+	lv_obj_t *obj = var;
+	int32_t s = fly_a.scale + (fly_b.scale - fly_a.scale) * v / 1024;
+	lv_obj_set_style_translate_x(obj, fly_a.x + (fly_b.x - fly_a.x) * v / 1024, 0);
+	lv_obj_set_style_translate_y(obj, fly_a.y + (fly_b.y - fly_a.y) * v / 1024, 0);
+	lv_obj_set_style_transform_scale(obj, s, 0);
+	lv_obj_set_style_text_opa(obj, (lv_opa_t)(fly_a.opa + (fly_b.opa - fly_a.opa) * v / 1024), 0);
+}
+
+static void fly_land(void) {
+	if (fly_stands_for && lv_obj_is_valid(fly_stands_for)) {
+		if (fly_for_hidden) {
+			lv_obj_remove_flag(fly_stands_for, LV_OBJ_FLAG_HIDDEN);
+		} else {
+			lv_obj_remove_local_style_prop(fly_stands_for, LV_STYLE_TEXT_OPA, 0);
+		}
 	}
-	if (o0 != o1) {
-		lv_anim_set_exec_cb(&a, text_opa_cb);
-		lv_anim_set_values(&a, o0, o1);
-		lv_anim_start(&a);
+	fly_stands_for = NULL;
+	if (fly) {
+		lv_anim_delete(fly, fly_cb);
+		lv_obj_delete(fly);
+		fly = NULL;
 	}
 }
+
+static void fly_done_cb(lv_anim_t *a) {
+	(void)a;
+	fly_land();
+}
+
+static void fly_start(const char *text, const lv_font_t *font, lv_color_t color, fly_end_t from, fly_end_t to,
+					  uint32_t ms, lv_obj_t *stands_for, bool by_hiding) {
+	fly_land();
+	fly = lv_label_create(lv_layer_top());
+	lv_obj_remove_flag(fly, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_pos(fly, 0, 0);
+	lv_obj_set_style_text_font(fly, font, 0);
+	lv_obj_set_style_text_color(fly, color, 0);
+	lv_obj_set_style_transform_pivot_x(fly, 0, 0);
+	lv_obj_set_style_transform_pivot_y(fly, 0, 0);
+	lv_label_set_text(fly, text);
+	lv_obj_move_to_index(fly, 0); // under the status bar and the chevron
+	fly_a = from;
+	fly_b = to;
+	fly_stands_for = stands_for;
+	fly_for_hidden = by_hiding;
+	if (stands_for) {
+		if (by_hiding) {
+			lv_obj_add_flag(stands_for, LV_OBJ_FLAG_HIDDEN);
+		} else {
+			lv_obj_set_style_text_opa(stands_for, LV_OPA_TRANSP, 0);
+		}
+	}
+	fly_cb(fly, 0);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, fly);
+	lv_anim_set_exec_cb(&a, fly_cb);
+	lv_anim_set_values(&a, 0, 1024);
+	lv_anim_set_duration(&a, ms);
+	lv_anim_set_path_cb(&a, motion_path_quad_out);
+	lv_anim_set_completed_cb(&a, fly_done_cb);
+	lv_anim_start(&a);
+}
+
+// The word that has just been touched, until the page it opens has asked for
+// it (or has turned out not to be a page at all).
+static struct {
+	bool waiting;
+	char text[160];
+	int32_t x, y;
+	text_grid_t *from;
+	lv_obj_t *tile;
+} text_touched;
+
+// The heading a word of this page grew into, for the way back: where it stood,
+// in which face and how faint.
+#define TEXT_GROW_MS 435
+#define TEXT_SHRINK_MS 300
+
+static void text_fly_to(lv_obj_t *head, int opa) {
+	if (!text_touched.waiting) {
+		return;
+	}
+	text_touched.waiting = false;
+	if (!head || lv_obj_has_flag(head, LV_OBJ_FLAG_HIDDEN) || !text_word_font) {
+		return;
+	}
+	const lv_font_t *font = lv_obj_get_style_text_font(head, 0);
+	lv_obj_update_layout(lv_obj_get_screen(head));
+	lv_area_t at;
+	lv_obj_get_coords(head, &at);
+	int32_t small = 256 * lv_font_get_line_height(text_word_font) / LV_MAX(lv_font_get_line_height(font), 1);
+	fly_end_t from = {text_touched.x, text_touched.y, LV_MIN(small, 256), 255};
+	fly_end_t to = {at.x1, at.y1, 256, opa};
+	text_grid_t *t = text_touched.from;
+	if (t) {
+		t->back_tile = text_touched.tile;
+		t->back_from = to;
+		t->back_font = font;
+	}
+	fly_start(lv_label_get_text(head), font, theme()->text_primary, from, to, TEXT_GROW_MS, head, true);
+}
+
+void gridpage_text_fly_to(lv_obj_t *head, int opa) { text_fly_to(head, opa); }
 
 // Everything of a text page back where it rests, whatever was moving.
 static void text_settle(text_grid_t *t) {
@@ -791,7 +920,13 @@ static void text_settle(text_grid_t *t) {
 	}
 	uint32_t n = lv_obj_get_child_count(t->grid);
 	for (uint32_t i = 0; i < n; i++) {
-		text_rest(lv_obj_get_child(t->grid, (int32_t)i));
+		lv_obj_t *tile = lv_obj_get_child(t->grid, (int32_t)i);
+		text_rest(tile);
+		lv_obj_t *sub = lv_obj_get_child(tile, TILE_SUB_CHILD);
+		if (sub) {
+			lv_anim_delete(sub, text_opa_cb);
+			lv_obj_remove_local_style_prop(sub, LV_STYLE_TEXT_OPA, 0);
+		}
 	}
 }
 
@@ -802,18 +937,51 @@ static void text_unloaded_cb(lv_event_t *e) {
 	}
 }
 
-bool gridpage_text_enter(lv_obj_t *screen, int dir) {
-	if (!theme_text_menu()) {
-		return false;
-	}
-	text_grid_t *t = NULL;
+static text_grid_t *text_grid_on(lv_obj_t *screen) {
 	for (int i = 0; i < text_grid_count; i++) {
 		if (text_grids[i].is_text && lv_obj_get_parent(text_grids[i].grid) == screen &&
 			!lv_obj_has_flag(text_grids[i].grid, LV_OBJ_FLAG_HIDDEN)) {
-			t = &text_grids[i];
-			break;
+			return &text_grids[i];
 		}
 	}
+	return NULL;
+}
+
+// The words of a page arriving one after another from the right, the way the
+// first page does: a fifth of a second each, a frame apart.
+static void text_arrive_in_turn(text_grid_t *t) {
+	uint32_t n = lv_obj_get_child_count(t->grid);
+	if (t->head) {
+		lv_obj_set_style_text_opa(t->head, LV_OPA_TRANSP, 0);
+		text_anim(t->head, text_opa_cb, 0, 255, 0, 220, motion_path_decel);
+	}
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *tile = lv_obj_get_child(t->grid, (int32_t)i);
+		lv_obj_set_style_translate_x(tile, 36, 0);
+		lv_obj_set_style_text_opa(tile, LV_OPA_TRANSP, 0);
+		text_anim(tile, text_x_cb, 36, 0, i * 20, 220, motion_path_decel);
+		text_anim(tile, text_opa_cb, 0, 255, i * 20, 220, motion_path_decel);
+	}
+}
+
+bool gridpage_text_reveal(lv_obj_t *screen) {
+	text_grid_t *t = theme_text_menu() ? text_grid_on(screen) : NULL;
+	if (!t) {
+		return false;
+	}
+	text_settle(t);
+	if (motion_enabled()) {
+		text_arrive_in_turn(t);
+	}
+	return true;
+}
+
+bool gridpage_text_enter(lv_obj_t *screen, int dir) {
+	if (!theme_text_menu()) {
+		text_touched.waiting = false;
+		return false;
+	}
+	text_grid_t *t = text_grid_on(screen);
 	if (!t) {
 		return false;
 	}
@@ -824,16 +992,85 @@ bool gridpage_text_enter(lv_obj_t *screen, int dir) {
 	}
 	text_settle(t);
 	if (dir == 0 || !motion_enabled()) {
+		text_touched.waiting = false;
 		return true;
 	}
-	lv_obj_scroll_to_y(t->grid, 0, LV_ANIM_OFF);
-	int32_t from = dir > 0 ? TEXT_ENTER_SHIFT : -TEXT_ENTER_SHIFT;
+	if (dir > 0) {
+		// A step in. The heading is the word that was touched, grown; without
+		// one it simply shows a moment after the page. The lines come in as
+		// one, a little from the right and a little closed up, already nearly
+		// there when they first show.
+		lv_obj_scroll_to_y(t->grid, 0, LV_ANIM_OFF);
+		bool grown = text_touched.waiting && t->head;
+		if (grown) {
+			text_fly_to(t->head, 56);
+		} else if (t->head) {
+			lv_obj_set_style_text_opa(t->head, LV_OPA_TRANSP, 0);
+			text_anim(t->head, text_opa_cb, 0, 255, 138, 135, motion_path_quad_out);
+		}
+		text_touched.waiting = false;
+		uint32_t ms = grown ? 385 : 418;
+		for (uint32_t i = 0; i < n; i++) {
+			lv_obj_t *tile = lv_obj_get_child(t->grid, (int32_t)i);
+			int32_t closed = -(lv_obj_get_y(tile) * 21 / 100);
+			lv_obj_set_style_translate_x(tile, 31, 0);
+			lv_obj_set_style_translate_y(tile, closed, 0);
+			lv_obj_set_style_text_opa(tile, LV_OPA_TRANSP, 0);
+			text_anim(tile, text_x_cb, 31, 0, 0, ms, motion_path_pow_out);
+			text_anim(tile, text_y_cb, closed, 0, 0, ms, motion_path_pow_out);
+			if (grown) {
+				text_anim(tile, text_opa_cb, 153, 255, 17, 132, lv_anim_path_linear);
+			} else {
+				text_anim(tile, text_opa_cb, 0, 255, 24, 284, motion_path_smooth);
+			}
+		}
+		return true;
+	}
+	// A step back. The heading that was this page's word shrinks into its line
+	// again; the other words are there the moment it lands, and what stands
+	// under each of them follows.
+	text_touched.waiting = false;
+	lv_obj_t *tile = t->back_tile;
+	bool known = false;
+	for (uint32_t i = 0; i < n && tile; i++) {
+		known = known || lv_obj_get_child(t->grid, (int32_t)i) == tile;
+	}
+	lv_obj_t *word = known ? lv_obj_get_child(tile, TILE_WORD_CHILD) : NULL;
+	bool face_ok = t->back_font == &font_ui_72 || (text_head_font && t->back_font == text_head_font);
+	t->back_tile = NULL;
+	if (!word || !face_ok || !text_word_font) {
+		text_arrive_in_turn(t);
+		return true;
+	}
+	lv_obj_update_layout(screen);
+	lv_area_t at;
+	lv_obj_get_coords(word, &at);
+	int32_t small = 256 * lv_font_get_line_height(text_word_font) / LV_MAX(lv_font_get_line_height(t->back_font), 1);
+	fly_end_t to = {at.x1, at.y1, LV_MIN(small, 256), 255};
+	fly_start(lv_label_get_text(word), t->back_font, theme()->text_primary, t->back_from, to, TEXT_SHRINK_MS, word,
+			  false);
 	if (t->head) {
-		text_move(t->head, from * 2, 0, LV_OPA_TRANSP, LV_OPA_COVER, TEXT_ENTER_MS + 120, 0);
+		lv_obj_set_style_text_opa(t->head, LV_OPA_TRANSP, 0);
+		text_anim(t->head, text_opa_cb, 0, 255, 138, 135, motion_path_quad_out);
 	}
 	for (uint32_t i = 0; i < n; i++) {
-		text_move(lv_obj_get_child(t->grid, (int32_t)i), from, 0, LV_OPA_TRANSP, LV_OPA_COVER, TEXT_ENTER_MS,
-				  60 + i * TEXT_ENTER_STEP_MS);
+		lv_obj_t *other = lv_obj_get_child(t->grid, (int32_t)i);
+		lv_obj_set_style_text_opa(other, LV_OPA_TRANSP, 0);
+		text_anim(other, text_opa_cb, 0, 255, TEXT_SHRINK_MS - 17, 50, lv_anim_path_linear);
+		lv_obj_t *sub = lv_obj_get_child(other, TILE_SUB_CHILD);
+		if (sub && !lv_obj_has_flag(sub, LV_OBJ_FLAG_HIDDEN)) {
+			lv_obj_set_style_text_opa(sub, LV_OPA_TRANSP, 0);
+			lv_anim_t a;
+			lv_anim_init(&a);
+			lv_anim_set_var(&a, sub);
+			lv_anim_set_exec_cb(&a, text_opa_cb);
+			lv_anim_set_values(&a, 0, 255);
+			lv_anim_set_delay(&a, 326);
+			lv_anim_set_duration(&a, 220);
+			lv_anim_set_path_cb(&a, motion_path_quad_out);
+			lv_anim_set_completed_cb(&a, text_sub_done_cb);
+			lv_anim_start(&a);
+		}
 	}
 	return true;
 }
@@ -850,6 +1087,7 @@ static void text_leave_cb(lv_timer_t *timer) {
 	lv_obj_t *tile = text_leave_tile;
 	text_leave_tile = NULL;
 	if (!tile || !lv_obj_is_valid(tile)) {
+		text_touched.waiting = false;
 		return;
 	}
 	lv_obj_t *grid = lv_obj_get_parent(tile);
@@ -857,6 +1095,7 @@ static void text_leave_cb(lv_timer_t *timer) {
 	text_replay = true;
 	lv_obj_send_event(tile, LV_EVENT_CLICKED, NULL);
 	text_replay = false;
+	text_touched.waiting = false; // a page that wanted the word has taken it
 	// A tile that did not leave the page (a toast, a dialog): the words return.
 	text_grid_t *t = text_info(grid);
 	if (t && lv_obj_is_valid(grid) && lv_screen_active() == screen) {
@@ -877,18 +1116,42 @@ static void text_click_cb(lv_event_t *e) {
 	}
 	lv_obj_t *grid = lv_obj_get_parent(tile);
 	text_grid_t *t = text_info(grid);
+	// On the first page the other words are simply gone; on a page with a
+	// heading they and the heading thin out first.
+	uint32_t leave = t && t->head ? 133 : 0;
 	uint32_t n = lv_obj_get_child_count(grid);
 	for (uint32_t i = 0; i < n; i++) {
 		lv_obj_t *other = lv_obj_get_child(grid, (int32_t)i);
-		if (other != tile) {
-			text_move(other, 0, -TEXT_ENTER_SHIFT / 2, LV_OPA_COVER, LV_OPA_TRANSP, TEXT_LEAVE_MS, 0);
+		if (other == tile) {
+			continue;
+		}
+		if (leave) {
+			text_anim(other, text_opa_cb, 255, 0, 0, leave, lv_anim_path_linear);
+		} else {
+			lv_obj_set_style_text_opa(other, LV_OPA_TRANSP, 0);
 		}
 	}
 	if (t && t->head) {
-		text_move(t->head, 0, -TEXT_ENTER_SHIFT, LV_OPA_COVER, LV_OPA_TRANSP, TEXT_LEAVE_MS, 0);
+		text_anim(t->head, text_opa_cb, 255, 0, 0, 83, lv_anim_path_linear);
+	}
+	lv_obj_t *sub = lv_obj_get_child(tile, TILE_SUB_CHILD);
+	if (sub) {
+		lv_obj_set_style_text_opa(sub, LV_OPA_TRANSP, 0);
+	}
+	lv_obj_t *word = lv_obj_get_child(tile, TILE_WORD_CHILD);
+	text_touched.waiting = false;
+	if (word) {
+		lv_area_t at;
+		lv_obj_get_coords(word, &at);
+		snprintf(text_touched.text, sizeof(text_touched.text), "%s", lv_label_get_text(word));
+		text_touched.x = at.x1;
+		text_touched.y = at.y1;
+		text_touched.from = t;
+		text_touched.tile = tile;
+		text_touched.waiting = true;
 	}
 	text_leave_tile = tile;
-	text_leave_timer = lv_timer_create(text_leave_cb, TEXT_LEAVE_MS + 30, NULL);
+	text_leave_timer = lv_timer_create(text_leave_cb, leave ? leave : 34, NULL);
 	lv_timer_set_repeat_count(text_leave_timer, 1);
 }
 
