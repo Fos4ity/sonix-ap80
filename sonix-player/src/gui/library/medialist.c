@@ -45,6 +45,11 @@ lv_obj_t *medialist_albums_screen;
 #define ROW_HEIGHT 100
 #define ROW_GAP 8
 #define ROW_PITCH (ROW_HEIGHT + ROW_GAP)
+// The text look's rows have no card to fill, and stand closer.
+#define TEXT_ROW_HEIGHT 80
+#define TEXT_ROW_GAP 4
+static int list_row_h(void) { return theme_text_menu() ? TEXT_ROW_HEIGHT : ROW_HEIGHT; }
+static int list_row_pitch(void) { return theme_text_menu() ? TEXT_ROW_HEIGHT + TEXT_ROW_GAP : ROW_PITCH; }
 #define ROW_RADIUS 12
 #define ROW_PAD 14
 #define THUMB_SIZE 72
@@ -922,7 +927,7 @@ static int row_y(const panel_t *p, int index) {
 		// A line of tiles; the albums lists have neither a head nor discs.
 		return (grid_slot(p, index) / p->grid_cols) * (p->grid_tile_h + GRID_GAP);
 	}
-	return p->head_height + index * ROW_PITCH + disc_heads_through(p, index) * DISC_HEAD_PITCH;
+	return p->head_height + index * list_row_pitch() + disc_heads_through(p, index) * DISC_HEAD_PITCH;
 }
 
 // The row whose top is at or above `y`: the one a viewport starting at `y`
@@ -944,7 +949,7 @@ static int row_at_y(const panel_t *p, int y) {
 		}
 		index = slot - letters;
 	} else if (p->disc_count == 0) {
-		index = y < p->head_height ? 0 : (y - p->head_height) / ROW_PITCH;
+		index = y < p->head_height ? 0 : (y - p->head_height) / list_row_pitch();
 	} else {
 		int lo = 0;
 		int hi = p->count - 1;
@@ -968,11 +973,11 @@ static int body_height(const panel_t *p) {
 		int lines = p->count > 0 ? (p->count + p->gap_count + p->grid_cols - 1) / p->grid_cols : 1;
 		return lines * (p->grid_tile_h + GRID_GAP);
 	}
-	return p->count > 0 ? row_y(p, p->count) : p->head_height + ROW_PITCH;
+	return p->count > 0 ? row_y(p, p->count) : p->head_height + list_row_pitch();
 }
 
 // How tall one row is: what centring a row on the screen centres.
-static int row_height(const panel_t *p) { return p->grid ? p->grid_tile_h : ROW_HEIGHT; }
+static int row_height(const panel_t *p) { return p->grid ? p->grid_tile_h : list_row_h(); }
 
 // The lists that are laid out as a grid when "Album grid" is on: the ones whose
 // rows are albums or artists, read from the index. An artist's tile wears the
@@ -1128,7 +1133,7 @@ static void panel_apply_shape(panel_t *p, bool grid) {
 			lv_obj_set_size(row->playmark, PLAYMARK_HEIGHT, PLAYMARK_WIDTH);
 			lv_obj_align(row->playmark, LV_ALIGN_BOTTOM_MID, 0, 0);
 		} else {
-			lv_obj_set_size(row->button, width, ROW_HEIGHT);
+			lv_obj_set_size(row->button, width, list_row_h());
 			lv_obj_set_x(row->button, 0);
 			lv_obj_remove_local_style_prop(row->button, LV_STYLE_PAD_TOP, 0);
 			lv_obj_remove_local_style_prop(row->button, LV_STYLE_PAD_BOTTOM, 0);
@@ -4041,7 +4046,7 @@ static void row_build(panel_t *p, row_t *row) {
 	int width = p->cfg->screen_width - 2 * p->cfg->padding;
 
 	row->button = lv_btn_create(p->body);
-	lv_obj_set_size(row->button, width, ROW_HEIGHT);
+	lv_obj_set_size(row->button, width, list_row_h());
 	lv_obj_set_x(row->button, 0);
 	lv_obj_add_style(row->button, &theme_style_card, 0);
 	lv_obj_add_style(row->button, &style_row, 0);
@@ -5858,6 +5863,17 @@ static void text_look_refresh(void) {
 		panel_t *p = panels[i];
 		if (!p->rows[0].button) {
 			continue;
+		}
+		if (!p->grid) {
+			// The rows of a list are as tall as the look has them.
+			for (int r = 0; r < p->pool_cap; r++) {
+				if (p->rows[r].button) {
+					lv_obj_set_height(p->rows[r].button, list_row_h());
+					row_drop_thumb(p, &p->rows[r]);
+					p->rows[r].index = -2;
+				}
+			}
+			p->window_first = -1;
 		}
 		letters_rebuild(p);
 		lv_obj_set_height(p->body, body_height(p));
