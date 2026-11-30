@@ -131,6 +131,8 @@ lv_obj_t *medialist_albums_screen;
 // large as the width allows, and under it the title, the artist, the genre and
 // the year. It scrolls away with the rows.
 #define HEAD_COVER_SIZE 300
+#define TEXT_HEAD_COVER 176 // ...and in the text look, where it stands at the left
+#define TEXT_HEAD_RING 46
 #define HEAD_GAP 24		// between the head and the first row (or heading)
 #define HEAD_TITLE_LINES 2
 // The three ways to start the record, in a row under the year: shuffle, play
@@ -353,6 +355,7 @@ typedef struct {
 	lv_obj_t *head_artist;
 	lv_obj_t *head_meta;
 	lv_obj_t *head_buttons[3]; // shuffle, play, a track into the queue
+	lv_obj_t *head_caps[2];	   // the text look's head: the artist and the album in capitals
 	// Behind the heading row while the head is scrolled under it. With the head
 	// up, the list runs to the top of the page so the cover can stand level
 	// with the chevron, and the rows would otherwise pass under the heading.
@@ -439,6 +442,9 @@ static lv_timer_t *thumb_timer;
 // The text look's own parts, further down (see "The text look").
 static void jump_close(void);
 static void pivot_sync(panel_t *p);
+static void pivot_fonts(void);
+static lv_font_t *pivot_bold;
+static lv_font_t *pivot_light;
 static panel_t *jump_panel;
 
 // ---------------------------------------------------------------------------
@@ -3455,8 +3461,7 @@ static void reverse_clicked_cb(lv_event_t *e) {
 // way back leads to wherever the artist was opened from.
 static bool open_replacing;
 
-static void album_order_clicked_cb(lv_event_t *e) {
-	panel_t *p = lv_event_get_user_data(e);
+static void artist_flip(panel_t *p) {
 	if (!p || p->from_paths) {
 		return;
 	}
@@ -3473,6 +3478,8 @@ static void album_order_clicked_cb(lv_event_t *e) {
 	medialist_open(title, to_records ? LIBRARY_LIST_ALBUMS : LIBRARY_LIST_TRACKS, p->filter, value);
 	open_replacing = false;
 }
+
+static void album_order_clicked_cb(lv_event_t *e) { artist_flip(lv_event_get_user_data(e)); }
 
 void medialist_open_artist(const char *name) {
 	if (!name || !name[0]) {
@@ -4595,12 +4602,21 @@ static void head_paint(panel_t *p) {
 		return;
 	}
 	bool t = p->tinted;
-	local_color(p->head_title, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
+	for (int i = 0; i < 2; i++) {
+		if (p->head_caps[i]) {
+			lv_obj_set_style_text_color(p->head_caps[i], theme()->text_primary, 0);
+		}
+	}
+	if (p->head_title) {
+		local_color(p->head_title, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
+	}
 	if (p->head_artist) {
 		// The artist in the accent, as the theme has it, or in the ink.
 		lv_obj_set_style_text_color(p->head_artist, t ? p->tint_ink : theme()->accent, 0);
 	}
-	local_color(p->head_meta, LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
+	if (p->head_meta) {
+		local_color(p->head_meta, LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
+	}
 
 	for (int i = 0; i < 3; i++) {
 		lv_obj_t *button = p->head_buttons[i];
@@ -4608,6 +4624,13 @@ static void head_paint(panel_t *p) {
 			continue;
 		}
 		lv_obj_t *inside = lv_obj_get_child(button, 0);
+		if (p->head_caps[0]) {
+			// The text look's rings: an outline and a glyph in the ink.
+			lv_obj_set_style_border_color(button, theme()->text_primary, 0);
+			lv_obj_set_style_bg_color(button, theme()->text_primary, 0);
+			lv_obj_set_style_image_recolor(inside, theme()->text_primary, 0);
+			continue;
+		}
 		if (i == 1) {
 			// Filled: the accent with white type, or the ink with the page's
 			// colour cut out of it.
@@ -4695,6 +4718,7 @@ static void head_clear(panel_t *p) {
 		p->head_title = NULL;
 		p->head_artist = NULL;
 		p->head_meta = NULL;
+		p->head_caps[0] = p->head_caps[1] = NULL;
 		for (int i = 0; i < 3; i++) {
 			p->head_buttons[i] = NULL;
 		}
@@ -4826,6 +4850,132 @@ static lv_obj_t *head_play_button(lv_obj_t *parent, lv_event_cb_t cb, panel_t *p
 	return button;
 }
 
+static void head_request_cover(panel_t *p);
+static void head_shuffle_cb(lv_event_t *e);
+static void head_play_cb(lv_event_t *e);
+static void head_queue_cb(lv_event_t *e);
+
+static int head_cover_px(void) { return theme_text_menu() ? TEXT_HEAD_COVER : HEAD_COVER_SIZE; }
+
+// The faces of the text look's head, which are the row of lists' own.
+static void head_caps_fonts(panel_t *p) {
+	if (!p->head_caps[0]) {
+		return;
+	}
+	pivot_fonts();
+	lv_obj_set_style_text_font(p->head_caps[0], pivot_bold ? pivot_bold : &font_ui_32, 0);
+	lv_obj_set_style_text_font(p->head_caps[1], pivot_light ? pivot_light : &font_ui_32, 0);
+}
+
+static lv_obj_t *head_caps_line(lv_obj_t *parent, int width, const char *text) {
+	char caps[300];
+	gridpage_text_case(caps, sizeof(caps), text, true);
+	lv_obj_t *label = lv_label_create(parent);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+	lv_obj_set_width(label, width);
+	lv_label_set_text(label, caps);
+	lv_obj_set_clickable(label, false);
+	return label;
+}
+
+// A ring with a glyph in it, as on the text look's player.
+static lv_obj_t *head_ring(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv_event_cb_t cb, panel_t *p) {
+	lv_obj_t *button = lv_btn_create(parent);
+	lv_obj_remove_style_all(button);
+	lv_obj_set_size(button, TEXT_HEAD_RING, TEXT_HEAD_RING);
+	lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_width(button, 2, 0);
+	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_bg_opa(button, LV_OPA_30, LV_STATE_PRESSED);
+	lv_obj_set_event_bubble(button, true);
+	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, p);
+	lv_obj_t *image = lv_image_create(button);
+	lv_image_set_src(image, glyph);
+	lv_image_set_scale(image, 192); // the 32 px glyph at 24 in its ring
+	lv_obj_set_style_image_recolor_opa(image, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(image, false);
+	lv_obj_center(image);
+	return button;
+}
+
+// The text look's head: the artist and the record in capitals, the sleeve at
+// the left with the three ways to start it in rings beside it, the year and
+// the genre under it. The page keeps its heading and its colours.
+static void head_build_text(panel_t *p, const library_album_info_t *info, int width) {
+	int left = 8;
+	list_place(p, false);
+
+	p->head = lv_obj_create(p->body);
+	lv_obj_remove_style_all(p->head);
+	lv_obj_set_size(p->head, width, LV_SIZE_CONTENT);
+	lv_obj_set_pos(p->head, 0, 0);
+	lv_obj_set_flex_flow(p->head, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(p->head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_left(p->head, left, 0);
+	lv_obj_set_style_pad_row(p->head, 0, 0);
+	lv_obj_set_style_pad_bottom(p->head, 16, 0);
+	lv_obj_set_scrollable(p->head, false);
+	lv_obj_set_clickable(p->head, false);
+	lv_obj_set_event_bubble(p->head, true);
+
+	p->head_caps[0] = head_caps_line(p->head, width - left, info->artist[0] ? info->artist : p->title);
+	p->head_caps[1] = head_caps_line(p->head, width - left, p->title);
+	lv_obj_set_style_text_opa(p->head_caps[1], LV_OPA_80, 0);
+	head_caps_fonts(p);
+
+	lv_obj_t *line = lv_obj_create(p->head);
+	lv_obj_remove_style_all(line);
+	lv_obj_set_size(line, width - left, TEXT_HEAD_COVER);
+	lv_obj_set_style_margin_top(line, 10, 0);
+	lv_obj_set_scrollable(line, false);
+	lv_obj_set_clickable(line, false);
+	lv_obj_set_event_bubble(line, true);
+
+	p->head_cover = lv_image_create(line);
+	lv_obj_set_size(p->head_cover, TEXT_HEAD_COVER, TEXT_HEAD_COVER);
+	lv_obj_set_pos(p->head_cover, 0, 0);
+	lv_obj_add_style(p->head_cover, &theme_style_card, 0);
+	lv_obj_set_style_radius(p->head_cover, 0, 0);
+	lv_obj_set_style_pad_all(p->head_cover, 0, 0);
+	lv_image_set_inner_align(p->head_cover, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_src(p->head_cover, &icon_album_big);
+	lv_obj_add_style(p->head_cover, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(p->head_cover, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(p->head_cover, false);
+
+	// Play, shuffle and a track into the queue, down the side of the sleeve.
+	const lv_image_dsc_t *const glyphs[3] = {&icon_shuffle, &icon_play, &icon_list_queue};
+	const lv_event_cb_t cbs[3] = {head_shuffle_cb, head_play_cb, head_queue_cb};
+	const int order[3] = {1, 0, 2};
+	int step = (TEXT_HEAD_COVER - 3 * TEXT_HEAD_RING) / 2 + TEXT_HEAD_RING;
+	for (int i = 0; i < 3; i++) {
+		int which = order[i];
+		p->head_buttons[which] = head_ring(line, glyphs[which], cbs[which], p);
+		lv_obj_set_pos(p->head_buttons[which], TEXT_HEAD_COVER + 22, i * step);
+	}
+
+	char meta[200] = "";
+	if (info->genre[0] && info->year > 0) {
+		snprintf(meta, sizeof(meta), "%d  %s", info->year, info->genre);
+	} else if (info->genre[0]) {
+		snprintf(meta, sizeof(meta), "%s", info->genre);
+	} else if (info->year > 0) {
+		snprintf(meta, sizeof(meta), "%d", info->year);
+	}
+	if (meta[0]) {
+		p->head_meta = head_caps_line(p->head, width - left, meta);
+		lv_obj_set_style_text_font(p->head_meta, &font_ui_16, 0);
+		lv_obj_add_style(p->head_meta, &theme_style_text_dim, 0);
+		lv_obj_set_style_margin_top(p->head_meta, 8, 0);
+	}
+	head_paint(p);
+
+	lv_obj_update_layout(p->head);
+	p->head_height = lv_obj_get_height(p->head);
+	p->head_title_top = 0;
+	p->head_titled = false;
+}
+
 // The head above an album's tracks: its cover, title, artist, genre and year,
 // and the three ways to start it. Built for the album being opened and thrown
 // away with it.
@@ -4836,6 +4986,11 @@ static void head_build(panel_t *p) {
 	library_album_info(p->filter_value, &info);
 
 	int width = (int)p->cfg->screen_width - 2 * (int)p->cfg->padding;
+	if (theme_text_menu()) {
+		head_build_text(p, &info, width);
+		head_request_cover(p);
+		return;
+	}
 
 	// The list up to the status bar, so the head starts on the chevron's row.
 	// The heading and the corner are brought over it, and the bar that covers
@@ -4924,6 +5079,10 @@ static void head_build(panel_t *p) {
 	p->head_titled = false;
 	lv_label_set_text(p->title_label, "");
 
+	head_request_cover(p);
+}
+
+static void head_request_cover(panel_t *p) {
 	// The cover of the first track, which is what the Albums list shows for
 	// the record too.
 	//
@@ -4942,9 +5101,9 @@ static void head_build(panel_t *p) {
 		int player_w = 0, player_h = 0;
 		player_cover_box(&player_w, &player_h);
 		if (player_w > 0 && player_h > 0) {
-			coverloader_request_shared(COVERLOADER_ALBUM_HEAD, path, HEAD_COVER_SIZE, player_w, player_h);
+			coverloader_request_shared(COVERLOADER_ALBUM_HEAD, path, head_cover_px(), player_w, player_h);
 		} else {
-			coverloader_request(COVERLOADER_ALBUM_HEAD, path, HEAD_COVER_SIZE);
+			coverloader_request(COVERLOADER_ALBUM_HEAD, path, head_cover_px());
 		}
 		p->head_cover_requested = true;
 	} else {
@@ -4966,7 +5125,7 @@ static void head_show_image(panel_t *p, const cover_image_t *image) {
 	lv_obj_set_style_image_recolor_opa(p->head_cover, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_bg_opa(p->head_cover, LV_OPA_TRANSP, 0);
 	lv_image_set_src(p->head_cover, &p->head_image.dsc);
-	if (tint_from_cover(p)) {
+	if (!p->head_caps[0] && tint_from_cover(p)) {
 		p->tinted = true;
 		page_paint(p);
 	} else if (p->tinted) {
@@ -4990,7 +5149,7 @@ static bool head_from_player(panel_t *p, const char *first_path) {
 	}
 	cover_image_t image;
 	uint64_t shown = 0;
-	if (!player_cover_copy(HEAD_COVER_SIZE, &image, &shown)) {
+	if (!player_cover_copy(head_cover_px(), &image, &shown)) {
 		return false;
 	}
 	head_show_image(p, &image);
@@ -5022,8 +5181,8 @@ static bool head_poll(panel_t *p) {
 // the album's name and a bar behind it from the moment the title reaches the
 // row -- before it can run under the chevron.
 static void head_follow(panel_t *p) {
-	if (!p->head) {
-		return;
+	if (!p->head || p->head_caps[0]) {
+		return; // the text look's head scrolls under a heading that stays
 	}
 	int row = settingsrow_content_top(p->cfg) - (int)p->cfg->top_bar_height;
 	bool past = lv_obj_get_scroll_y(p->list) > p->head_title_top - row;
@@ -5396,8 +5555,6 @@ static void letters_rebuild(panel_t *p) {
 #define PIVOT_GAP 14
 #define PIVOT_SWIPE_PX 28
 
-static lv_font_t *pivot_bold;
-static lv_font_t *pivot_light;
 static char pivot_face[96];
 static bool pivot_hooked;
 
@@ -5453,7 +5610,44 @@ static bool pivot_wanted(const panel_t *p) {
 	return n > 1 && pivot_position(p, kinds, n) >= 0;
 }
 
+// An artist's own page in the text look: their records or their tracks, as
+// two words in the row instead of the disc button in the corner.
+static bool artist_page(const panel_t *p) {
+	if (p->from_paths || !p->signature[0]) {
+		return false;
+	}
+	if (p->filter != LIBRARY_FILTER_ARTIST && p->filter != LIBRARY_FILTER_ALBUM_ARTIST) {
+		return false;
+	}
+	return p == &panel_artist_albums || (p == &panel_tracks && p->kind == LIBRARY_LIST_TRACKS);
+}
+
+static bool pivot_artist(const panel_t *p) { return theme_text_menu() && artist_page(p); }
+
 static void pivot_x_cb(void *obj, int32_t v) { lv_obj_set_style_translate_x(obj, v, 0); }
+
+// The new list and its name glide in from the side the row turned from.
+static void pivot_glide(panel_t *to, int dir) {
+	if (!motion_enabled() || lv_screen_active() != to->screen) {
+		return;
+	}
+	lv_obj_t *const moved[] = {to->list, to->pivot};
+	const int32_t from_x[] = {dir >= 0 ? 56 : -56, dir >= 0 ? 90 : -90};
+	const uint32_t ms[] = {300, 380};
+	for (int i = 0; i < 2; i++) {
+		if (!moved[i]) {
+			continue;
+		}
+		lv_anim_t a;
+		lv_anim_init(&a);
+		lv_anim_set_var(&a, moved[i]);
+		lv_anim_set_exec_cb(&a, pivot_x_cb);
+		lv_anim_set_values(&a, from_x[i], 0);
+		lv_anim_set_duration(&a, ms[i]);
+		lv_anim_set_path_cb(&a, motion_path_decel);
+		lv_anim_start(&a);
+	}
+}
 
 static void pivot_go(panel_t *from, int position, int dir) {
 	music_tile_t tiles[MUSIC_TILE_COUNT];
@@ -5476,26 +5670,7 @@ static void pivot_go(panel_t *from, int position, int dir) {
 	medialist_open(tr(music_tile_tag(tiles[position])), kind, LIBRARY_FILTER_NONE, NULL);
 	open_replacing = false;
 
-	if (!motion_enabled() || lv_screen_active() != to->screen) {
-		return;
-	}
-	// The new list and its name glide in from the side the row turned from.
-	lv_obj_t *const moved[] = {to->list, to->pivot};
-	const int32_t from_x[] = {dir >= 0 ? 56 : -56, dir >= 0 ? 90 : -90};
-	const uint32_t ms[] = {300, 380};
-	for (int i = 0; i < 2; i++) {
-		if (!moved[i]) {
-			continue;
-		}
-		lv_anim_t a;
-		lv_anim_init(&a);
-		lv_anim_set_var(&a, moved[i]);
-		lv_anim_set_exec_cb(&a, pivot_x_cb);
-		lv_anim_set_values(&a, from_x[i], 0);
-		lv_anim_set_duration(&a, ms[i]);
-		lv_anim_set_path_cb(&a, motion_path_decel);
-		lv_anim_start(&a);
-	}
+	pivot_glide(to, dir);
 }
 
 static lv_point_t pivot_press;
@@ -5512,6 +5687,23 @@ static void pivot_event_cb(lv_event_t *e) {
 		pivot_press = at;
 		return;
 	}
+	int dx = at.x - pivot_press.x;
+	if (pivot_artist(p)) {
+		// Two words: a swipe either way, or a tap on the one not shown.
+		bool flip = dx <= -PIVOT_SWIPE_PX || dx >= PIVOT_SWIPE_PX;
+		uint32_t other = p == &panel_artist_albums ? 1 : 0;
+		if (!flip && other < lv_obj_get_child_count(p->pivot)) {
+			lv_area_t area;
+			lv_obj_get_coords(lv_obj_get_child(p->pivot, (int32_t)other), &area);
+			flip = at.x >= area.x1 - PIVOT_GAP / 2 && at.x <= area.x2 + PIVOT_GAP / 2;
+		}
+		if (flip && !p->selecting && !p->reordering) {
+			bool to_tracks = p == &panel_artist_albums;
+			artist_flip(p);
+			pivot_glide(to_tracks ? &panel_tracks : &panel_artist_albums, to_tracks ? 1 : -1);
+		}
+		return;
+	}
 	music_tile_t tiles[MUSIC_TILE_COUNT];
 	library_list_t kinds[MUSIC_TILE_COUNT];
 	int n = pivot_lists(tiles, kinds);
@@ -5519,7 +5711,6 @@ static void pivot_event_cb(lv_event_t *e) {
 	if (here < 0) {
 		return;
 	}
-	int dx = at.x - pivot_press.x;
 	if (dx <= -PIVOT_SWIPE_PX) {
 		pivot_go(p, here + 1, 1);
 		return;
@@ -5551,12 +5742,20 @@ static void pivot_fonts_changed(void) {
 	// Nothing may still be drawn with the faces about to be closed.
 	pivot_empty(&panel_names);
 	pivot_empty(&panel_tracks);
+	pivot_empty(&panel_artist_albums);
+	for (int i = 0; i < 2; i++) {
+		if (panel_tracks.head_caps[i]) {
+			lv_obj_set_style_text_font(panel_tracks.head_caps[i], &font_ui_32, 0);
+		}
+	}
 	fonts_preview_close(pivot_bold);
 	fonts_preview_close(pivot_light);
 	pivot_bold = pivot_light = NULL;
 	pivot_face[0] = '\0';
 	pivot_sync(&panel_names);
 	pivot_sync(&panel_tracks);
+	pivot_sync(&panel_artist_albums);
+	head_caps_fonts(&panel_tracks);
 }
 
 static void pivot_fonts(void) {
@@ -5579,10 +5778,11 @@ static void pivot_fonts(void) {
 // is not one of the Music page's own (or outside the text look). The page
 // heading follows: over the row it names the Music page, not the one list.
 static void pivot_sync(panel_t *p) {
-	if (!p->title_label || p == &panel_artist_albums) {
+	if (!p->title_label) {
 		return;
 	}
-	bool want = pivot_wanted(p);
+	bool artist = pivot_artist(p);
+	bool want = artist || pivot_wanted(p);
 	int room = want ? PIVOT_ROOM : 0;
 	bool changed = p->pivot_h != room;
 	if (changed) {
@@ -5591,7 +5791,9 @@ static void pivot_sync(panel_t *p) {
 	}
 	// The heading is the row's to set only while the row is there, and to give
 	// back once when it goes: an album under its head keeps its own empty.
-	if (want) {
+	if (artist) {
+		// The heading is the artist's name, as the list set it.
+	} else if (want) {
 		if (strcmp(lv_label_get_text(p->title_label), tr("music")) != 0) {
 			lv_label_set_text(p->title_label, tr("music"));
 		}
@@ -5621,21 +5823,24 @@ static void pivot_sync(panel_t *p) {
 
 	music_tile_t tiles[MUSIC_TILE_COUNT];
 	library_list_t kinds[MUSIC_TILE_COUNT];
-	int n = pivot_lists(tiles, kinds);
-	int here = pivot_position(p, kinds, n);
+	int n = artist ? 2 : pivot_lists(tiles, kinds);
+	int here = artist ? 0 : pivot_position(p, kinds, n);
+	// An artist's two words keep their places, and the one shown is lit.
+	int lit = artist && p != &panel_artist_albums ? 1 : 0;
 	const theme_palette_t *pal = theme();
 	int x = 0;
 	int width = p->cfg->screen_width - left;
 	for (int i = 0; i < n && x < width; i++) {
 		int at = (here + i) % n;
 		char caps[96];
-		gridpage_text_case(caps, sizeof(caps), tr(music_tile_tag(tiles[at])), true);
+		const char *word = artist ? tr(i == 0 ? "albums" : "search_tracks_2") : tr(music_tile_tag(tiles[at]));
+		gridpage_text_case(caps, sizeof(caps), word, true);
 		lv_obj_t *label = lv_label_create(p->pivot);
 		lv_label_set_text(label, caps);
-		const lv_font_t *font = i == 0 ? pivot_bold : pivot_light;
+		const lv_font_t *font = i == lit ? pivot_bold : pivot_light;
 		lv_obj_set_style_text_font(label, font ? font : &font_ui_32, 0);
 		lv_obj_set_style_text_color(label, pal->text_primary, 0);
-		lv_obj_set_style_text_opa(label, i == 0 ? LV_OPA_COVER : LV_OPA_40, 0);
+		lv_obj_set_style_text_opa(label, i == lit ? LV_OPA_COVER : LV_OPA_40, 0);
 		lv_obj_set_clickable(label, false);
 		lv_obj_update_layout(label);
 		lv_obj_set_pos(label, x, (PIVOT_HEIGHT - lv_obj_get_height(label)) / 2);
@@ -5657,6 +5862,16 @@ static void text_look_refresh(void) {
 		letters_rebuild(p);
 		lv_obj_set_height(p->body, body_height(p));
 		pivot_sync(p);
+		if (p->album_btn && artist_page(p)) {
+			// The disc button and the row's two words stand in for each other.
+			bool shown = !lv_obj_is_hidden(p->album_btn);
+			bool wanted = !theme_text_menu();
+			if (shown != wanted) {
+				show_corner(p->album_btn, wanted);
+				p->corner_slots += wanted ? 1 : -1;
+				settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
+			}
+		}
 		if (lv_screen_active() == p->screen) {
 			window_update(p);
 		}
@@ -5894,7 +6109,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 					(kind == LIBRARY_LIST_ALBUMS && !artist_albums) || kind == LIBRARY_LIST_ARTISTS ||
 					kind == LIBRARY_LIST_ALBUM_ARTISTS;
 
-	bool want_album = artist_tracks || artist_records_page;
+	// ...which in the text look is two words in the row under the heading.
+	bool want_album = (artist_tracks || artist_records_page) && !theme_text_menu();
 	// The circle-play menu, wherever "play all of this" is a question worth
 	// asking: an artist's records, an artist's tracks, all the records, all the
 	// tracks, the favourites, the most played, a playlist, inside one album. Not
