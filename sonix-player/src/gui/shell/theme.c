@@ -22,6 +22,8 @@ lv_style_t theme_style_screen;
 lv_style_t theme_style_panel;
 lv_style_t theme_style_card;
 lv_style_t theme_style_card_pressed;
+lv_style_t theme_style_flat;
+lv_style_t theme_style_flat_pressed;
 lv_style_t theme_style_text;
 lv_style_t theme_style_text_dim;
 lv_style_t theme_style_icon;
@@ -962,6 +964,14 @@ void theme_set_text_menu(bool on) {
 	theme_look_changed();
 }
 
+void theme_flat_row(lv_obj_t *row) {
+	if (!row) {
+		return;
+	}
+	lv_obj_add_style(row, &theme_style_flat, 0);
+	lv_obj_add_style(row, &theme_style_flat_pressed, LV_STATE_PRESSED);
+}
+
 static bool square_look(void) { return theme_skin_dressed() && skins[skin_index].square; }
 
 static int effective_radius(void) { return square_look() ? 0 : card_radius; }
@@ -1029,6 +1039,20 @@ static void apply_palette(void) {
 		lv_style_set_border_width(&theme_style_card_pressed, 0);
 	}
 
+	// The text look's rows: a list of lines on the page, not a stack of cards.
+	// Empty outside it, so a row that wears these keeps its card.
+	lv_style_reset(&theme_style_flat);
+	lv_style_reset(&theme_style_flat_pressed);
+	if (theme_text_menu()) {
+		lv_style_set_bg_opa(&theme_style_flat, LV_OPA_TRANSP);
+		lv_style_set_border_width(&theme_style_flat, 0);
+		lv_style_set_radius(&theme_style_flat, 0);
+		lv_style_set_bg_color(&theme_style_flat_pressed, active->text_primary);
+		lv_style_set_bg_opa(&theme_style_flat_pressed, LV_OPA_20);
+		lv_style_set_border_width(&theme_style_flat_pressed, 0);
+		lv_style_set_radius(&theme_style_flat_pressed, 0);
+	}
+
 	lv_style_set_text_color(&theme_style_text, active->text_primary);
 	lv_style_set_text_color(&theme_style_text_dim, active->text_secondary);
 
@@ -1063,6 +1087,9 @@ void theme_init(void) {
 	// cards that reads as the row jumping out of the list, so pin it flat.
 	lv_style_set_transform_width(&theme_style_card_pressed, 0);
 	lv_style_set_transform_height(&theme_style_card_pressed, 0);
+
+	lv_style_init(&theme_style_flat);
+	lv_style_init(&theme_style_flat_pressed);
 
 	lv_style_init(&theme_style_text);
 	lv_style_init(&theme_style_text_dim);

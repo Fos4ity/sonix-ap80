@@ -308,10 +308,12 @@ static void refresh_nothing_toggle(void) {
 	refresh_text_toggle();
 }
 
-// The text menu of a flat-tile skin (Mosaic): its tiled pages as lists of
-// large words. Dimmed, like the switch above it, where the theme now on has no
-// flat tiles to replace.
+// The text look of a flat-tile skin (Mosaic): its pages as large words and
+// plain lines instead of tiles and cards. It belongs to the whole skin, so its
+// switch sits right under that one and is only there while such a skin is on.
 static lv_obj_t *text_toggle;
+static lv_obj_t *text_card;
+static lv_obj_t *text_note;
 
 static void refresh_text_toggle(void) {
 	if (!text_toggle) return;
@@ -321,14 +323,14 @@ static void refresh_text_toggle(void) {
 	} else {
 		lv_obj_remove_state(text_toggle, LV_STATE_CHECKED);
 	}
-	lv_obj_set_style_opa(text_toggle, has ? LV_OPA_COVER : LV_OPA_40, 0);
+	if (text_card) lv_obj_set_hidden(text_card, !has);
+	if (text_note) lv_obj_set_hidden(text_note, !has);
 }
 
 static void text_toggle_cb(lv_event_t *e) {
 	(void)e;
 	if (!theme_flat_tiles()) {
 		lv_obj_remove_state(text_toggle, LV_STATE_CHECKED);
-		toast_plain(appearance_czech() ? "Jen s motivem Mosaic a Cel\xC3\xBDm skinem" : "Only with the Mosaic theme and Whole skin");
 		return;
 	}
 	theme_set_text_menu(lv_obj_has_state(text_toggle, LV_STATE_CHECKED));
@@ -352,6 +354,7 @@ static void whole_toggle_cb(lv_event_t *e) {
 	}
 	refresh_font_row();
 	refresh_iconpack_row();
+	refresh_text_toggle();
 }
 
 
@@ -615,6 +618,7 @@ static lv_obj_t *make_choice_card(lv_obj_t *container, const char *title, int ga
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
+	theme_flat_row(card);
 	lv_obj_set_style_radius(card, 12, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
@@ -686,14 +690,13 @@ void appearance_init(gui_config_t *cfg) {
 	// One switch for the whole look: with it on, a theme brings its font and
 	// icons along (Nothing its own, Sonix the built-in ones).
 	settingsrow_toggle(container, cz ? "Cel\xC3\xBD skin" : "Whole skin", &whole_toggle, whole_toggle_cb);
+	// ...and under it, while the skin has one, its text look.
+	text_card = settingsrow_toggle(container, cz ? "Textov\xC3\xBD vzhled" : "Text look", &text_toggle, text_toggle_cb);
+	text_note = add_note(container, cz ? "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet."
+						   : "Words instead of tiles, lines without cards.");
 	refresh_nothing_toggle();
-	add_note(container, cz ? "Zapnuto: motiv změní celý vzhled, tedy barvy, písmo i ikony. Nothing dostane své písmo a ikony, motivy Sonix původní vzhled Sonixu. Vypnuto: motiv mění jen barvy. U motivů, které mají jen barvy, je přepínač šedý."
-						  : "On: a theme changes the whole look, that is colours, font and icons. Nothing gets its own font and icons, the Sonix themes the original Sonix look. Off: a theme only changes the colours. On a theme that has colours only the switch is greyed out.");
-
-	settingsrow_toggle(container, cz ? "Mosaic: textov\xC3\xA9 menu" : "Mosaic: text menu", &text_toggle, text_toggle_cb);
-	refresh_text_toggle();
-	add_note(container, cz ? "M\xC3\xADsto dla\xC5\xBE" "dic velk\xC3\xA1 tenk\xC3\xA1 slova, ob\xC5\x99\xC3\xAD nadpis str\xC3\xA1nky v pozad\xC3\xAD a slova, kter\xC3\xA1 p\xC5\x99ij\xC3\xAD\xC5\xBE" "d\xC4\x9Bj\xC3\xAD jedno po druh\xC3\xA9m."
-						  : "Large thin words instead of tiles, a giant page heading behind them, and words that arrive one after another.");
+	add_note(container, cz ? "Motiv zm\xC4\x9Bn\xC3\xAD i p\xC3\xADsmo a ikony, ne jen barvy."
+						   : "A theme also changes the font and icons, not just the colours.");
 
 	// The accent colour, as a row of coloured circles, and any colour at all
 	// under it: hue and saturation (from SonixOS HUE).
@@ -714,8 +717,7 @@ void appearance_init(gui_config_t *cfg) {
 	sync_tint_toggle();
 	char tint_text[400];
 	snprintf(tint_text, sizeof(tint_text), "%s %s", tr("appearance_dynamic_tint_note"),
-			 cz ? "Nejde spolu se skinem: zapnutí jedno vypne druhé."
-				: "Not together with a skin: turning one on turns the other off.");
+			 cz ? "Nejde spolu se skinem." : "Not together with a skin.");
 	add_note(container, tint_text);
 
 	// ---- Font and icons ----------------------------------------------------
@@ -747,14 +749,14 @@ void appearance_init(gui_config_t *cfg) {
 	if (motion_enabled()) {
 		lv_obj_add_state(motion_toggle, LV_STATE_CHECKED);
 	}
-	add_note(container, cz ? "Stránky při otevření plynule vyjedou ze strany, obal alba při pauze vyjede dopředu se značkou pauzy a při přehrávání zapadne zpět, při přeskočení skladby obal odjede a nový přijede. Vypnuto: pohyb jako dřív."
-						   : "Pages glide in from the side, the album cover comes forward with a pause sign when paused and settles back on play, and on a skip the cover drifts out and the new one drifts in. Off: motion as before.");
+	add_note(container, cz ? "Plynul\xC3\xA9 p\xC5\x99" "echody str\xC3\xA1nek a pohyb obalu."
+						   : "Smooth page transitions and cover motion.");
 	settingsrow_toggle(container, cz ? "Po\xC4\x8D\xC3\xADtadlo FPS" : "FPS counter", &fps_toggle, fps_toggle_cb);
 	if (fpsmeter_enabled()) {
 		lv_obj_add_state(fps_toggle, LV_STATE_CHECKED);
 	}
-	add_note(container, cz ? "Vlevo dole: snímky za sekundu, průměrný a nejdelší čas jednoho snímku při poslední animaci. Zapisuje se i do logu (řádky perf:)."
-						   : "Bottom left: frames per second, the average and the slowest frame time of the last movement. Also written to the log (perf: lines).");
+	add_note(container, cz ? "Sn\xC3\xADmky za sekundu, vlevo dole."
+						   : "Frames per second, bottom left.");
 
 	// ---- Wallpaper and start -----------------------------------------------
 	settingsrow_heading(container, cz ? "Tapeta a spuštění" : "Wallpaper and start");
