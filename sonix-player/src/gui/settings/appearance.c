@@ -346,8 +346,8 @@ static lv_obj_t *splash_toggle;
 
 // The one shown when they do not take turns, in splash.c's order.
 static void refresh_splash_row(void) {
-	static const char *const cs[] = {"Dlaždice", "Deska", "Minimal"};
-	static const char *const en[] = {"Tile", "Record", "Minimal"};
+	static const char *const cs[] = {"Dlaždice", "Deska", "Minimal", "SonixOS"};
+	static const char *const en[] = {"Tile", "Record", "Minimal", "SonixOS"};
 	int s = (int)config_get_int("ui", "splash_style", 0);
 	if (s < 0 || s >= SPLASH_STYLES) {
 		s = 0;
