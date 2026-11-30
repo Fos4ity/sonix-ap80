@@ -1471,6 +1471,9 @@ static void circle_button_set_on(lv_obj_t *btn, bool on) {
 	}
 	lv_obj_t *icon = lv_obj_get_child(btn, 0);
 
+	// In the text look a control is a ring, filled only while it is on.
+	bool ring = theme_text_menu();
+	lv_obj_set_style_border_color(btn, on ? theme()->accent : theme()->text_primary, 0);
 	if (on) {
 		lv_obj_set_style_bg_color(btn, theme()->accent, 0);
 		lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
@@ -1479,7 +1482,11 @@ static void circle_button_set_on(lv_obj_t *btn, bool on) {
 		}
 	} else {
 		lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_COLOR, 0);
-		lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_OPA, 0);
+		if (ring) {
+			lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+		} else {
+			lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_OPA, 0);
+		}
 		if (icon) {
 			lv_obj_remove_local_style_prop(icon, LV_STYLE_IMAGE_RECOLOR, 0);
 		}
@@ -2049,6 +2056,37 @@ static lv_obj_t *make_card(lv_obj_t *parent, int width, int height, int top_y) {
 	return card;
 }
 
+// The text look's control centre: no cards under the two halves, and rings
+// where the other looks have discs.
+static void look_refresh(void) {
+	bool text = theme_text_menu();
+	lv_obj_t *const cards[] = {controls_card, np_card};
+	for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+		if (!cards[i]) {
+			continue;
+		}
+		if (text) {
+			lv_obj_set_style_bg_opa(cards[i], LV_OPA_TRANSP, 0);
+		} else {
+			lv_obj_remove_local_style_prop(cards[i], LV_STYLE_BG_OPA, 0);
+		}
+	}
+	for (int b = 0; b < QP_BTN_COUNT; b++) {
+		lv_obj_t *btn = button_widget((quickpanel_button_t)b);
+		if (!btn) {
+			continue;
+		}
+		lv_obj_set_style_border_width(btn, text ? 2 : 0, 0);
+		circle_button_set_on(btn, false); // those that are on are lit again below
+	}
+	if (np_play_btn) {
+		lv_obj_set_style_border_width(np_play_btn, text ? 2 : 0, 0);
+		lv_obj_set_style_border_color(np_play_btn, theme()->text_primary, 0);
+		lv_obj_set_style_bg_opa(np_play_btn, text ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+	}
+	refresh_audio_buttons();
+}
+
 void quickpanel_init(gui_config_t *cfg) {
 	panel_h = cfg->screen_height;
 
@@ -2472,4 +2510,7 @@ void quickpanel_init(gui_config_t *cfg) {
 
 	poll_timer = lv_timer_create(poll_cb, PANEL_POLL_MS, NULL);
 	lv_timer_pause(poll_timer);
+
+	theme_register_refresh(look_refresh);
+	look_refresh();
 }
