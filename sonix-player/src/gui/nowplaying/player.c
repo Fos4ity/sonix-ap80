@@ -61,6 +61,7 @@
 #include "src/system/core/utils.h"
 #include "src/system/audio/waveform.h"
 #include "src/system/net/wifi.h"
+#include "src/gui/shell/motion.h"
 
 #include "lvgl/src/core/lv_obj_event_private.h"
 #include "lvgl/lvgl.h"
@@ -360,9 +361,62 @@ static void cover_opa_anim_cb(void *var, int32_t v) {
 	lv_obj_set_style_image_opa((lv_obj_t *)var, (lv_opa_t)v, 0);
 }
 
+// --- Smooth animations (motion.h): the artwork drifts with a skip ----------
+//
+// Which way the queue last moved: +1 for next (and for a track that simply
+// ends), -1 for previous. The old sleeve drifts out against it while it fades
+// and the new one drifts in from the other side.
+static int cover_skip_dir = 1;
+static bool cover_drift_out_done; // the old one has drifted out; the new one owes the drift in
+
+static void cover_drift_cb(void *var, int32_t v) {
+	lv_obj_set_style_translate_x((lv_obj_t *)var, v, 0);
+}
+
+static void cover_drift_out(lv_obj_t *obj) {
+	if (!obj || !motion_enabled()) {
+		return;
+	}
+	lv_anim_delete(obj, cover_drift_cb);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, obj);
+	lv_anim_set_exec_cb(&a, cover_drift_cb);
+	lv_anim_set_values(&a, lv_obj_get_style_translate_x(obj, 0), -cover_skip_dir * MOTION_SKIP_SHIFT);
+	lv_anim_set_duration(&a, COVER_FADE_OUT_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+	lv_anim_start(&a);
+	cover_drift_out_done = true;
+}
+
+static void cover_drift_in(lv_obj_t *obj) {
+	if (!obj) {
+		return;
+	}
+	lv_anim_delete(obj, cover_drift_cb);
+	if (!cover_drift_out_done || !motion_enabled()) {
+		lv_obj_set_style_translate_x(obj, 0, 0);
+		cover_drift_out_done = false;
+		return;
+	}
+	cover_drift_out_done = false;
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, obj);
+	lv_anim_set_exec_cb(&a, cover_drift_cb);
+	lv_anim_set_values(&a, cover_skip_dir * MOTION_SKIP_SHIFT, 0);
+	lv_anim_set_duration(&a, COVER_FADE_IN_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_start(&a);
+	cover_skip_dir = 1;
+}
+
 static void cover_fade_in(lv_obj_t *obj) {
 	if (!obj) {
 		return;
+	}
+	if (obj == cover_img) {
+		cover_drift_in(obj);
 	}
 	lv_anim_delete(obj, cover_opa_anim_cb);
 	lv_obj_set_style_image_opa(obj, LV_OPA_TRANSP, 0);
@@ -809,6 +863,158 @@ void player_sleep_timer_sync(void) {
 	sync_sleep_timer(audio_get_status() == AUDIO_STATUS_PLAYING);
 }
 
+// --- Smooth animations (motion.h): the artwork and the pause ----------------
+//
+// Paused, the sleeve comes forward a little -- the framed arrangements grow
+// their frame, the full-width one zooms into its picture -- dims, and wears a
+// pause sign in its middle. Playing again it settles back with a small bump,
+// the way something pushed back into place would.
+//
+// One number drives all of it, 0 (playing) to 1000 (paused); the ease may
+// take it a little past either end, which the scale follows and the
+// opacities do not.
+#define PAUSE_ZOOM_EXTRA 18	 // in 1/256ths at 1000: about seven per cent
+#define PAUSE_VEIL_OPA 96
+#define PAUSE_DISC_OPA 150
+#define PAUSE_DISC_MIN 60
+#define PAUSE_DISC_MAX 104
+#define PAUSE_BAR_W 12
+#define PAUSE_BAR_H_MIN 18
+#define PAUSE_BAR_H_MAX 38
+#define PAUSE_BAR_GAP 12
+
+static lv_obj_t *pause_veil;
+static lv_obj_t *pause_disc;
+static lv_obj_t *pause_bars[2];
+static bool pause_shown;
+static int32_t pause_progress;		   // the number above, where it was last put
+static uint32_t cover_base_scale = LV_SCALE_NONE; // the picture's scale with nothing added
+static int art_base_box, art_base_top; // the frame of the framed arrangements
+
+static void pause_visuals_build(void) {
+	if (pause_veil || !cover_panel) {
+		return;
+	}
+	pause_veil = lv_obj_create(cover_panel);
+	lv_obj_remove_style_all(pause_veil);
+	lv_obj_set_style_bg_color(pause_veil, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(pause_veil, LV_OPA_TRANSP, 0);
+	lv_obj_set_clickable(pause_veil, false);
+	lv_obj_set_scrollable(pause_veil, false);
+	lv_obj_set_ignore_layout(pause_veil, true);
+	lv_obj_set_event_bubble(pause_veil, true);
+	lv_obj_set_hidden(pause_veil, true);
+
+	pause_disc = lv_obj_create(cover_panel);
+	lv_obj_remove_style_all(pause_disc);
+	lv_obj_set_style_radius(pause_disc, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(pause_disc, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(pause_disc, LV_OPA_TRANSP, 0);
+	lv_obj_set_clickable(pause_disc, false);
+	lv_obj_set_scrollable(pause_disc, false);
+	lv_obj_set_ignore_layout(pause_disc, true);
+	lv_obj_set_event_bubble(pause_disc, true);
+	lv_obj_set_hidden(pause_disc, true);
+	for (int i = 0; i < 2; i++) {
+		lv_obj_t *bar = lv_obj_create(pause_disc);
+		lv_obj_remove_style_all(bar);
+		lv_obj_set_style_radius(bar, PAUSE_BAR_W / 2, 0);
+		lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(bar, LV_OPA_TRANSP, 0);
+		lv_obj_set_clickable(bar, false);
+		pause_bars[i] = bar;
+	}
+}
+
+static void pause_visuals_apply(int32_t p) {
+	pause_progress = p;
+	if (!cover_img || !pause_veil) {
+		return;
+	}
+	int32_t pc = LV_CLAMP(0, p, 1000);
+	bool visible = p > 0;
+	bool framed = (layout_compact_now || layout_carousel_now) && art_base_box > 0;
+	lv_obj_t *host = framed ? art_frame : cover_panel;
+
+	// The picture.
+	uint32_t zoom = (uint32_t)(256 + PAUSE_ZOOM_EXTRA * p / 1000);
+	lv_image_set_scale(cover_img, cover_base_scale * zoom / 256);
+	if (framed) {
+		int box = art_base_box * (int)zoom / 256;
+		lv_obj_set_size(art_frame, box, box);
+		lv_obj_align(art_frame, LV_ALIGN_TOP_MID, 0, art_base_top - (box - art_base_box) / 2);
+		lv_obj_center(cover_img);
+	}
+
+	// The veil, over the picture and under the sign.
+	if (lv_obj_get_parent(pause_veil) != host) {
+		lv_obj_set_parent(pause_veil, host);
+		lv_obj_set_parent(pause_disc, host);
+	}
+	lv_obj_set_size(pause_veil, lv_pct(100), lv_pct(100));
+	lv_obj_set_pos(pause_veil, 0, 0);
+	lv_obj_set_style_bg_opa(pause_veil, (lv_opa_t)(PAUSE_VEIL_OPA * pc / 1000), 0);
+	lv_obj_set_hidden(pause_veil, !visible);
+
+	// The sign: a dark disc that grows, two white bars that grow taller in it.
+	int disc = PAUSE_DISC_MIN + (PAUSE_DISC_MAX - PAUSE_DISC_MIN) * pc / 1000;
+	int bar_h = PAUSE_BAR_H_MIN + (PAUSE_BAR_H_MAX - PAUSE_BAR_H_MIN) * pc / 1000;
+	lv_obj_set_size(pause_disc, disc, disc);
+	lv_obj_center(pause_disc);
+	lv_obj_set_style_bg_opa(pause_disc, (lv_opa_t)(PAUSE_DISC_OPA * pc / 1000), 0);
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_size(pause_bars[i], PAUSE_BAR_W, bar_h);
+		lv_obj_align(pause_bars[i], LV_ALIGN_CENTER, (i == 0 ? -1 : 1) * (PAUSE_BAR_W + PAUSE_BAR_GAP) / 2, 0);
+		lv_obj_set_style_bg_opa(pause_bars[i], (lv_opa_t)(255 * pc / 1000), 0);
+	}
+	lv_obj_set_hidden(pause_disc, !visible);
+	if (visible) {
+		lv_obj_move_foreground(pause_veil);
+		lv_obj_move_foreground(pause_disc);
+	}
+}
+
+static void pause_anim_cb(void *var, int32_t v) {
+	(void)var;
+	pause_visuals_apply(v);
+}
+
+// `paused` is the state to show; `animate` false puts it there at once (the
+// player is not on screen, or the switch was just turned off).
+static void pause_visuals_set(bool paused, bool animate) {
+	if (!motion_enabled()) {
+		paused = false;
+		animate = false;
+	}
+	if (paused == pause_shown) {
+		return; // there already, or on its way
+	}
+	pause_shown = paused;
+	pause_visuals_build();
+	lv_anim_delete(&pause_progress, pause_anim_cb);
+	int32_t target = paused ? 1000 : 0;
+	if (!animate) {
+		pause_visuals_apply(target);
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, &pause_progress);
+	lv_anim_set_exec_cb(&a, pause_anim_cb);
+	lv_anim_set_values(&a, pause_progress, target);
+	lv_anim_set_duration(&a, MOTION_PAUSE_MS);
+	lv_anim_set_path_cb(&a, motion_path_settle);
+	lv_anim_start(&a);
+}
+
+void player_motion_refresh(void) {
+	pause_visuals_set(audio_get_status() == AUDIO_STATUS_PAUSED && !live_mode, false);
+	if (!motion_enabled() && cover_img) {
+		lv_anim_delete(cover_img, cover_drift_cb);
+		lv_obj_set_style_translate_x(cover_img, 0, 0);
+	}
+}
+
 static void apply_playback_status(audio_status_t status) {
 	bool playing = (status == AUDIO_STATUS_PLAYING);
 
@@ -825,6 +1031,10 @@ static void apply_playback_status(audio_status_t status) {
 					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
 	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+
+	// Only a real pause: a track change passes through STOPPED, and a stream
+	// has no pause at all.
+	pause_visuals_set(status == AUDIO_STATUS_PAUSED && !live_mode, sheet_open);
 
 	// Keep polling either way, just less often when nothing is playing. The
 	// timer must never be paused here: a track change is briefly reported as
@@ -3226,6 +3436,9 @@ static void apply_custom_art_layout(void) {
 			lv_obj_set_parent(cover_placeholder_icon, cover_panel);
 			lv_obj_center(cover_placeholder_icon);
 		}
+		cover_base_scale = LV_SCALE_NONE;
+		art_base_box = 0;
+		pause_visuals_apply(pause_progress);
 		return;
 	}
 
@@ -3245,6 +3458,9 @@ static void apply_custom_art_layout(void) {
 	int inner_box = box - 2 * border_px;
 	uint32_t scale = cover_box_w > 0 ? (uint32_t)((inner_box * 256 + cover_box_w / 2) / cover_box_w) : LV_SCALE_NONE;
 	lv_image_set_scale(cover_img, scale);
+	cover_base_scale = scale;
+	art_base_box = box;
+	art_base_top = top_y;
 	lv_image_set_rotation(cover_img, 0);
 	lv_obj_center(cover_img);
 	if (cover_placeholder_icon) {
@@ -3260,6 +3476,7 @@ static void apply_custom_art_layout(void) {
 		lv_obj_move_foreground(art_frame);
 		carousel_refresh_sides();
 	}
+	pause_visuals_apply(pause_progress);
 }
 
 // Moves the pieces between the two arrangements.
@@ -3730,6 +3947,7 @@ static void reload_cover_with_fade(const char *filepath) {
 	}
 	snprintf(cover_fade_path, sizeof(cover_fade_path), "%s", filepath ? filepath : "");
 	cover_fade_pending = true;
+	cover_drift_out(cover_img);
 	lv_anim_delete(cover_img, cover_opa_anim_cb);
 	lv_anim_t a;
 	lv_anim_init(&a);
@@ -3752,6 +3970,7 @@ static void cover_pulse_same_art(void) {
 		lv_obj_is_hidden(cover_img)) {
 		return;
 	}
+	cover_drift_out(cover_img);
 	lv_anim_delete(cover_img, cover_opa_anim_cb);
 	lv_anim_t a;
 	lv_anim_init(&a);
@@ -4835,6 +5054,7 @@ static bool live_step(int step) {
 }
 
 void player_screen_prev(void) {
+	cover_skip_dir = -1;
 	if (live_step(-1)) {
 		return;
 	}
@@ -4867,6 +5087,7 @@ void player_screen_prev(void) {
 }
 
 void player_screen_next(void) {
+	cover_skip_dir = 1;
 	if (live_step(1)) {
 		return;
 	}
@@ -4950,6 +5171,7 @@ void player_key_play_pause(void) {
 }
 
 void player_key_next(void) {
+	cover_skip_dir = 1;
 	if (live_step(1)) {
 		return;
 	}
@@ -4982,6 +5204,7 @@ void player_key_next(void) {
 }
 
 void player_key_prev(void) {
+	cover_skip_dir = -1;
 	if (live_step(-1)) {
 		return;
 	}
@@ -5279,9 +5502,17 @@ static void smooth_timer_cb(lv_timer_t *timer) {
 		seconds = view_start + view_length; // the poll will say what happens next
 	}
 
+	// Told only when the knob would land on another pixel. The scale has a
+	// thousand steps on a bar about a third as many pixels wide, and every
+	// value given redraws the whole strip of the bar over the blurred picture:
+	// three redraws in four changed nothing on the panel.
 	int value = view_value(seconds);
-	if (value != lv_slider_get_value(progress_slider)) {
-		lv_slider_set_value(progress_slider, value, LV_ANIM_OFF);
+	int shown = lv_slider_get_value(progress_slider);
+	if (value != shown) {
+		int32_t w = lv_obj_get_content_width(progress_slider);
+		if (w <= 0 || (int64_t)value * w / 1000 != (int64_t)shown * w / 1000) {
+			lv_slider_set_value(progress_slider, value, LV_ANIM_OFF);
+		}
 	}
 	wave_preview(seconds);
 	lyrics_follow(seconds);
@@ -5614,6 +5845,121 @@ static void sheet_anim_x_cb(void *obj, int32_t value) {
 	back_btn_translate(value >= sheet_width ? 0 : value);
 }
 
+// --- The sheet's slide, as pictures (Smooth animations on) ------------------
+//
+// Sliding the real sheet over the real page makes LVGL draw both of them in
+// full for every frame of the slide: the artwork, the blurred backdrop, every
+// label of the player and of the page under it. On the AP80 that is a handful
+// of frames for the whole slide. So, with the switch on, both are drawn once
+// into a picture each, the pictures slide (a plain copy per frame), and the
+// sheet and the page wait off screen until the slide lands, where they are put
+// back exactly as the pictures showed them.
+static lv_obj_t *proxy_page_img, *proxy_sheet_img;
+static lv_draw_buf_t *proxy_page_buf, *proxy_sheet_buf;
+static lv_obj_t *proxy_page;
+static int32_t proxy_target;
+static bool proxy_then_hidden_cb; // run sheet_hidden_anim_ready_cb when it lands
+
+static void sheet_hidden_anim_ready_cb(lv_anim_t *a);
+
+static void proxy_x_cb(void *obj, int32_t value) {
+	lv_obj_set_x((lv_obj_t *)obj, (int)value);
+	back_btn_translate(value >= sheet_width ? 0 : value);
+}
+
+static void sheet_proxy_finish(void) {
+	if (!proxy_sheet_img) {
+		return;
+	}
+	lv_anim_delete(proxy_sheet_img, proxy_x_cb);
+	lv_obj_delete(proxy_sheet_img);
+	proxy_sheet_img = NULL;
+	if (proxy_page_img) {
+		lv_obj_delete(proxy_page_img);
+		proxy_page_img = NULL;
+	}
+	if (proxy_sheet_buf) {
+		lv_draw_buf_destroy(proxy_sheet_buf);
+		proxy_sheet_buf = NULL;
+	}
+	if (proxy_page_buf) {
+		lv_draw_buf_destroy(proxy_page_buf);
+		proxy_page_buf = NULL;
+	}
+	if (proxy_page && gui_obj_alive(proxy_page)) {
+		lv_obj_set_x(proxy_page, 0);
+	}
+	proxy_page = NULL;
+	lv_obj_set_x(player_screen, proxy_target);
+	back_btn_translate(proxy_target >= sheet_width ? 0 : proxy_target);
+	if (proxy_then_hidden_cb) {
+		proxy_then_hidden_cb = false;
+		sheet_hidden_anim_ready_cb(NULL);
+	}
+}
+
+static void proxy_done_cb(lv_anim_t *a) {
+	(void)a;
+	sheet_proxy_finish();
+}
+
+// Starts the pictured slide from where the sheet is to `to`. False when it
+// cannot (switch off, no memory): the caller slides the real sheet.
+static bool sheet_proxy_start(int32_t to, bool then_hidden_cb) {
+	sheet_proxy_finish();
+	if (!motion_enabled()) {
+		return false;
+	}
+	lv_obj_t *page = lv_screen_active();
+	motion_page_settle(page);
+	int32_t from = lv_obj_get_x(player_screen);
+	if (from == to) {
+		return false;
+	}
+
+	lv_obj_update_layout(player_screen);
+	lv_obj_update_layout(page);
+	proxy_sheet_buf = lv_snapshot_take(player_screen, LV_COLOR_FORMAT_RGB565);
+	proxy_page_buf = proxy_sheet_buf ? lv_snapshot_take(page, LV_COLOR_FORMAT_RGB565) : NULL;
+	if (!proxy_sheet_buf || !proxy_page_buf) {
+		if (proxy_sheet_buf) {
+			lv_draw_buf_destroy(proxy_sheet_buf);
+			proxy_sheet_buf = NULL;
+		}
+		return false;
+	}
+
+	// Both under the status bar and the chevron, like the sheet itself.
+	proxy_page_img = lv_image_create(lv_layer_top());
+	lv_image_set_src(proxy_page_img, proxy_page_buf);
+	lv_obj_set_clickable(proxy_page_img, false);
+	lv_obj_set_pos(proxy_page_img, 0, 0);
+	lv_obj_move_to_index(proxy_page_img, 0);
+
+	proxy_sheet_img = lv_image_create(lv_layer_top());
+	lv_image_set_src(proxy_sheet_img, proxy_sheet_buf);
+	lv_obj_set_clickable(proxy_sheet_img, false);
+	lv_obj_set_pos(proxy_sheet_img, from, 0);
+	lv_obj_move_to_index(proxy_sheet_img, 1);
+
+	proxy_page = page;
+	proxy_target = to;
+	proxy_then_hidden_cb = then_hidden_cb;
+	lv_obj_set_x(page, 2 * sheet_width);
+	lv_obj_set_x(player_screen, 2 * sheet_width);
+
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, proxy_sheet_img);
+	lv_anim_set_exec_cb(&a, proxy_x_cb);
+	lv_anim_set_values(&a, from, to);
+	lv_anim_set_duration(&a, SHEET_ANIM_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, proxy_done_cb);
+	lv_anim_start(&a);
+	return true;
+}
+
 // Moves the sheet to `x` (0 = fully open, sheet_width = fully out of the way).
 static void sheet_move_to(int x, bool animate) {
 	if (x < 0) {
@@ -5628,10 +5974,15 @@ static void sheet_move_to(int x, bool animate) {
 	// believes it is open -- the page underneath showing, no status bar, and no
 	// way back to the player.
 	lv_anim_delete(player_screen, sheet_anim_x_cb);
+	sheet_proxy_finish();
 
 	if (!animate) {
 		lv_obj_set_x(player_screen, x);
 		back_btn_translate(x >= sheet_width ? 0 : x);
+		return;
+	}
+
+	if (sheet_proxy_start(x, false)) {
 		return;
 	}
 
@@ -5769,11 +6120,18 @@ void player_sheet_close(bool animate) {
 	// tells it to look at its list again.
 	medialist_refresh_visible();
 
+	sheet_proxy_finish();
 	if (!animate) {
+		lv_anim_delete(player_screen, sheet_anim_x_cb);
 		lv_obj_set_x(player_screen, sheet_width);
 		back_btn_translate(0);
 		lv_obj_set_hidden(player_screen, true);
 		back_btn_sync_visibility();
+		return;
+	}
+
+	lv_anim_delete(player_screen, sheet_anim_x_cb);
+	if (sheet_proxy_start(sheet_width, true)) {
 		return;
 	}
 

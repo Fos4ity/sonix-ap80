@@ -14,6 +14,8 @@
 #include "src/gui/settings/wallpaperpage.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/iconpack.h"
+#include "src/gui/shell/motion.h"
+#include "src/gui/shell/fpsmeter.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/lookpicker.h"
 #include "src/gui/shell/settingsrow.h"
@@ -325,13 +327,27 @@ static void whole_toggle_cb(lv_event_t *e) {
 }
 
 
+static lv_obj_t *motion_toggle;
+static lv_obj_t *fps_toggle;
+
+static void fps_toggle_cb(lv_event_t *e) {
+	(void)e;
+	fpsmeter_set_enabled(lv_obj_has_state(fps_toggle, LV_STATE_CHECKED));
+}
+
+static void motion_toggle_cb(lv_event_t *e) {
+	(void)e;
+	motion_set_enabled(lv_obj_has_state(motion_toggle, LV_STATE_CHECKED));
+	player_motion_refresh();
+}
+
 static lv_obj_t *splash_value;
 static lv_obj_t *splash_toggle;
 
 // The one shown when they do not take turns, in splash.c's order.
 static void refresh_splash_row(void) {
-	static const char *const cs[] = {"Dlaždice", "Deska", "Minimal"};
-	static const char *const en[] = {"Tile", "Record", "Minimal"};
+	static const char *const cs[] = {"Dlaždice", "Deska", "Minimal", "SonixOS"};
+	static const char *const en[] = {"Tile", "Record", "Minimal", "SonixOS"};
 	int s = (int)config_get_int("ui", "splash_style", 0);
 	if (s < 0 || s >= SPLASH_STYLES) {
 		s = 0;
@@ -693,6 +709,19 @@ void appearance_init(gui_config_t *cfg) {
 	settingsrow_add(container, "Menu & bar style", NULL, switch_screen_cb, menustylepage_screen);
 	add_note(container, cz ? "Karty, stavový řádek, poloha hodin, procenta baterie a zaoblené rohy."
 						   : "Cards, the status bar, clock position, battery percentage and rounded corners.");
+	settingsrow_toggle(container, cz ? "Plynul\xC3\xA9 animace" : "Smooth animations", &motion_toggle,
+					   motion_toggle_cb);
+	if (motion_enabled()) {
+		lv_obj_add_state(motion_toggle, LV_STATE_CHECKED);
+	}
+	add_note(container, cz ? "Stránky při otevření plynule vyjedou ze strany, obal alba při pauze vyjede dopředu se značkou pauzy a při přehrávání zapadne zpět, při přeskočení skladby obal odjede a nový přijede. Vypnuto: pohyb jako dřív."
+						   : "Pages glide in from the side, the album cover comes forward with a pause sign when paused and settles back on play, and on a skip the cover drifts out and the new one drifts in. Off: motion as before.");
+	settingsrow_toggle(container, cz ? "Po\xC4\x8D\xC3\xADtadlo FPS" : "FPS counter", &fps_toggle, fps_toggle_cb);
+	if (fpsmeter_enabled()) {
+		lv_obj_add_state(fps_toggle, LV_STATE_CHECKED);
+	}
+	add_note(container, cz ? "Vlevo dole: snímky za sekundu, průměrný a nejdelší čas jednoho snímku při poslední animaci. Zapisuje se i do logu (řádky perf:)."
+						   : "Bottom left: frames per second, the average and the slowest frame time of the last movement. Also written to the log (perf: lines).");
 
 	// ---- Wallpaper and start -----------------------------------------------
 	settingsrow_heading(container, cz ? "Tapeta a spuštění" : "Wallpaper and start");

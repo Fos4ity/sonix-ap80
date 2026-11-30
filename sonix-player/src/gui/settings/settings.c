@@ -7,6 +7,7 @@
 
 #include "src/gui/settings/appearance.h"
 #include "src/gui/settings/ccsettings.h"
+#include "src/gui/shell/dimmer.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/settings/devoptions.h"
 #include "src/gui/settings/language.h"
@@ -278,26 +279,31 @@ static void screen_off_changed_cb(lv_event_t *e) {
 	lv_label_set_text(screen_off_value, tr(SCREEN_OFF[index].label));
 }
 
-// The dimmest backlight level on the slider: 0 would put the backlight out.
-#define BRIGHTNESS_FLOOR 1
+// The slider runs the extra dim (left part, see dimmer.h) and then the
+// backlight from its lowest level to its highest.
+static long brightness_max_level(void) {
+	long max = power_get_max_brightness();
+	return max > 0 ? max : 100;
+}
 
-static void brightness_show_value(long value, long max) {
-	lv_label_set_text_fmt(brightness_value, "%d%%", (int)((value * 100 + max / 2) / max));
+static void brightness_show_value(int32_t pos) {
+	char buf[64];
+	dimmer_slider_label(pos, brightness_max_level(), buf, sizeof(buf));
+	lv_label_set_text(brightness_value, buf);
 }
 
 // Live while dragging: the panel follows the finger.
 static void brightness_changed_cb(lv_event_t *e) {
 	(void)e;
-	long value = lv_slider_get_value(brightness_slider);
-	power_set_brightness(value);
-	brightness_show_value(value, lv_slider_get_max_value(brightness_slider));
+	int32_t pos = lv_slider_get_value(brightness_slider);
+	dimmer_slider_apply(pos, brightness_max_level());
+	brightness_show_value(pos);
 }
 
 // Persisted once, when the finger lifts -- not on every pixel of the drag.
 static void brightness_released_cb(lv_event_t *e) {
 	(void)e;
-	config_set_int("screen", "brightness", (int)lv_slider_get_value(brightness_slider));
-	config_save();
+	dimmer_slider_save(lv_slider_get_value(brightness_slider), brightness_max_level());
 }
 
 // The panel's real range is only known after power_init() has run, which is
@@ -305,18 +311,13 @@ static void brightness_released_cb(lv_event_t *e) {
 // comes up.
 static void screensettings_loaded_cb(lv_event_t *e) {
 	(void)e;
-	long max = power_get_max_brightness();
-	if (max <= 0) {
-		max = 100;
-	}
-	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, (int32_t)max);
-
-	long value = power_get_brightness();
-	if (value < BRIGHTNESS_FLOOR) {
-		value = max;
-	}
-	lv_slider_set_value(brightness_slider, (int32_t)value, LV_ANIM_OFF);
-	brightness_show_value(value, max);
+	long max = brightness_max_level();
+	int32_t lo, hi;
+	dimmer_slider_range(max, &lo, &hi);
+	lv_slider_set_range(brightness_slider, lo, hi);
+	int32_t pos = dimmer_slider_position(max);
+	lv_slider_set_value(brightness_slider, pos, LV_ANIM_OFF);
+	brightness_show_value(pos);
 }
 
 // The slider's fill re-reads the palette after a theme/accent change.
@@ -362,7 +363,7 @@ static void build_screen_page(gui_config_t *cfg) {
 	lv_obj_set_width(brightness_slider, lv_pct(100));
 	lv_obj_set_height(brightness_slider, 14);
 	lv_obj_align(brightness_slider, LV_ALIGN_BOTTOM_MID, 0, -18);
-	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, 100);
+	lv_slider_set_range(brightness_slider, 0, 132);
 
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
