@@ -674,6 +674,7 @@ static void text_fonts_drop(void) {
 }
 
 static void refresh_grid_icons(void);
+static void fly_land(void);
 
 static void text_fonts_changed(void) {
 	if (!text_word_font && !text_head_font) {
@@ -681,6 +682,7 @@ static void text_fonts_changed(void) {
 	}
 	lv_font_t *old_word = text_word_font, *old_head = text_head_font;
 	text_word_font = text_head_font = NULL;
+	fly_land();	      // a word in flight is drawn with the old face
 	refresh_grid_icons(); // every text grid takes the new faces
 	fonts_preview_close(old_word);
 	fonts_preview_close(old_head);
@@ -1242,6 +1244,12 @@ static void shape_tile(lv_obj_t *tile) {
 	lv_obj_t *sub = lv_obj_get_child(tile, TILE_SUB_CHILD);
 	lv_style_selector_t pressed = LV_STATE_PRESSED;
 	if (word && sub) {
+		if (!text) {
+			// Hidden, the word is still measured at every restyle: it must
+			// not keep a face of the text menu, which is closed when the
+			// interface's font changes.
+			lv_obj_remove_local_style_prop(word, LV_STYLE_TEXT_FONT, 0);
+		}
 		lv_obj_set_flag(word, LV_OBJ_FLAG_HIDDEN, !text);
 		lv_obj_set_flag(sub, LV_OBJ_FLAG_HIDDEN, !text);
 		lv_obj_set_flag(icon, LV_OBJ_FLAG_HIDDEN, text);
