@@ -296,6 +296,7 @@ typedef struct {
 	// and the height it takes from the list.
 	lv_obj_t *pivot;
 	int pivot_h;
+	bool pivot_on; // the row is this list's to show
 
 	// A list is either a query -- which is held as a handle over its row ids,
 	// four bytes a row, with the rows themselves read back a windowful at a
@@ -1446,7 +1447,6 @@ static bool panel_shows_artist(const panel_t *p) {
 
 // The line under the title: the badge, the artist, both or neither -- and when
 // neither, the line itself goes, so the title sits in the middle of the row.
-static void caps_to_fit(char *out, size_t cap, const char *text, const lv_font_t *font, int width);
 
 static void row_update_detail(panel_t *p, row_t *row, int index, const char *path) {
 	row_update_quality(p, row, path);
@@ -1461,7 +1461,7 @@ static void row_update_detail(panel_t *p, row_t *row, int index, const char *pat
 	if (artist) {
 		if (p->grid_text) {
 			char caps[160];
-			caps_to_fit(caps, sizeof(caps), artist, &font_ui_16, p->grid_tile_w);
+			gridpage_text_case(caps, sizeof(caps), artist, true);
 			lv_label_set_text(row->artist, caps);
 		} else {
 			lv_label_set_text(row->artist, artist);
@@ -1637,6 +1637,7 @@ static void selection_stop(panel_t *p) {
 	}
 	sel_buttons_show(p, false);
 	settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
+	pivot_sync(p);
 	rows_update_selection(p);
 	head_bar_update(p);
 }
@@ -1659,6 +1660,7 @@ static void selection_start(panel_t *p) {
 	}
 	sel_buttons_show(p, true);
 	settingsrow_title_corner_slots(p->title_label, p->cfg, 4);
+	pivot_sync(p);
 	lv_obj_move_foreground(p->corner);
 	rows_update_selection(p);
 	head_bar_update(p);
@@ -2102,29 +2104,6 @@ static void sel_delete_cb(lv_event_t *e) {
 	confirm_show("medialist_delete_tracks_question", message, "delete", delete_confirmed, NULL);
 }
 
-// A name of the text look's grid, in capitals and cut to the width of its
-// tile: a name that fits stands still, where one that does not would be set
-// scrolling, and a screenful of those is a screenful of moving lines.
-static void caps_to_fit(char *out, size_t cap, const char *text, const lv_font_t *font, int width) {
-	gridpage_text_case(out, cap, text, true);
-	size_t len = strlen(out);
-	for (;;) {
-		lv_point_t size;
-		lv_text_get_size(&size, out, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-		if (len == 0 || size.x <= width) {
-			break;
-		}
-		len--;
-		while (len > 0 && ((unsigned char)out[len] & 0xC0) == 0x80) {
-			len--; // not in the middle of a character
-		}
-		out[len] = '\0';
-	}
-	while (len > 0 && out[len - 1] == ' ') {
-		out[--len] = '\0';
-	}
-}
-
 static void row_bind(panel_t *p, row_t *row, int index) {
 	if (row->index == index) {
 		return;
@@ -2158,7 +2137,7 @@ static void row_bind(panel_t *p, row_t *row, int index) {
 	library_album_title(name, shown, sizeof(shown));
 	if (p->grid_text) {
 		char caps[sizeof(shown) + 8];
-		caps_to_fit(caps, sizeof(caps), shown, &font_ui_16, p->grid_tile_w);
+		gridpage_text_case(caps, sizeof(caps), shown, true);
 		lv_label_set_text(row->label, caps);
 	} else {
 		lv_label_set_text(row->label, shown);
@@ -4885,7 +4864,8 @@ static lv_obj_t *head_caps_line(lv_obj_t *parent, int width, const char *text) {
 	char caps[300];
 	gridpage_text_case(caps, sizeof(caps), text, true);
 	lv_obj_t *label = lv_label_create(parent);
-	lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+	// A name longer than the line travels along it, as a row's does.
+	scrolltext_auto(label);
 	lv_obj_set_width(label, width);
 	lv_label_set_text(label, caps);
 	lv_obj_set_clickable(label, false);
@@ -5219,7 +5199,8 @@ static void head_bar_update(panel_t *p) {
 	bool bar = p->head && p->head_titled;
 	lv_obj_set_hidden(p->head_bar, !bar);
 	if (p->sel_blur) {
-		bool blur = p->head && p->selecting && !bar;
+		// The text look's head has no picture under the buttons to blur.
+		bool blur = p->head && p->selecting && !bar && !p->head_caps[0];
 		lv_obj_set_hidden(p->sel_blur, !blur);
 		if (blur) {
 			lv_obj_move_foreground(p->sel_blur);
@@ -5290,6 +5271,7 @@ void medialist_set_album_head(bool on) {
 	show_corner(p->play_btn, !on);
 	p->corner_slots = on ? 0 : 1;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
+	pivot_sync(p);
 	album_extras_clear(p);
 	album_extras_build(p);
 	lv_obj_set_height(p->body, body_height(p));
@@ -5791,18 +5773,46 @@ static void pivot_fonts(void) {
 // Makes the row say what the panel shows now, or takes it away where the list
 // is not one of the Music page's own (or outside the text look). The page
 // heading follows: over the row it names the Music page, not the one list.
+// The buttons now showing on the corner shelf.
+static int tools_count(const panel_t *p) {
+	int n = 0;
+	uint32_t count = p->corner ? lv_obj_get_child_count(p->corner) : 0;
+	for (uint32_t i = 0; i < count; i++) {
+		if (!lv_obj_is_hidden(lv_obj_get_child(p->corner, (int32_t)i))) {
+			n++;
+		}
+	}
+	return n;
+}
+
+// The text look keeps the heading's line for the heading: the shelf stands a
+// line lower, at the end of the row of lists, and the heading is whole.
+static void tools_place(panel_t *p, bool low) {
+	if (!p->corner) {
+		return;
+	}
+	int y = low ? settingsrow_content_top(p->cfg) - 6 + (PIVOT_HEIGHT - CORNER_BUTTON_SIZE) / 2
+				: (int)(p->cfg->padding + p->cfg->top_bar_height);
+	lv_obj_align(p->corner, LV_ALIGN_TOP_RIGHT, low ? -(int)p->cfg->padding + 8 : -(int)p->cfg->padding, y);
+	settingsrow_title_corner_below(p->title_label, low);
+}
+
 static void pivot_sync(panel_t *p) {
 	if (!p->title_label) {
 		return;
 	}
+	bool low = theme_text_menu();
+	int tools = low ? tools_count(p) : 0;
+	tools_place(p, low);
 	bool artist = pivot_artist(p);
 	bool want = artist || pivot_wanted(p);
-	int room = want ? PIVOT_ROOM : 0;
-	bool changed = p->pivot_h != room;
-	if (changed) {
+	int room = want || tools > 0 ? PIVOT_ROOM : 0;
+	if (p->pivot_h != room) {
 		p->pivot_h = room;
 		list_place(p, false);
 	}
+	bool changed = p->pivot_on != want;
+	p->pivot_on = want;
 	// The heading is the row's to set only while the row is there, and to give
 	// back once when it goes: an album under its head keeps its own empty.
 	if (artist) {
@@ -5814,7 +5824,8 @@ static void pivot_sync(panel_t *p) {
 	} else if (changed) {
 		lv_label_set_text(p->title_label, p->title);
 	}
-	if (!want) {
+	// Selecting, the line is the selection's buttons' alone.
+	if (!want || p->selecting) {
 		if (p->pivot) {
 			lv_obj_set_hidden(p->pivot, true);
 		}
@@ -5822,6 +5833,11 @@ static void pivot_sync(panel_t *p) {
 	}
 	pivot_fonts();
 	int left = (int)p->cfg->padding + 8;
+	// The row ends where the buttons at the end of its line begin.
+	int width = p->cfg->screen_width - left;
+	if (tools > 0) {
+		width -= tools * CORNER_BUTTON_SIZE + (tools - 1) * CORNER_GAP + (int)p->cfg->padding - 8;
+	}
 	if (!p->pivot) {
 		p->pivot = lv_obj_create(p->screen);
 		lv_obj_remove_style_all(p->pivot);
@@ -5830,7 +5846,7 @@ static void pivot_sync(panel_t *p) {
 		lv_obj_add_event_cb(p->pivot, pivot_event_cb, LV_EVENT_PRESSED, p);
 		lv_obj_add_event_cb(p->pivot, pivot_event_cb, LV_EVENT_RELEASED, p);
 	}
-	lv_obj_set_size(p->pivot, p->cfg->screen_width - left, PIVOT_HEIGHT);
+	lv_obj_set_size(p->pivot, width, PIVOT_HEIGHT);
 	lv_obj_set_pos(p->pivot, left, settingsrow_content_top(p->cfg) - 6);
 	lv_obj_set_hidden(p->pivot, false);
 	lv_obj_clean(p->pivot);
@@ -5843,7 +5859,6 @@ static void pivot_sync(panel_t *p) {
 	int lit = artist && p != &panel_artist_albums ? 1 : 0;
 	const theme_palette_t *pal = theme();
 	int x = 0;
-	int width = p->cfg->screen_width - left;
 	for (int i = 0; i < n && x < width; i++) {
 		int at = (here + i) % n;
 		char caps[96];
@@ -5895,6 +5910,7 @@ static void text_look_refresh(void) {
 				show_corner(p->album_btn, wanted);
 				p->corner_slots += wanted ? 1 : -1;
 				settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
+				pivot_sync(p);
 			}
 		}
 		if (lv_screen_active() == p->screen) {
@@ -6180,6 +6196,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 						 (want_reorder ? 1 : 0);
 	p->corner_slots = corner_buttons;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, corner_buttons);
+	pivot_sync(p);
 
 	if (p->album_btn) {
 		// Lit in the accent on the records: the button is a state, not an
@@ -6326,6 +6343,7 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	show_corner(p->reverse_btn, false);
 	p->corner_slots = 1;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, 1);
+	pivot_sync(p);
 
 	for (int i = 0; i < p->pool_cap; i++) {
 		row_drop_thumb(p, &p->rows[i]);

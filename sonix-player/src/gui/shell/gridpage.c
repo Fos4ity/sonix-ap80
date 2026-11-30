@@ -1172,6 +1172,32 @@ static void text_click_cb(lv_event_t *e) {
 	lv_timer_set_repeat_count(text_leave_timer, 1);
 }
 
+// The corner buttons of a tiled page -- whatever its page stood at the right of
+// the heading's line -- a line lower in the text look, where the heading has
+// that line to itself and is whole; `low` false puts them back. Returns how
+// many the page has.
+#define TEXT_TOOLS_LINE 44
+static int text_tools(lv_obj_t *screen, lv_obj_t *grid, int top, bool low) {
+	int n = 0;
+	uint32_t count = lv_obj_get_child_count(screen);
+	for (uint32_t i = 0; i < count; i++) {
+		lv_obj_t *child = lv_obj_get_child(screen, (int32_t)i);
+		if (child == grid || !lv_obj_check_type(child, &lv_button_class) ||
+			lv_obj_get_style_align(child, 0) != LV_ALIGN_TOP_RIGHT || lv_obj_is_hidden(child)) {
+			continue;
+		}
+		lv_obj_set_style_translate_y(child, low ? top - 11 - lv_obj_get_style_y(child, 0) : 0, 0);
+		lv_obj_set_style_translate_x(child, low ? 8 : 0, 0);
+		n++;
+	}
+	return n;
+}
+
+static void text_grid_place(lv_obj_t *grid, int top) {
+	lv_obj_set_y(grid, top);
+	lv_obj_set_height(grid, lv_display_get_vertical_resolution(lv_obj_get_display(grid)) - top);
+}
+
 // The grid as a whole, as text or as tiles: its padding, its scrolling, and
 // the giant heading on its page with the page's usual heading put away.
 static void shape_grid(lv_obj_t *grid) {
@@ -1197,6 +1223,9 @@ static void shape_grid(lv_obj_t *grid) {
 		}
 		if (title) {
 			lv_obj_remove_flag(title, LV_OBJ_FLAG_HIDDEN);
+			text_tools(screen, grid, t->top, false);
+			text_grid_place(grid, t->top);
+			settingsrow_title_corner_below(title, false);
 		}
 		return;
 	}
@@ -1228,8 +1257,12 @@ static void shape_grid(lv_obj_t *grid) {
 		text_case(buf, sizeof(buf), lv_label_get_text(title), false);
 		lv_label_set_text(t->head, buf);
 		// The heading every other page of the look has: the same face, in the
-		// same place, short of the corner buttons, and over the words' window
-		// so that none of them scrolls across it.
+		// same place and whole, over the words' window so that none of them
+		// scrolls across it. The page's corner buttons give it the line and
+		// take one of their own under it, which the words then start below.
+		bool tools = text_tools(screen, grid, t->top, true) > 0;
+		text_grid_place(grid, t->top + (tools ? TEXT_TOOLS_LINE : 0));
+		settingsrow_title_corner_below(title, true);
 		settingsrow_big_heading_for(t->head, title, screen);
 	}
 }

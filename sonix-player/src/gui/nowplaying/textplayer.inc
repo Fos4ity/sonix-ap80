@@ -247,6 +247,23 @@ static lv_obj_t *tnp_label_make(int part, int x, int y, const lv_font_t *font, i
 	return l;
 }
 
+// A line that may be longer than the screen: it stands, then travels (see
+// scrolltext.h).
+static lv_obj_t *tnp_line_make(int part, int x, int y, const lv_font_t *font, int base) {
+	lv_obj_t *l = tnp_label_make(part, x, y, font, base);
+	scrolltext_auto(l);
+	return l;
+}
+
+// The same words again leave the line where it is: a text set anew starts its
+// travel from the beginning, and the player says what it shows often.
+static void tnp_say(int part, const char *text) {
+	lv_obj_t *l = tnp_parts[part].obj;
+	if (l && strcmp(lv_label_get_text(l), text) != 0) {
+		lv_label_set_text(l, text);
+	}
+}
+
 static void tnp_paint(void) {
 	if (!tnp_root) {
 		return;
@@ -315,7 +332,7 @@ static void tnp_sync_next(void) {
 			playlist_path_at(at + 1 + i, path, sizeof(path))) {
 			tnp_title_of(path, title, sizeof(title));
 		}
-		lv_label_set_text(tnp_parts[TP_NEXT0 + i].obj, title);
+		tnp_say(TP_NEXT0 + i, title);
 	}
 }
 
@@ -327,10 +344,10 @@ static void tnp_sync_texts(void) {
 	device_state_t state;
 	device_state_get(&state);
 	gridpage_text_case(up, sizeof(up), lv_label_get_text(song_artist_label), true);
-	lv_label_set_text(tnp_parts[TP_ARTIST].obj, up);
+	tnp_say(TP_ARTIST, up);
 	gridpage_text_case(up, sizeof(up), state.live ? "" : state.metadata.album, true);
-	lv_label_set_text(tnp_parts[TP_ALBUM].obj, up);
-	lv_label_set_text(tnp_parts[TP_TITLE].obj, lv_label_get_text(song_title_label));
+	tnp_say(TP_ALBUM, up);
+	tnp_say(TP_TITLE, lv_label_get_text(song_title_label));
 	tnp_sync_next();
 }
 
@@ -986,8 +1003,8 @@ static void tnp_build(void) {
 	tnp_strip(edge);
 
 	int x = T(21), art = T(216), art_y = T(204);
-	lv_obj_t *l = tnp_label_make(TP_ARTIST, x, T(124), f_artist, 255);
-	l = tnp_label_make(TP_ALBUM, x, T(160), f_album, 217);
+	lv_obj_t *l = tnp_line_make(TP_ARTIST, x, T(124), f_artist, 255);
+	l = tnp_line_make(TP_ALBUM, x, T(160), f_album, 217);
 	(void)l;
 
 	lv_obj_t *box = lv_obj_create(tnp_root);
@@ -1051,11 +1068,11 @@ static void tnp_build(void) {
 	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
 
 	int title_y = time_y + lv_font_get_line_height(&font_ui_18) - T(2);
-	tnp_label_make(TP_TITLE, x, title_y, f_title, 255);
+	tnp_line_make(TP_TITLE, x, title_y, f_title, 255);
 	int next_y = title_y + lv_font_get_line_height(f_title) + T(1);
 	int pitch = lv_font_get_line_height(&font_ui_16) - T(1);
 	for (int i = 0; i < TNP_NEXT; i++) {
-		l = tnp_label_make(TP_NEXT0 + i, T(75), next_y + i * pitch, &font_ui_16, 153);
+		l = tnp_line_make(TP_NEXT0 + i, T(75), next_y + i * pitch, &font_ui_16, 153);
 		lv_obj_set_clickable(l, true);
 		lv_obj_set_ext_click_area(l, T(4));
 		lv_obj_add_event_cb(l, tnp_next_cb, LV_EVENT_CLICKED, NULL);
