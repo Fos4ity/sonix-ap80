@@ -53,6 +53,13 @@ static bool ntp_hid_chevron;
 static int ntp_scale = 360;
 static int ntp_bar_w;
 static int ntp_knob_d;
+// The cassette instead of the record ([ui] nothing_cassette): a tape shell
+// with the sleeve as its label, two reels turning in its window and the tape
+// moving from the left one to the right one as the song goes on.
+static bool ntp_cassette;
+static lv_obj_t *ntp_shell, *ntp_reel[2], *ntp_pack[2];
+static int ntp_pack_r[2] = {-1, -1};
+static int ntp_pack_min, ntp_pack_max;
 static int ntp_angle = -1; // the groove mark's angle in degrees, as drawn
 static int ntp_r_in, ntp_r_out;
 
@@ -118,6 +125,23 @@ static void ntp_disc_draw_cb(lv_event_t *e) {
 // mark's old and new boxes, and nothing at all when it would land on the same
 // degree.
 static void ntp_spin_to(double seconds) {
+	if (ntp_cassette) {
+		if (!ntp_reel[0]) {
+			return;
+		}
+		// Three spokes look the same every 120 degrees: a slower turn.
+		double turned = seconds * 90.0;
+		int deg = (int)(turned - 360.0 * (double)(long)(turned / 360.0));
+		if (deg < 0) {
+			deg += 360;
+		}
+		if (deg != ntp_angle) {
+			ntp_angle = deg;
+			lv_obj_invalidate(ntp_reel[0]);
+			lv_obj_invalidate(ntp_reel[1]);
+		}
+		return;
+	}
 	if (!ntp_disc) {
 		return;
 	}
@@ -137,6 +161,165 @@ static void ntp_spin_to(double seconds) {
 	ntp_angle = deg;
 	ntp_mark_box(ntp_angle, &box);
 	lv_obj_invalidate_area(ntp_disc, &box);
+}
+
+// A reel's hub: three spokes from near the middle to the ring, turned to
+// the shared angle (counter-clockwise, as a tape plays).
+static void ntp_reel_draw_cb(lv_event_t *e) {
+	if (ntp_angle < 0) {
+		return;
+	}
+	lv_obj_t *reel = lv_event_get_current_target(e);
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t a;
+	lv_obj_get_coords(reel, &a);
+	int cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
+	int r1 = N(3), r2 = lv_obj_get_width(reel) / 2 - N(2);
+	for (int k = 0; k < 3; k++) {
+		int16_t deg = (int16_t)(360 - ntp_angle + k * 120);
+		int32_t sn = lv_trigo_sin(deg), cs = lv_trigo_cos(deg);
+		lv_draw_line_dsc_t dsc;
+		lv_draw_line_dsc_init(&dsc);
+		dsc.p1.x = cx + ((cs * r1) >> LV_TRIGO_SHIFT);
+		dsc.p1.y = cy + ((sn * r1) >> LV_TRIGO_SHIFT);
+		dsc.p2.x = cx + ((cs * r2) >> LV_TRIGO_SHIFT);
+		dsc.p2.y = cy + ((sn * r2) >> LV_TRIGO_SHIFT);
+		dsc.width = N(2);
+		dsc.color = lv_color_white();
+		dsc.round_end = 1;
+		lv_draw_line(layer, &dsc);
+	}
+}
+
+// The tape wound on each reel, `p` (0..1000) of the way through the song: the
+// left one empties into the right one, by area, as a real one does.
+static void ntp_tape(int p) {
+	if (!ntp_pack[0]) {
+		return;
+	}
+	p = LV_CLAMP(0, p, 1000);
+	int lo = ntp_pack_min * ntp_pack_min, hi = ntp_pack_max * ntp_pack_max;
+	for (int i = 0; i < 2; i++) {
+		int share = i == 0 ? 1000 - p : p;
+		int r = (int)lv_sqrt32((uint32_t)(lo + (int64_t)(hi - lo) * share / 1000));
+		if (r == ntp_pack_r[i]) {
+			continue;
+		}
+		ntp_pack_r[i] = r;
+		lv_obj_t *reel = ntp_reel[i];
+		int cx = lv_obj_get_x(reel) + lv_obj_get_width(reel) / 2;
+		int cy = lv_obj_get_y(reel) + lv_obj_get_height(reel) / 2;
+		lv_obj_set_size(ntp_pack[i], 2 * r, 2 * r);
+		lv_obj_set_pos(ntp_pack[i], cx - r, cy - r);
+	}
+}
+
+// The shell's lower edge: the raised strip with the tape's opening.
+static void ntp_shell_draw_cb(lv_event_t *e) {
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t a;
+	lv_obj_get_coords(ntp_shell, &a);
+	int w = lv_area_get_width(&a), h = lv_area_get_height(&a);
+	int x0 = a.x1, y0 = a.y1;
+	int pts[4][2] = {{w * 22 / 100, h - 1}, {w * 27 / 100, h - N(34)}, {w * 73 / 100, h - N(34)}, {w * 78 / 100, h - 1}};
+	for (int i = 0; i < 3; i++) {
+		lv_draw_line_dsc_t dsc;
+		lv_draw_line_dsc_init(&dsc);
+		dsc.p1.x = x0 + pts[i][0];
+		dsc.p1.y = y0 + pts[i][1];
+		dsc.p2.x = x0 + pts[i + 1][0];
+		dsc.p2.y = y0 + pts[i + 1][1];
+		dsc.width = N(2);
+		dsc.color = lv_color_white();
+		dsc.round_start = dsc.round_end = 1;
+		lv_draw_line(layer, &dsc);
+	}
+}
+
+static lv_obj_t *ntp_ring(lv_obj_t *parent, int cx, int cy, int d, int stroke, lv_color_t fill, bool filled) {
+	lv_obj_t *o = lv_obj_create(parent);
+	lv_obj_remove_style_all(o);
+	lv_obj_set_size(o, d, d);
+	lv_obj_set_pos(o, cx - d / 2, cy - d / 2);
+	lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+	if (stroke > 0) {
+		lv_obj_set_style_border_width(o, stroke, 0);
+		lv_obj_set_style_border_color(o, lv_color_white(), 0);
+	}
+	if (filled) {
+		lv_obj_set_style_bg_color(o, fill, 0);
+		lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+	}
+	lv_obj_set_clickable(o, false);
+	lv_obj_set_scrollable(o, false);
+	return o;
+}
+
+static void ntp_play_cb(lv_event_t *e);
+
+// Builds the cassette between `top` and `bottom`; gives back its lower edge.
+static int ntp_build_cassette(int sw, int top, int bottom) {
+	int w = sw - 2 * N(16), h = w * 63 / 100;
+	int y = top + (bottom - top - h) / 2;
+	ntp_shell = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_shell);
+	lv_obj_set_pos(ntp_shell, N(16), y);
+	lv_obj_set_size(ntp_shell, w, h);
+	lv_obj_set_style_radius(ntp_shell, N(12), 0);
+	lv_obj_set_style_border_width(ntp_shell, N(2), 0);
+	lv_obj_set_style_border_color(ntp_shell, lv_color_white(), 0);
+	lv_obj_set_scrollable(ntp_shell, false);
+	lv_obj_set_clickable(ntp_shell, false);
+	lv_obj_add_event_cb(ntp_shell, ntp_shell_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
+	// Four screws, two holes in the strip.
+	int sc = N(12);
+	ntp_ring(ntp_shell, sc, sc, N(7), N(2), lv_color_black(), false);
+	ntp_ring(ntp_shell, w - sc, sc, N(7), N(2), lv_color_black(), false);
+	ntp_ring(ntp_shell, sc, h - sc, N(7), N(2), lv_color_black(), false);
+	ntp_ring(ntp_shell, w - sc, h - sc, N(7), N(2), lv_color_black(), false);
+	ntp_ring(ntp_shell, w * 36 / 100, h - N(17), N(10), N(2), lv_color_black(), false);
+	ntp_ring(ntp_shell, w * 64 / 100, h - N(17), N(10), N(2), lv_color_black(), false);
+
+	// The label: the sleeve, cut to the label's shape. A tap plays or pauses.
+	int lx = N(24), ly = N(14), lw = w - 2 * lx, lh = h - ly - N(46);
+	ntp_art_box = lv_obj_create(ntp_shell);
+	lv_obj_remove_style_all(ntp_art_box);
+	lv_obj_set_pos(ntp_art_box, lx, ly);
+	lv_obj_set_size(ntp_art_box, lw, lh);
+	lv_obj_set_style_radius(ntp_art_box, N(6), 0);
+	lv_obj_set_style_clip_corner(ntp_art_box, true, 0);
+	lv_obj_set_style_bg_color(ntp_art_box, lv_color_hex(0x1A1A1A), 0);
+	lv_obj_set_style_bg_opa(ntp_art_box, LV_OPA_COVER, 0);
+	lv_obj_set_scrollable(ntp_art_box, false);
+	lv_obj_set_clickable(ntp_art_box, true);
+	lv_obj_add_event_cb(ntp_art_box, ntp_play_cb, LV_EVENT_CLICKED, NULL);
+	player_sheet_attach_drag(ntp_art_box, false);
+
+	// The window over the label, with the two reels and the tape on them.
+	int ww = lw * 62 / 100, wh = lh * 46 / 100;
+	lv_obj_t *win = lv_obj_create(ntp_shell);
+	lv_obj_remove_style_all(win);
+	lv_obj_set_size(win, ww, wh);
+	lv_obj_set_pos(win, (w - ww) / 2, ly + lh * 52 / 100 - wh / 2);
+	lv_obj_set_style_radius(win, wh / 2, 0);
+	lv_obj_set_style_clip_corner(win, true, 0);
+	lv_obj_set_style_bg_color(win, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(win, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_width(win, N(2), 0);
+	lv_obj_set_style_border_color(win, lv_color_white(), 0);
+	lv_obj_set_scrollable(win, false);
+	lv_obj_set_clickable(win, false);
+	int reel_d = wh * 44 / 100;
+	ntp_pack_min = reel_d / 2 + N(1);
+	ntp_pack_max = wh / 2 - N(5);
+	for (int i = 0; i < 2; i++) {
+		int cx = i == 0 ? wh / 2 + N(4) : ww - wh / 2 - N(4);
+		ntp_pack[i] = ntp_ring(win, cx, wh / 2, 2 * ntp_pack_min, 0, lv_color_hex(0x5A5A5A), true);
+		ntp_reel[i] = ntp_ring(win, cx, wh / 2, reel_d, N(2), lv_color_black(), true);
+		lv_obj_add_event_cb(ntp_reel[i], ntp_reel_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
+	}
+	ntp_pack_r[0] = ntp_pack_r[1] = -1;
+	return y + h;
 }
 
 // --- What it says --------------------------------------------------------------
@@ -245,6 +428,7 @@ static void ntp_time(double shown, double length) {
 	}
 	ntp_set_text(ntp_total, text);
 	ntp_bar_set(length > 0 ? (int)(shown * 1000.0 / length) : 0);
+	ntp_tape(length > 0 ? (int)(shown * 1000.0 / length) : 0);
 }
 
 static void ntp_smooth(double seconds) {
@@ -450,6 +634,7 @@ static void ntp_destroy(void) {
 	ntp_root = NULL;
 	ntp_album = ntp_title = ntp_artist = ntp_elapsed = ntp_total = NULL;
 	ntp_art_box = ntp_art = ntp_art_note = ntp_disc = ntp_hub = NULL;
+	ntp_shell = ntp_reel[0] = ntp_reel[1] = ntp_pack[0] = ntp_pack[1] = NULL;
 	ntp_track = ntp_fill = ntp_knob = ntp_seek = NULL;
 	ntp_shuffle = ntp_repeat = ntp_pill = NULL;
 	for (int i = 0; i < NG_COUNT; i++) {
@@ -536,6 +721,12 @@ static void ntp_build(void) {
 	lv_obj_set_x(ntp_album, N(60));
 	lv_obj_set_width(ntp_album, sw - 2 * N(60));
 
+	int title_y;
+	ntp_cassette = config_get_bool("ui", "nothing_cassette", false);
+	if (ntp_cassette) {
+		title_y = N(412) - dy;
+		ntp_build_cassette(sw, top_y + N(24), title_y - N(20));
+	} else {
 	// The record first, so that the sleeve covers its top half.
 	int art = N(228), art_x = (sw - art) / 2, art_y = N(70) - dy;
 	int disc_d = N(196);
@@ -578,6 +769,8 @@ static void ntp_build(void) {
 	lv_obj_set_clickable(ntp_art_box, true);
 	lv_obj_add_event_cb(ntp_art_box, ntp_play_cb, LV_EVENT_CLICKED, NULL);
 	player_sheet_attach_drag(ntp_art_box, false);
+	title_y = disc_cy + disc_d / 2 + N(22);
+	}
 	ntp_art = lv_image_create(ntp_art_box);
 	lv_obj_set_clickable(ntp_art, false);
 	lv_obj_set_hidden(ntp_art, true);
@@ -592,7 +785,6 @@ static void ntp_build(void) {
 	lv_obj_center(ntp_art_note);
 
 	// Title and artist, centred under the record.
-	int title_y = disc_cy + disc_d / 2 + N(22);
 	ntp_title = ntp_label(title_y, f_title, lv_color_white());
 	int artist_y = title_y + lv_font_get_line_height(f_title) + N(2);
 	ntp_artist = ntp_label(artist_y, f_small, ntp_red_soft());
