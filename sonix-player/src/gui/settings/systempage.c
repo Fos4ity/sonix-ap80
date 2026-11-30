@@ -23,6 +23,7 @@
 #include "src/system/device/power.h"
 #include "src/system/device/sonixpkg.h"
 #include "src/system/device/sysinfo.h"
+#include "src/system/device/usb.h"
 #include "src/system/device/system.h"
 
 lv_obj_t *systempage_screen;
@@ -311,10 +312,47 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 
 static lv_obj_t *boot_direct_switch;
 
+static lv_timer_t *boot_direct_wait;
+static bool boot_direct_wanted;
+
+// The card is with the computer (USB disk mode): Sonix has unmounted it, so
+// the file cannot be written yet. Done here as soon as the card is back.
+static void boot_direct_wait_cb(lv_timer_t *t) {
+	if (usb_storage_active()) {
+		return;
+	}
+	lv_timer_delete(t);
+	boot_direct_wait = NULL;
+	bool ok = bootdirect_set(boot_direct_wanted);
+	printf("bootdirect: card is back from the computer, switched %s %s\n", boot_direct_wanted ? "on" : "off",
+		   ok ? "now" : "FAILED");
+	if (boot_direct_switch) {
+		if (bootdirect_enabled()) {
+			lv_obj_add_state(boot_direct_switch, LV_STATE_CHECKED);
+		} else {
+			lv_obj_remove_state(boot_direct_switch, LV_STATE_CHECKED);
+		}
+	}
+}
+
 static void boot_direct_cb(lv_event_t *e) {
 	(void)e;
 	bool on = lv_obj_has_state(boot_direct_switch, LV_STATE_CHECKED);
 	printf("bootdirect: switch tapped, now %s\n", on ? "on" : "off");
+	if (usb_storage_active()) {
+		// Keep the switch where it was put and write the file later.
+		printf("bootdirect: card is shared with the computer over USB, waiting for it\n");
+		boot_direct_wanted = on;
+		if (!boot_direct_wait) {
+			boot_direct_wait = lv_timer_create(boot_direct_wait_cb, 1000, NULL);
+		}
+		toast_plain(tr("system_boot_direct_later"));
+		return;
+	}
+	if (boot_direct_wait) {
+		lv_timer_delete(boot_direct_wait);
+		boot_direct_wait = NULL;
+	}
 	if (!bootdirect_set(on)) {
 		// The card refused (read-only, full): say why, and show what is
 		// really there instead of a switch that silently jumps back.
