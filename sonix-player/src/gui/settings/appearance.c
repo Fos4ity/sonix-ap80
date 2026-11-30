@@ -53,6 +53,7 @@ static void sync_tint_toggle(void) {
 }
 
 static void refresh_nothing_toggle(void); // the Nothing preset's switch, below
+static void refresh_text_toggle(void);
 
 // Settings -> Appearance -> Theme: one row for the whole palette. A tap opens
 // the list of Sonix's own dark and light, the colour themes and the skins on
@@ -304,6 +305,33 @@ static void refresh_nothing_toggle(void) {
 		lv_obj_remove_state(whole_toggle, LV_STATE_CHECKED);
 	}
 	lv_obj_set_style_opa(whole_toggle, has ? LV_OPA_COVER : LV_OPA_40, 0);
+	refresh_text_toggle();
+}
+
+// The text menu of a flat-tile skin (Mosaic): its tiled pages as lists of
+// large words. Dimmed, like the switch above it, where the theme now on has no
+// flat tiles to replace.
+static lv_obj_t *text_toggle;
+
+static void refresh_text_toggle(void) {
+	if (!text_toggle) return;
+	bool has = theme_flat_tiles();
+	if (has && theme_text_menu_wanted()) {
+		lv_obj_add_state(text_toggle, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(text_toggle, LV_STATE_CHECKED);
+	}
+	lv_obj_set_style_opa(text_toggle, has ? LV_OPA_COVER : LV_OPA_40, 0);
+}
+
+static void text_toggle_cb(lv_event_t *e) {
+	(void)e;
+	if (!theme_flat_tiles()) {
+		lv_obj_remove_state(text_toggle, LV_STATE_CHECKED);
+		toast_plain(appearance_czech() ? "Jen s motivem Mosaic a Cel\xC3\xBDm skinem" : "Only with the Mosaic theme and Whole skin");
+		return;
+	}
+	theme_set_text_menu(lv_obj_has_state(text_toggle, LV_STATE_CHECKED));
 }
 
 static void whole_toggle_cb(lv_event_t *e) {
@@ -661,6 +689,11 @@ void appearance_init(gui_config_t *cfg) {
 	refresh_nothing_toggle();
 	add_note(container, cz ? "Zapnuto: motiv změní celý vzhled, tedy barvy, písmo i ikony. Nothing dostane své písmo a ikony, motivy Sonix původní vzhled Sonixu. Vypnuto: motiv mění jen barvy. U motivů, které mají jen barvy, je přepínač šedý."
 						  : "On: a theme changes the whole look, that is colours, font and icons. Nothing gets its own font and icons, the Sonix themes the original Sonix look. Off: a theme only changes the colours. On a theme that has colours only the switch is greyed out.");
+
+	settingsrow_toggle(container, cz ? "Mosaic: textov\xC3\xA9 menu" : "Mosaic: text menu", &text_toggle, text_toggle_cb);
+	refresh_text_toggle();
+	add_note(container, cz ? "M\xC3\xADsto dla\xC5\xBE" "dic velk\xC3\xA1 tenk\xC3\xA1 slova, ob\xC5\x99\xC3\xAD nadpis str\xC3\xA1nky v pozad\xC3\xAD a slova, kter\xC3\xA1 p\xC5\x99ij\xC3\xAD\xC5\xBE" "d\xC4\x9Bj\xC3\xAD jedno po druh\xC3\xA9m."
+						  : "Large thin words instead of tiles, a giant page heading behind them, and words that arrive one after another.");
 
 	// The accent colour, as a row of coloured circles, and any colour at all
 	// under it: hue and saturation (from SonixOS HUE).

@@ -48,6 +48,12 @@ void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t 
 // out again from the new pixels.
 void gridpage_icons_changed(void);
 
+// The text menu (a flat-tile skin's tiled pages as lists of large words): when
+// `screen` is such a page its words make their entrance, from the right for
+// `dir` > 0, from the left for `dir` < 0, none for 0, and true is returned so
+// that the caller leaves the page glide out.
+bool gridpage_text_enter(lv_obj_t *screen, int dir);
+
 // Lets the tiles of a grid be put in another order by hand, the way icons on
 // a phone's home screen are: a tile held for a moment comes up under the
 // finger, the others make room where it is carried, and it stays where it is
