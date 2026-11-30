@@ -5,11 +5,13 @@
 
 #include "src/gui/wireless/airplay.h"
 #include "src/gui/bluetooth/btsettings.h"
+#include "src/gui/shell/dimmer.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/musicsettings.h"
+#include "src/gui/settings/powersettings.h"
 #include "src/gui/audio/peqpage.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/nowplaying/player.h"
@@ -76,8 +78,6 @@ static int CIRCLE_BUTTON_GAP = 14;
 #define CARD_ROW_GAP 12 // between the blocks inside the controls card
 #define HANDLE_ROOM 24	// added under the slider when the card has a handle
 #define BRIGHT_ROW_H 58
-// The dimmest backlight level on the slider: 0 would put the backlight out.
-#define BRIGHTNESS_FLOOR 1
 
 // The sheet's own padding. The cards are aligned inside the content area, so
 // every y below is measured from there and not from the top of the screen;
@@ -88,6 +88,13 @@ static int CIRCLE_BUTTON_GAP = 14;
 static lv_obj_t *veil;	// dims the page still showing while the sheet is part-way in
 static lv_obj_t *panel; // the full-screen sheet, parked above the top edge
 static lv_obj_t *brightness_slider;
+
+// The backlight's top level; the slider adds the extra dim below its lowest
+// (see dimmer.h).
+static long brightness_max_level(void) {
+	long max = power_get_max_brightness();
+	return max > 0 ? max : 100;
+}
 static lv_obj_t *mseb_btn, *eq_btn;
 static lv_obj_t *wifi_btn, *bt_btn;
 static lv_obj_t *fade_btn, *gain_btn;
@@ -103,6 +110,7 @@ static lv_obj_t *wifi_transfer_btn;
 static lv_obj_t *gapless_btn;
 static lv_obj_t *rockbox_btn;
 static lv_obj_t *bit_perfect_btn;
+static lv_obj_t *energy_saver_btn;
 
 // ---------------------------------------------------------------------------
 // Which buttons the panel carries, and where
@@ -139,6 +147,7 @@ static const char *const button_key[QP_BTN_COUNT] = {
 	[QP_BTN_GAPLESS] = "gapless",
 	[QP_BTN_ROCKBOX] = "rockbox",
 	[QP_BTN_BIT_PERFECT] = "bit_perfect",
+	[QP_BTN_ENERGY_SAVER] = "energy_saver",
 };
 
 static const char *const button_tag[QP_BTN_COUNT] = {
@@ -161,6 +170,7 @@ static const char *const button_tag[QP_BTN_COUNT] = {
 	// The page's own name, which no language translates.
 	[QP_BTN_ROCKBOX] = "Rockbox DSP",
 	[QP_BTN_BIT_PERFECT] = "musicsettings_bit_perfect",
+	[QP_BTN_ENERGY_SAVER] = "power_energy_saver",
 };
 
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
@@ -616,16 +626,11 @@ static void expand_handle_clicked_cb(lv_event_t *e) {
 // Everything the sheet has to freshen before it becomes visible, whether it is
 // being animated in or dragged in a pixel at a time.
 static void panel_prepare(void) {
-	long max = power_get_max_brightness();
-	if (max <= 0) {
-		max = 100;
-	}
-	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, (int32_t)max);
-	long value = power_get_brightness();
-	if (value < BRIGHTNESS_FLOOR) {
-		value = max;
-	}
-	lv_slider_set_value(brightness_slider, (int32_t)value, LV_ANIM_OFF);
+	long max = brightness_max_level();
+	int32_t lo, hi;
+	dimmer_slider_range(max, &lo, &hi);
+	lv_slider_set_range(brightness_slider, lo, hi);
+	lv_slider_set_value(brightness_slider, dimmer_slider_position(max), LV_ANIM_OFF);
 	lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
 	// The sheet is built once at startup, so the knob outline has to be reapplied
 	// for whichever theme is live now; otherwise it keeps the ring (or lack of
@@ -834,13 +839,12 @@ static void panel_drag_cb(lv_event_t *e) {
 
 static void brightness_changed_cb(lv_event_t *e) {
 	(void)e;
-	power_set_brightness(lv_slider_get_value(brightness_slider));
+	dimmer_slider_apply(lv_slider_get_value(brightness_slider), brightness_max_level());
 }
 
 static void brightness_released_cb(lv_event_t *e) {
 	(void)e;
-	config_set_int("screen", "brightness", (int)lv_slider_get_value(brightness_slider));
-	config_save();
+	dimmer_slider_save(lv_slider_get_value(brightness_slider), brightness_max_level());
 }
 
 static void play_cb(lv_event_t *e) {
@@ -1193,6 +1197,8 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return rockbox_btn;
 	case QP_BTN_BIT_PERFECT:
 		return bit_perfect_btn;
+	case QP_BTN_ENERGY_SAVER:
+		return energy_saver_btn;
 	default:
 		return NULL;
 	}
@@ -1411,6 +1417,8 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_rockbox_dsp_quick;
 	case QP_BTN_BIT_PERFECT:
 		return &icon_bit_perfect_quick;
+	case QP_BTN_ENERGY_SAVER:
+		return &icon_energy_saver_quick;
 	default:
 		return &icon_wifi;
 	}
@@ -1500,6 +1508,7 @@ static void refresh_audio_buttons(void) {
 	circle_button_set_on(wifi_transfer_btn, wifitransfer_get_enabled());
 	circle_button_set_on(rockbox_btn, rbdsp_enabled());
 	circle_button_set_on(bit_perfect_btn, audio_get_bit_perfect());
+	circle_button_set_on(energy_saver_btn, power_energy_saver());
 
 	// Bit-perfect holds the effects off (musicsettings.c): their buttons are
 	// greyed out and take no touch, the press that opens their page included.
@@ -1700,6 +1709,19 @@ static void bit_perfect_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	musicsettings_set_bit_perfect(!audio_get_bit_perfect());
+	toggled();
+}
+
+// Energy Saver: the same switch as the one at the top of Settings > Power.
+static void energy_saver_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	config_set_bool("power", "energy_saver", !power_energy_saver());
+	config_save();
+	powersettings_apply();
 	toggled();
 }
 
@@ -2207,6 +2229,12 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(bit_perfect_btn, bit_perfect_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(bit_perfect_btn, open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_screen);
 
+	// Energy Saver: tap for the switch, hold for the Power settings where it
+	// lives with its explanation.
+	energy_saver_btn = make_circle_button(row, &icon_energy_saver_quick);
+	lv_obj_add_event_cb(energy_saver_btn, energy_saver_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(energy_saver_btn, open_page_cb, LV_EVENT_LONG_PRESSED, powersettings_screen);
+
 	gapless_btn = make_circle_button(row, &icon_gapless_off_quick);
 	lv_obj_add_event_cb(gapless_btn, gapless_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(gapless_btn, gapless_page_cb, LV_EVENT_LONG_PRESSED, NULL);
@@ -2235,7 +2263,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	brightness_slider = lv_slider_create(bright_row);
 	lv_obj_set_height(brightness_slider, 14);
 	lv_obj_set_flex_grow(brightness_slider, 1);
-	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, 100);
+	lv_slider_set_range(brightness_slider, 0, 132);
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(brightness_slider, LV_OPA_40, LV_PART_MAIN);

@@ -544,9 +544,6 @@ static lv_color_t plate_colour(const lv_image_dsc_t *img) {
 
 // Pressed flat tile: a touch smaller, eased, the way a tile gives under a
 // finger. Not darker: the picture would keep its colour and show its edge.
-static const lv_style_prop_t press_props[] = {LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y, 0};
-static lv_style_transition_dsc_t press_trans;
-static bool press_trans_ready;
 
 // The props shape_tile() sets in flat mode, taken off again for a card.
 static const lv_style_prop_t flat_props[] = {
@@ -579,10 +576,6 @@ static void shape_tile(lv_obj_t *tile) {
 	if (flat) {
 		const lv_image_dsc_t *own = lv_obj_get_user_data(icon);
 		lv_color_t plate = plate_colour(own ? own : lv_image_get_src(icon));
-		if (!press_trans_ready) {
-			lv_style_transition_dsc_init(&press_trans, press_props, lv_anim_path_ease_out, 120, 0, NULL);
-			press_trans_ready = true;
-		}
 		lv_obj_set_style_bg_color(tile, plate, 0);
 		lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
 		lv_obj_set_style_radius(tile, 0, 0);
@@ -591,8 +584,10 @@ static void shape_tile(lv_obj_t *tile) {
 		lv_obj_set_style_text_color(tile, lv_color_white(), 0);
 		lv_obj_set_style_transform_pivot_x(tile, width / 2, 0);
 		lv_obj_set_style_transform_pivot_y(tile, height / 2, 0);
-		lv_obj_set_style_transition(tile, &press_trans, 0);
-		lv_obj_set_style_transition(tile, &press_trans, pressed);
+		// No eased transition on the press: every frame of an eased scale
+		// draws the whole tile into a layer of its own and scales it, which
+		// on the AP80 is a run of slow frames at the very moment the finger
+		// lands. Instant, the tile is drawn scaled twice: down and up.
 		lv_obj_set_style_bg_color(tile, plate, pressed);
 		lv_obj_set_style_transform_scale_x(tile, 236, pressed);
 		lv_obj_set_style_transform_scale_y(tile, 236, pressed);

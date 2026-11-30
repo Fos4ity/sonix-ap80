@@ -2044,6 +2044,8 @@ static void test_screen_cb(lv_timer_t *t) {
 	} else if (which && strcmp(which, "ytm_search") == 0) {
 		extern void ytmpage_test_open_search(void);
 		ytmpage_test_open_search();
+	} else if (which && strncmp(which, "gameboy:", 8) == 0) {
+		gearboyplay_open(which + 8, "Test");
 	} else if (which && strcmp(which, "flappy") == 0) {
 		flappybird_open();
 	} else if (which && strcmp(which, "appearance") == 0) {
@@ -2826,8 +2828,11 @@ int main(int argc, char **argv) {
 			}
 		}
 		power_keep_animations_paused();
-		if (time_till_next > MAIN_LOOP_MAX_SLEEP_MS) {
-			time_till_next = MAIN_LOOP_MAX_SLEEP_MS; // also catches LV_NO_TIMER_READY
+		// Energy Saver lets the loop sleep a second at a time with the screen
+		// dark; still capped, for the reason above.
+		uint32_t max_sleep = power_main_loop_max_sleep_ms();
+		if (time_till_next > max_sleep) {
+			time_till_next = max_sleep; // also catches LV_NO_TIMER_READY
 		}
 
 		struct pollfd wake = {.fd = gui_post_wake_fd(), .events = POLLIN};
