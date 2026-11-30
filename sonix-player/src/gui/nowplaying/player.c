@@ -138,6 +138,16 @@ static void tnp_cover_sync(void);
 static void tnp_cover_drop(void);
 static void tnp_lyrics_changed(void);
 static void tnp_lyrics_follow(double seconds);
+// The Nothing skin's turntable player (turntable.inc, included beside it).
+static void ntp_ensure(void);
+static void ntp_closed(void);
+static void ntp_sync_texts(void);
+static void ntp_sync_buttons(void);
+static void ntp_time(double shown, double length);
+static void ntp_smooth(double seconds);
+static void ntp_status(audio_status_t status);
+static void ntp_cover_sync(void);
+static void ntp_cover_drop(void);
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
 static double progress_anchor_secs;
@@ -1038,6 +1048,7 @@ void player_motion_refresh(void) {
 static void apply_playback_status(audio_status_t status) {
 	bool playing = (status == AUDIO_STATUS_PLAYING);
 	tnp_status(status);
+	ntp_status(status);
 
 	// The glyph is the accent colour, always: play and pause are the same
 	// control in two states. Only the disc under it changes (see
@@ -1220,6 +1231,7 @@ static void set_progress_label(double current_secs, double total_secs) {
 	formatDoubleSeconds(view_length, progress_label_text, sizeof(progress_label_text));
 	lv_label_set_text(remaining_label, progress_label_text);
 	tnp_time(shown, view_length);
+	ntp_time(shown, view_length);
 
 	// Written from here because this is the one place that runs on every poll
 	// and on every track change, which is exactly when the answer can move.
@@ -2033,6 +2045,7 @@ static const lv_image_dsc_t *lyrics_backdrop(void) {
 // Keeps the title and artist at the top saying what the row below says.
 static void lyrics_head_sync(void) {
 	tnp_sync_texts();
+	ntp_sync_texts();
 	if (!lyrics_head || !song_title_label || !song_artist_label) {
 		return;
 	}
@@ -2938,6 +2951,7 @@ static void lyrics_bg_arrived(void *user) {
 		lyrics_screen_pic = job->out;
 		lyrics_screen_pic.dsc.data = lyrics_screen_pic.pixels; // struct moved, buffer didn't
 		tnp_cover_sync();
+	ntp_cover_sync();
 		if (lyrics_progress > 0) {
 			lyrics_look(true);
 		}
@@ -2962,6 +2976,7 @@ static void *lyrics_bg_worker(void *arg) {
 // with it while the words are up.
 static void lyrics_bg_forget(void) {
 	tnp_cover_drop();
+	ntp_cover_drop();
 	lyrics_bg_generation++;
 	if (lyrics_look_on && !layout_studio_now) {
 		lyrics_look(false);
@@ -4164,6 +4179,7 @@ static void apply_cover_result(void) {
 	}
 	// No artwork: the placeholder is already showing.
 	tnp_cover_sync();
+	ntp_cover_sync();
 
 	prefetch_next_cover();
 }
@@ -4238,6 +4254,7 @@ static void player_refresh_theme(void) {
 		lyrics_look(lyrics_look_on); // the words in the new theme's colours
 	}
 	tnp_ensure(); // the text look's own page, put up or taken down with the look
+	ntp_ensure(); // likewise the Nothing skin's turntable
 }
 
 static void update_qobuz_badge(void);
@@ -4530,6 +4547,7 @@ static void update_fav_button(void) {
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
 	tnp_sync_buttons();
+	ntp_sync_buttons();
 }
 
 // The outcome of a Qobuz star, from the qobuzsync worker. Success says
@@ -4852,6 +4870,7 @@ static void update_repeat_button(void) {
 	lv_obj_set_style_image_recolor(repeat_btn_icon, color, 0);
 	lv_obj_set_style_image_recolor_opa(repeat_btn_icon, LV_OPA_COVER, 0);
 	tnp_sync_buttons();
+	ntp_sync_buttons();
 }
 
 // Called when the current track finished on its own: advances the folder queue
@@ -5551,6 +5570,7 @@ static void smooth_timer_cb(lv_timer_t *timer) {
 	wave_preview(seconds);
 	lyrics_follow(seconds);
 	tnp_smooth(seconds);
+	ntp_smooth(seconds);
 }
 
 static void progress_slider_timer_cb(lv_timer_t *timer) {
@@ -6125,6 +6145,7 @@ void player_sheet_open(bool animate) {
 		topbar_set_hidden(true);
 	}
 
+	ntp_ensure();
 	tnp_ensure();
 	if (tnp_on() && from_rest && motion_enabled()) {
 		sheet_move_to(0, false);
@@ -6149,6 +6170,7 @@ void player_sheet_close(bool animate) {
 	bool was_open = sheet_open;
 	sheet_open = false;
 	tnp_closed();
+	ntp_closed();
 	smooth_timer_sync();
 	back_btn_player_mode(false);
 	lyrics_screen_hold_update();
@@ -6358,6 +6380,7 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 }
 
 #include "src/gui/nowplaying/textplayer.inc"
+#include "src/gui/nowplaying/turntable.inc"
 
 // Builds the player sheet: artwork, controls and the poll that drives them.
 void player_init(gui_config_t *cfg) {
@@ -7091,6 +7114,7 @@ void player_init(gui_config_t *cfg) {
 
 	theme_register_refresh(player_refresh_theme);
 	tnp_ensure();
+	ntp_ensure();
 }
 
 

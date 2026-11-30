@@ -169,6 +169,11 @@ bool theme_flat_tiles(void);
 bool theme_text_menu_wanted(void);
 bool theme_text_menu(void);
 void theme_set_text_menu(bool on);
+// The Nothing skin's turntable player (see nowplaying/turntable.inc).
+bool theme_nothing_dressed(void);
+bool theme_turntable_wanted(void);
+bool theme_turntable(void);
+void theme_set_turntable(bool on);
 // The icon pack changed: the shape a skin gives may have come or gone.
 void theme_look_changed(void);
 void theme_set_card_radius(int px);
