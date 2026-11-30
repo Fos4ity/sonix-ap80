@@ -2044,6 +2044,8 @@ static void test_screen_cb(lv_timer_t *t) {
 	} else if (which && strcmp(which, "ytm_search") == 0) {
 		extern void ytmpage_test_open_search(void);
 		ytmpage_test_open_search();
+	} else if (which && strncmp(which, "gameboy:", 8) == 0) {
+		gearboyplay_open(which + 8, "Test");
 	} else if (which && strcmp(which, "flappy") == 0) {
 		flappybird_open();
 	} else if (which && strcmp(which, "appearance") == 0) {
