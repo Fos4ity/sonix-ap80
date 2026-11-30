@@ -364,16 +364,64 @@ static void ntp_sync_texts(void) {
 
 // --- Buttons -------------------------------------------------------------------
 
-static void ntp_glyph_set(lv_obj_t *btn, int glyph, lv_color_t color) {
-	lv_obj_t *img = lv_obj_get_child(btn, 0);
-	if (!img) {
+// The buttons' signs, drawn as dot matrices to go with the dot letters: each
+// '#' one round dot. Drawn here, dot by dot; no picture files.
+static const char *const NTP_DOTS[NG_COUNT][8] = {
+	[NG_BACK] = {"...#...", "..#....", ".#.....", "#######", ".#.....", "..#....", "...#...", NULL},
+	[NG_MORE] = {"#", ".", "#", ".", "#", NULL},
+	[NG_SHUFFLE] = {".......#.", "##...####", "..#.#..#.", "...#.....", "..#.#..#.", "##...####", ".......#.", NULL},
+	[NG_PREV] = {"#....#", "#...##", "#..###", "#.####", "#..###", "#...##", "#....#", NULL},
+	[NG_PLAY] = {"#......", "###....", "#####..", "#######", "#####..", "###....", "#......", NULL},
+	[NG_PAUSE] = {"##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", NULL},
+	[NG_NEXT] = {"#....#", "##...#", "###..#", "####.#", "###..#", "##...#", "#....#", NULL},
+	[NG_REPEAT] = {"......#..", ".#######.", "#.....#..", "#.......#", "..#.....#", ".#######.", "..#......", NULL},
+	[NG_REPEAT1] = {"......#..", ".#######.", "#.....#..", "#...#...#", "..#.....#", ".#######.", "..#......", NULL},
+};
+
+static void ntp_dots_draw_cb(lv_event_t *e) {
+	lv_obj_t *btn = lv_event_get_current_target(e);
+	int glyph = (int)(intptr_t)lv_obj_get_user_data(btn) - 1;
+	if (glyph < 0 || glyph >= NG_COUNT || !NTP_DOTS[glyph][0]) {
 		return;
 	}
-	if (glyph >= 0 && ntp_glyphs[glyph] && lv_image_get_src(img) != ntp_glyphs[glyph]) {
-		lv_image_set_src(img, ntp_glyphs[glyph]);
+	const char *const *rows = NTP_DOTS[glyph];
+	int nrows = 0, ncols = 0;
+	while (nrows < 8 && rows[nrows]) {
+		ncols = LV_MAX(ncols, (int)strlen(rows[nrows]));
+		nrows++;
 	}
-	lv_obj_set_style_image_recolor(img, color, 0);
-	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+	int pitch = N(4), dot = N(3);
+	lv_area_t a;
+	lv_obj_get_coords(btn, &a);
+	int x0 = (a.x1 + a.x2 + 1) / 2 - (ncols * pitch - (pitch - dot)) / 2;
+	int y0 = (a.y1 + a.y2 + 1) / 2 - (nrows * pitch - (pitch - dot)) / 2;
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_draw_rect_dsc_t dsc;
+	lv_draw_rect_dsc_init(&dsc);
+	dsc.bg_color = lv_color_white();
+	dsc.bg_opa = LV_OPA_COVER;
+	dsc.radius = LV_RADIUS_CIRCLE;
+	for (int r = 0; r < nrows; r++) {
+		for (int c = 0; rows[r][c]; c++) {
+			if (rows[r][c] != '#') {
+				continue;
+			}
+			lv_area_t d = {x0 + c * pitch, y0 + r * pitch, x0 + c * pitch + dot - 1, y0 + r * pitch + dot - 1};
+			lv_draw_rect(layer, &dsc, &d);
+		}
+	}
+}
+
+static void ntp_glyph_set(lv_obj_t *btn, int glyph, lv_color_t color) {
+	(void)color;
+	if (!btn || glyph < 0) {
+		return;
+	}
+	void *want = (void *)(intptr_t)(glyph + 1);
+	if (lv_obj_get_user_data(btn) != want) {
+		lv_obj_set_user_data(btn, want);
+		lv_obj_invalidate(btn);
+	}
 }
 
 static void ntp_sync_buttons(void) {
@@ -604,13 +652,8 @@ static lv_obj_t *ntp_button(int cx, int cy, int w, int h, int glyph, lv_event_cb
 	lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_bg_color(b, lv_color_white(), LV_STATE_PRESSED);
 	lv_obj_set_style_bg_opa(b, LV_OPA_20, LV_STATE_PRESSED);
-	lv_obj_t *img = lv_image_create(b);
-	lv_obj_set_clickable(img, false);
-	if (ntp_glyphs[glyph]) {
-		lv_image_set_src(img, ntp_glyphs[glyph]);
-	}
-	lv_obj_center(img);
-	ntp_glyph_set(b, -1, lv_color_white());
+	lv_obj_add_event_cb(b, ntp_dots_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
+	ntp_glyph_set(b, glyph, lv_color_white());
 	if (cb) {
 		lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
 	}
