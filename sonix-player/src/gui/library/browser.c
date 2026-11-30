@@ -1981,6 +1981,7 @@ static void build_rows(int width) {
 		lv_obj_add_style(row->button, &theme_style_card, 0);
 		lv_obj_add_style(row->button, &style_list_btn, 0);
 		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
+		theme_flat_row(row->button);
 		lv_obj_set_hidden(row->button, true);
 		lv_obj_set_event_bubble(row->button, true); // so a swipe can start on a row
 		lv_obj_add_event_cb(row->button, entry_clicked_cb, LV_EVENT_CLICKED, NULL);

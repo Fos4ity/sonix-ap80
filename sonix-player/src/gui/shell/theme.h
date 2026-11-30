@@ -26,6 +26,11 @@ extern lv_style_t theme_style_screen;
 extern lv_style_t theme_style_panel;
 extern lv_style_t theme_style_card;
 extern lv_style_t theme_style_card_pressed;
+// What a row of a list or of a settings page wears over its card: nothing
+// outside the text look, and there the card taken away (see theme_flat_row()).
+extern lv_style_t theme_style_flat;
+extern lv_style_t theme_style_flat_pressed;
+void theme_flat_row(lv_obj_t *row);
 extern lv_style_t theme_style_text;
 extern lv_style_t theme_style_text_dim;
 extern lv_style_t theme_style_icon;

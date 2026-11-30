@@ -469,6 +469,7 @@ static lv_obj_t *make_card(lv_obj_t *parent, const char *name, lv_obj_t **value_
 	lv_obj_set_height(card, height);
 	lv_obj_add_style(card, &theme_style_card, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
+	theme_flat_row(card);
 	lv_obj_set_style_pad_hor(card, 20, 0);
 	lv_obj_set_style_pad_ver(card, 14, 0);
 	lv_obj_set_scrollable(card, false);
@@ -877,6 +878,7 @@ lv_obj_t *settingsrow_add(lv_obj_t *parent, const char *name, lv_obj_t **value_o
 	lv_obj_set_height(row, ROW_HEIGHT);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
+	theme_flat_row(row);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 20, 0);
 	// Presses bubble up to the page container, so the swipe-back drag can start

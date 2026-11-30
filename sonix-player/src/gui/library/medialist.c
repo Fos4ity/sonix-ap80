@@ -19,6 +19,9 @@
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/library/music.h"
+#include "src/gui/shell/gridpage.h"
+#include "src/gui/shell/motion.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/nowplaying/trackmenu.h"
@@ -273,6 +276,19 @@ typedef struct {
 	int grid_cover;
 	int grid_tile_w;
 	int grid_tile_h;
+	// The text look's grid of records (see panel_text_grid): the names in
+	// capitals under square covers, and in the flow of tiles a letter before
+	// the first record of each letter. gap_at[] is the record each letter
+	// stands before, ascending; gap_bucket[] which letter it is.
+	bool grid_text;
+	int gap_at[INDEX_BUCKETS];
+	int gap_bucket[INDEX_BUCKETS];
+	int gap_count;
+	lv_obj_t *gap_tiles[INDEX_BUCKETS];
+	// The text look's row of list names under the heading (see pivot_sync),
+	// and the height it takes from the list.
+	lv_obj_t *pivot;
+	int pivot_h;
 
 	// A list is either a query -- which is held as a handle over its row ids,
 	// four bytes a row, with the rows themselves read back a windowful at a
@@ -420,6 +436,11 @@ static panel_t panel_artist_albums = {.rows = rows_artist_albums, .pool_max = RO
 
 static lv_timer_t *thumb_timer;
 
+// The text look's own parts, further down (see "The text look").
+static void jump_close(void);
+static void pivot_sync(panel_t *p);
+static panel_t *jump_panel;
+
 // ---------------------------------------------------------------------------
 // Ordering, remembered
 //
@@ -467,6 +488,8 @@ static int artist_lists = MEDIALIST_ARTIST_ALL;
 // title, artist, genre and year, and the rows carry track numbers instead of
 // covers. Off by default.
 static bool album_head;
+// ...and always in the text look, whose album page is that layout.
+static bool head_on(void);
 
 // "Album grid": the lists of albums as a grid of covers. Off by default.
 static bool album_grid;
@@ -876,12 +899,22 @@ static int disc_heads_through(const panel_t *p, int index) {
 	return n;
 }
 
+// The place of record `index` in the flow of a grid's tiles: its own number,
+// and one more for every letter tile that stands before it.
+static int grid_slot(const panel_t *p, int index) {
+	int n = 0;
+	while (n < p->gap_count && p->gap_at[n] <= index) {
+		n++;
+	}
+	return index + n;
+}
+
 // The top of row `index` on the page. `index` may be p->count: the end of the
 // last row, gap included.
 static int row_y(const panel_t *p, int index) {
 	if (p->grid) {
 		// A line of tiles; the albums lists have neither a head nor discs.
-		return (index / p->grid_cols) * (p->grid_tile_h + GRID_GAP);
+		return (grid_slot(p, index) / p->grid_cols) * (p->grid_tile_h + GRID_GAP);
 	}
 	return p->head_height + index * ROW_PITCH + disc_heads_through(p, index) * DISC_HEAD_PITCH;
 }
@@ -896,7 +929,14 @@ static int row_at_y(const panel_t *p, int y) {
 	if (p->grid) {
 		// The first tile of the line: what a viewport opens on, and close enough
 		// for a finger, which only the playlists' drag asks about.
-		index = (y < 0 ? 0 : y / (p->grid_tile_h + GRID_GAP)) * p->grid_cols;
+		int slot = (y < 0 ? 0 : y / (p->grid_tile_h + GRID_GAP)) * p->grid_cols;
+		// The first record at or after that place: the letters before it are
+		// not records.
+		int letters = 0;
+		while (letters < p->gap_count && p->gap_at[letters] + letters < slot) {
+			letters++;
+		}
+		index = slot - letters;
 	} else if (p->disc_count == 0) {
 		index = y < p->head_height ? 0 : (y - p->head_height) / ROW_PITCH;
 	} else {
@@ -919,7 +959,7 @@ static int row_at_y(const panel_t *p, int y) {
 static int body_height(const panel_t *p) {
 	if (p->grid) {
 		// A last line with one tile on it is still a line.
-		int lines = p->count > 0 ? (p->count + p->grid_cols - 1) / p->grid_cols : 1;
+		int lines = p->count > 0 ? (p->count + p->gap_count + p->grid_cols - 1) / p->grid_cols : 1;
 		return lines * (p->grid_tile_h + GRID_GAP);
 	}
 	return p->count > 0 ? row_y(p, p->count) : p->head_height + ROW_PITCH;
@@ -931,13 +971,39 @@ static int row_height(const panel_t *p) { return p->grid ? p->grid_tile_h : ROW_
 // The lists that are laid out as a grid when "Album grid" is on: the ones whose
 // rows are albums or artists, read from the index. An artist's tile wears the
 // cover of one of their records.
-static bool panel_wants_grid(const panel_t *p) { return album_grid && !p->is_tracks && !p->from_paths && (p->kind == LIBRARY_LIST_ALBUMS || p->kind == LIBRARY_LIST_ARTISTS || p->kind == LIBRARY_LIST_ALBUM_ARTISTS); }
+//
+// The text look lays the lists of records out as its own grid, whatever "Album
+// grid" says: three square covers to a line, the name under each in capitals.
+#define TEXT_GRID_COLUMNS 3
+#define TEXT_GRID_TEXT_GAP 6
+#define LETTER_MIN_ROWS 6 // fewer records than this need no letters between them
+
+static bool panel_text_grid(const panel_t *p) {
+	return theme_text_menu() && !p->is_tracks && !p->from_paths && p->kind == LIBRARY_LIST_ALBUMS;
+}
+
+static bool panel_wants_grid(const panel_t *p) {
+	return panel_text_grid(p) || (album_grid && !p->is_tracks && !p->from_paths &&
+								  (p->kind == LIBRARY_LIST_ALBUMS || p->kind == LIBRARY_LIST_ARTISTS ||
+								   p->kind == LIBRARY_LIST_ALBUM_ARTISTS));
+}
 
 // Lays the pool out as rows or as tiles. The same widgets serve both: a tile is
 // a row turned on its side -- the cover on top, the title and artist under it
 // -- with the chevron gone and the tick and the playing mark moved over the
 // cover. Call it with the pool unbound (index -2), since the artwork already
 // on the rows is the wrong size for the other shape.
+static void grid_layout_text(int width, medialist_grid_t *out) {
+	out->columns = TEXT_GRID_COLUMNS;
+	out->gap = GRID_GAP;
+	out->tile_w = (width - (TEXT_GRID_COLUMNS - 1) * GRID_GAP) / TEXT_GRID_COLUMNS;
+	out->cover = out->tile_w; // the sleeve to the edge of its tile: a square
+	out->pad = 0;
+	out->text_gap = TEXT_GRID_TEXT_GAP;
+	out->name_font = &font_ui_16;
+	out->detail_font = &font_ui_16;
+}
+
 void medialist_grid_layout(int width, medialist_grid_t *out) {
 	int columns = medialist_grid_columns();
 	out->columns = columns;
@@ -977,18 +1043,27 @@ static void panel_apply_shape(panel_t *p, bool grid) {
 	// names them already. A tile with nothing to put there is shorter.
 	bool detail = grid && p->kind == LIBRARY_LIST_ALBUMS && p->filter != LIBRARY_FILTER_ARTIST && p->filter != LIBRARY_FILTER_ALBUM_ARTIST;
 	int width = p->cfg->screen_width - 2 * p->cfg->padding;
+	bool text = grid && panel_text_grid(p);
 	medialist_grid_t g;
-	medialist_grid_layout(width, &g);
+	if (text) {
+		grid_layout_text(width, &g);
+	} else {
+		medialist_grid_layout(width, &g);
+	}
 	int cols = grid ? g.columns : 0;
-	if (p->grid == grid && p->grid_tile_w > 0 && p->grid_detail == detail && p->grid_cols == cols) {
+	if (p->grid == grid && p->grid_text == text && p->grid_tile_w > 0 && p->grid_detail == detail && p->grid_cols == cols) {
 		return;
 	}
 	p->grid = grid;
+	p->grid_text = text;
 	p->grid_detail = detail;
 	p->grid_cols = cols;
 	p->grid_cover = g.cover;
 	p->grid_tile_w = g.tile_w;
 	p->grid_tile_h = 2 * g.pad + g.cover + g.text_gap + lv_font_get_line_height(g.name_font) + (detail ? QUALITY_GAP + lv_font_get_line_height(g.detail_font) : 0) + GRID_MARK_ROOM;
+	if (!text) {
+		p->gap_count = 0; // letters stand only in the text look's grid
+	}
 
 	// The lines a screen can touch, a part of one at each end, and the line
 	// kept above (window_update): never fewer than a list's rows.
@@ -1028,7 +1103,7 @@ static void panel_apply_shape(panel_t *p, bool grid) {
 			lv_obj_set_style_pad_all(row->button, g.pad, 0);
 			lv_obj_set_style_pad_row(row->button, g.text_gap, 0);
 			lv_obj_set_flex_flow(row->button, LV_FLEX_FLOW_COLUMN);
-			lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+			lv_obj_set_flex_align(row->button, LV_FLEX_ALIGN_START, text ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
 			lv_obj_set_size(row->icon, g.cover, g.cover);
 			lv_obj_set_flex_grow(row->text, 0);
 			lv_obj_set_width(row->text, LV_PCT(100));
@@ -1360,6 +1435,8 @@ static bool panel_shows_artist(const panel_t *p) {
 
 // The line under the title: the badge, the artist, both or neither -- and when
 // neither, the line itself goes, so the title sits in the middle of the row.
+static void caps_to_fit(char *out, size_t cap, const char *text, const lv_font_t *font, int width);
+
 static void row_update_detail(panel_t *p, row_t *row, int index, const char *path) {
 	row_update_quality(p, row, path);
 	row_update_duration(row, path);
@@ -1371,7 +1448,13 @@ static void row_update_detail(panel_t *p, row_t *row, int index, const char *pat
 		artist = NULL;
 	}
 	if (artist) {
-		lv_label_set_text(row->artist, artist);
+		if (p->grid_text) {
+			char caps[160];
+			caps_to_fit(caps, sizeof(caps), artist, &font_ui_16, p->grid_tile_w);
+			lv_label_set_text(row->artist, caps);
+		} else {
+			lv_label_set_text(row->artist, artist);
+		}
 		lv_obj_set_hidden(row->artist, false);
 	} else {
 		lv_obj_set_hidden(row->artist, true);
@@ -2008,6 +2091,29 @@ static void sel_delete_cb(lv_event_t *e) {
 	confirm_show("medialist_delete_tracks_question", message, "delete", delete_confirmed, NULL);
 }
 
+// A name of the text look's grid, in capitals and cut to the width of its
+// tile: a name that fits stands still, where one that does not would be set
+// scrolling, and a screenful of those is a screenful of moving lines.
+static void caps_to_fit(char *out, size_t cap, const char *text, const lv_font_t *font, int width) {
+	gridpage_text_case(out, cap, text, true);
+	size_t len = strlen(out);
+	for (;;) {
+		lv_point_t size;
+		lv_text_get_size(&size, out, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		if (len == 0 || size.x <= width) {
+			break;
+		}
+		len--;
+		while (len > 0 && ((unsigned char)out[len] & 0xC0) == 0x80) {
+			len--; // not in the middle of a character
+		}
+		out[len] = '\0';
+	}
+	while (len > 0 && out[len - 1] == ' ') {
+		out[--len] = '\0';
+	}
+}
+
 static void row_bind(panel_t *p, row_t *row, int index) {
 	if (row->index == index) {
 		return;
@@ -2034,12 +2140,18 @@ static void row_bind(panel_t *p, row_t *row, int index) {
 	}
 
 	lv_obj_set_hidden(row->button, false);
-	lv_obj_set_pos(row->button, p->grid ? (index % p->grid_cols) * (p->grid_tile_w + GRID_GAP) : 0, row_y(p, index));
+	lv_obj_set_pos(row->button, p->grid ? (grid_slot(p, index) % p->grid_cols) * (p->grid_tile_w + GRID_GAP) : 0, row_y(p, index));
 	// An album row is named by its value -- name and key, see library.h -- and
 	// only the name is for reading.
 	char shown[sizeof(((winrow_t *)0)->name)];
 	library_album_title(name, shown, sizeof(shown));
-	lv_label_set_text(row->label, shown);
+	if (p->grid_text) {
+		char caps[sizeof(shown) + 8];
+		caps_to_fit(caps, sizeof(caps), shown, &font_ui_16, p->grid_tile_w);
+		lv_label_set_text(row->label, caps);
+	} else {
+		lv_label_set_text(row->label, shown);
+	}
 	// Decided here and not at construction, because the same panel serves
 	// Artists, Albums and Genres in turn: only the bind knows which list is
 	// loaded right now.
@@ -3221,6 +3333,9 @@ static void screen_unloaded_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
 	reorder_stop(p);
 	selection_stop(p);
+	if (jump_panel == p) {
+		jump_close();
+	}
 	if (p->grid) {
 		// A grid's covers are up to a megabyte, so they do not stay decoded
 		// behind the page that was opened from it, as Cover Flow's do not. The
@@ -3896,6 +4011,7 @@ static void init_styles(void) {
 static void screen_loaded_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
 	if (p) {
+		pivot_sync(p);
 		window_update(p);
 	}
 }
@@ -3923,6 +4039,7 @@ static void row_build(panel_t *p, row_t *row) {
 	lv_obj_add_style(row->button, &theme_style_card, 0);
 	lv_obj_add_style(row->button, &style_row, 0);
 	lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
+	theme_flat_row(row->button);
 	lv_obj_set_hidden(row->button, true);
 	lv_obj_set_event_bubble(row->button, true); // so the player sheet can be dragged in
 	lv_obj_add_event_cb(row->button, row_clicked_cb, LV_EVENT_CLICKED, p);
@@ -4384,7 +4501,7 @@ static void album_places_load(panel_t *p) {
 	}
 	free(disc);
 
-	if (album_head) {
+	if (head_on()) {
 		p->track_no = track;
 	} else {
 		free(track);
@@ -4562,7 +4679,7 @@ static void page_paint(panel_t *p) {
 // the head up at the top of the page, under the status bar only, so the cover
 // stands level with the chevron.
 static void list_place(panel_t *p, bool under_status_bar_only) {
-	int top = under_status_bar_only ? (int)p->cfg->top_bar_height : settingsrow_content_top(p->cfg);
+	int top = under_status_bar_only ? (int)p->cfg->top_bar_height : settingsrow_content_top(p->cfg) + p->pivot_h;
 	lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - top);
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
 }
@@ -4951,7 +5068,7 @@ static void album_extras_build(panel_t *p) {
 	if (!panel_is_album(p)) {
 		return;
 	}
-	if (album_head) {
+	if (head_on()) {
 		head_build(p);
 	}
 	album_places_load(p);
@@ -4965,6 +5082,11 @@ static void album_extras_build(panel_t *p) {
 	for (int i = 0; i < p->pool_cap; i++) {
 		p->rows[i].index = -2;
 	}
+}
+
+static bool head_on(void) {
+	load_view_settings();
+	return album_head || theme_text_menu();
 }
 
 bool medialist_album_head(void) {
@@ -5011,7 +5133,8 @@ static void panels_reshape(bool refit) {
 	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
 		panel_t *p = panels[i];
 		bool grid = panel_wants_grid(p);
-		bool same = p->grid == grid && (!grid || p->grid_cols == grid_columns);
+		bool text = grid && panel_text_grid(p);
+		bool same = p->grid == grid && p->grid_text == text && (!grid || p->grid_cols == (text ? TEXT_GRID_COLUMNS : grid_columns));
 		if (!p->rows[0].button || (same && !(refit && grid))) {
 			continue;
 		}
@@ -5023,6 +5146,9 @@ static void panels_reshape(bool refit) {
 		panel_apply_shape(p, grid);
 		// The artists' rows are read again, with or without a track for a cover.
 		p->window_first = -1;
+		if (!p->grid_text) {
+			p->gap_count = 0;
+		}
 		lv_obj_set_height(p->body, body_height(p));
 		lv_obj_scroll_to_y(p->list, 0, LV_ANIM_OFF);
 		p->saved_scroll = 0;
@@ -5066,6 +5192,475 @@ void medialist_set_grid_columns(int columns) {
 	config_set_int("library", "grid_columns", columns);
 	config_save();
 	panels_reshape(false);
+}
+
+// ---------------------------------------------------------------------------
+// The text look: letters among the records, and the row of lists
+//
+// Both belong to the text look only (theme_text_menu()). The letters are tiles
+// of their own in the grid's flow -- grid_slot() makes the room -- and a tap on
+// one opens the alphabet to jump by. The row under the heading names the lists
+// the Music page offers, the one shown first and in bold: a tap on another, or
+// a swipe along the row, puts that list in this one's place.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *jump_layer;
+
+static void jump_close(void) {
+	if (jump_layer) {
+		lv_obj_delete(jump_layer);
+		jump_layer = NULL;
+	}
+	jump_panel = NULL;
+}
+
+static void letter_text(int bucket, char *out, size_t cap) {
+	snprintf(out, cap, "%s", INDEX_TEXT[bucket]);
+	if (out[0] >= 'A' && out[0] <= 'Z' && out[1] == '\0') {
+		out[0] = (char)(out[0] + 32);
+	}
+}
+
+// The top of the line letter `k` stands on.
+static int letter_y(const panel_t *p, int k) {
+	return ((p->gap_at[k] + k) / p->grid_cols) * (p->grid_tile_h + GRID_GAP);
+}
+
+static void jump_layer_cb(lv_event_t *e) {
+	(void)e;
+	jump_close();
+}
+
+static void jump_pick_cb(lv_event_t *e) {
+	int k = (int)(intptr_t)lv_event_get_user_data(e);
+	panel_t *p = jump_panel;
+	jump_close();
+	if (!p || k < 0 || k >= p->gap_count || !p->grid) {
+		return;
+	}
+	lv_obj_update_layout(p->list);
+	int y = letter_y(p, k);
+	int max_scroll = body_height(p) - lv_obj_get_height(p->list);
+	if (y > max_scroll) {
+		y = max_scroll > 0 ? max_scroll : 0;
+	}
+	lv_obj_scroll_to_y(p->list, y, LV_ANIM_OFF);
+	p->saved_scroll = lv_obj_get_scroll_y(p->list);
+	window_update(p);
+}
+
+// The alphabet over the page: the letters something starts with lit in the
+// accent, the others dim and deaf. Four to a line.
+#define JUMP_COLS 4
+#define JUMP_TILE 70
+#define JUMP_GAP 8
+
+static void jump_open(panel_t *p) {
+	jump_close();
+	if (p->gap_count <= 0) {
+		return;
+	}
+	const theme_palette_t *pal = theme();
+	int sw = p->cfg->screen_width;
+	int sh = p->cfg->screen_height;
+	jump_panel = p;
+	jump_layer = lv_obj_create(lv_layer_top());
+	lv_obj_remove_style_all(jump_layer);
+	lv_obj_set_size(jump_layer, sw, sh);
+	lv_obj_set_pos(jump_layer, 0, 0);
+	lv_obj_set_style_bg_color(jump_layer, pal->screen_bg, 0);
+	lv_obj_set_style_bg_opa(jump_layer, LV_OPA_90, 0);
+	lv_obj_set_scrollable(jump_layer, false);
+	lv_obj_set_clickable(jump_layer, true);
+	lv_obj_add_event_cb(jump_layer, jump_layer_cb, LV_EVENT_CLICKED, NULL);
+
+	int lines = (INDEX_BUCKETS + JUMP_COLS - 1) / JUMP_COLS;
+	int x0 = (sw - (JUMP_COLS * JUMP_TILE + (JUMP_COLS - 1) * JUMP_GAP)) / 2;
+	int y0 = (sh - (lines * JUMP_TILE + (lines - 1) * JUMP_GAP)) / 2;
+	for (int b = 0; b < INDEX_BUCKETS; b++) {
+		int k = -1;
+		for (int i = 0; i < p->gap_count; i++) {
+			if (p->gap_bucket[i] == b) {
+				k = i;
+			}
+		}
+		lv_obj_t *tile = lv_obj_create(jump_layer);
+		lv_obj_remove_style_all(tile);
+		lv_obj_set_size(tile, JUMP_TILE, JUMP_TILE);
+		lv_obj_set_pos(tile, x0 + (b % JUMP_COLS) * (JUMP_TILE + JUMP_GAP), y0 + (b / JUMP_COLS) * (JUMP_TILE + JUMP_GAP));
+		lv_obj_set_scrollable(tile, false);
+		lv_obj_set_style_bg_color(tile, k >= 0 ? pal->accent : lv_color_mix(pal->text_primary, pal->screen_bg, 30), 0);
+		lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+		if (k >= 0) {
+			lv_obj_set_clickable(tile, true);
+			lv_obj_set_style_bg_color(tile, lv_color_mix(pal->accent, lv_color_white(), 190), LV_STATE_PRESSED);
+			lv_obj_add_event_cb(tile, jump_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+		} else {
+			lv_obj_set_clickable(tile, false);
+		}
+		lv_obj_t *label = lv_label_create(tile);
+		char text[8];
+		letter_text(b, text, sizeof(text));
+		lv_label_set_text(label, text);
+		lv_obj_set_style_text_font(label, &font_ui_32, 0);
+		lv_obj_set_style_text_color(label, k >= 0 ? lv_color_white() : pal->text_secondary, 0);
+		lv_obj_set_style_text_opa(label, k >= 0 ? LV_OPA_COVER : LV_OPA_50, 0);
+		lv_obj_align(label, LV_ALIGN_BOTTOM_LEFT, 8, -2);
+	}
+}
+
+static void letter_tile_cb(lv_event_t *e) {
+	panel_t *p = lv_event_get_user_data(e);
+	if (player_sheet_drag_active() || switcher_back_drag_active() || !p || p->selecting) {
+		return;
+	}
+	jump_open(p);
+}
+
+// Puts the letter tiles where their slots are, in the colours of the theme now
+// on. Tiles past the letters in use are kept, hidden, for the next list.
+static void letters_place(panel_t *p) {
+	const theme_palette_t *pal = theme();
+	for (int k = 0; k < INDEX_BUCKETS; k++) {
+		lv_obj_t *tile = p->gap_tiles[k];
+		if (k >= p->gap_count || !p->grid) {
+			if (tile) {
+				lv_obj_set_hidden(tile, true);
+			}
+			continue;
+		}
+		if (!tile) {
+			tile = lv_obj_create(p->body);
+			lv_obj_remove_style_all(tile);
+			lv_obj_set_scrollable(tile, false);
+			lv_obj_set_clickable(tile, true);
+			lv_obj_set_event_bubble(tile, true);
+			lv_obj_set_style_border_width(tile, 2, 0);
+			lv_obj_set_style_border_opa(tile, LV_OPA_COVER, 0);
+			lv_obj_add_event_cb(tile, letter_tile_cb, LV_EVENT_CLICKED, p);
+			lv_obj_t *label = lv_label_create(tile);
+			lv_obj_set_style_text_font(label, &font_ui_32, 0);
+			lv_obj_align(label, LV_ALIGN_BOTTOM_RIGHT, -8, -2);
+			p->gap_tiles[k] = tile;
+		}
+		int slot = p->gap_at[k] + k;
+		lv_obj_set_size(tile, p->grid_cover, p->grid_cover);
+		lv_obj_set_pos(tile, (slot % p->grid_cols) * (p->grid_tile_w + GRID_GAP), (slot / p->grid_cols) * (p->grid_tile_h + GRID_GAP));
+		lv_obj_set_style_border_color(tile, lv_color_mix(pal->text_primary, pal->screen_bg, 110), 0);
+		lv_obj_set_style_border_color(tile, pal->text_primary, LV_STATE_PRESSED);
+		lv_obj_t *label = lv_obj_get_child(tile, 0);
+		char text[8];
+		letter_text(p->gap_bucket[k], text, sizeof(text));
+		lv_label_set_text(label, text);
+		lv_obj_set_style_text_color(label, pal->text_primary, 0);
+		lv_obj_set_hidden(tile, false);
+	}
+}
+
+// Works out which letters this list has and where, once its rows are counted
+// and its order known (after index_rebuild()). No letters on a list in another
+// order than by name, on a short one, or outside the text look's grid.
+static void letters_rebuild(panel_t *p) {
+	p->gap_count = 0;
+	int counts[LIBRARY_INDEX_BUCKETS];
+	if (p->grid && p->grid_text && p->index_wanted && !p->from_paths && p->ix && p->count >= LETTER_MIN_ROWS &&
+		library_index_buckets(p->ix, counts)) {
+		int first[INDEX_BUCKETS];
+		int seen = 0;
+		for (int bucket = 0; bucket < INDEX_BUCKETS; bucket++) {
+			first[bucket] = -1;
+			if (counts[bucket] > 0) {
+				first[bucket] = p->index_desc ? p->count - seen - counts[bucket] : seen;
+				seen += counts[bucket];
+			}
+		}
+		if (seen == p->count) {
+			for (int slot = 0; slot < INDEX_BUCKETS; slot++) {
+				int bucket = p->index_desc ? INDEX_BUCKETS - 1 - slot : slot;
+				if (first[bucket] >= 0) {
+					p->gap_at[p->gap_count] = first[bucket];
+					p->gap_bucket[p->gap_count] = bucket;
+					p->gap_count++;
+				}
+			}
+		}
+	}
+	letters_place(p);
+}
+
+// --- the row of lists ---
+
+#define PIVOT_HEIGHT 46
+#define PIVOT_ROOM 44	// what the list gives up to it
+#define PIVOT_FONT_PX 30
+#define PIVOT_GAP 14
+#define PIVOT_SWIPE_PX 28
+
+static lv_font_t *pivot_bold;
+static lv_font_t *pivot_light;
+static char pivot_face[96];
+static bool pivot_hooked;
+
+static const struct {
+	music_tile_t tile;
+	library_list_t kind;
+} PIVOT_LISTS[] = {
+	{MUSIC_TILE_ALL, LIBRARY_LIST_TRACKS},
+	{MUSIC_TILE_ALBUMS, LIBRARY_LIST_ALBUMS},
+	{MUSIC_TILE_ARTISTS, LIBRARY_LIST_ARTISTS},
+	{MUSIC_TILE_ALBUM_ARTISTS, LIBRARY_LIST_ALBUM_ARTISTS},
+	{MUSIC_TILE_GENRES, LIBRARY_LIST_GENRES},
+	{MUSIC_TILE_YEARS, LIBRARY_LIST_YEARS},
+	{MUSIC_TILE_FAVOURITES, LIBRARY_LIST_FAVOURITES},
+	{MUSIC_TILE_MOST_PLAYED, LIBRARY_LIST_MOST_PLAYED},
+};
+
+// The lists of the row, in the order the Music page has its tiles: only those
+// that are lists of this file (not the playlists, not the file browser).
+static int pivot_lists(music_tile_t *tiles, library_list_t *kinds) {
+	int n = 0;
+	int in_use = music_tiles_in_use_count();
+	for (int i = 0; i < in_use; i++) {
+		music_tile_t tile = music_tiles_in_use_at(i);
+		for (size_t j = 0; j < sizeof(PIVOT_LISTS) / sizeof(PIVOT_LISTS[0]); j++) {
+			if (PIVOT_LISTS[j].tile == tile) {
+				tiles[n] = tile;
+				kinds[n] = PIVOT_LISTS[j].kind;
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+static int pivot_position(const panel_t *p, const library_list_t *kinds, int n) {
+	for (int i = 0; i < n; i++) {
+		if (kinds[i] == p->kind) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static bool pivot_wanted(const panel_t *p) {
+	if (!theme_text_menu() || p->from_paths || p->filter != LIBRARY_FILTER_NONE || p == &panel_artist_albums ||
+		!p->signature[0]) {
+		return false;
+	}
+	music_tile_t tiles[MUSIC_TILE_COUNT];
+	library_list_t kinds[MUSIC_TILE_COUNT];
+	int n = pivot_lists(tiles, kinds);
+	return n > 1 && pivot_position(p, kinds, n) >= 0;
+}
+
+static void pivot_x_cb(void *obj, int32_t v) { lv_obj_set_style_translate_x(obj, v, 0); }
+
+static void pivot_go(panel_t *from, int position, int dir) {
+	music_tile_t tiles[MUSIC_TILE_COUNT];
+	library_list_t kinds[MUSIC_TILE_COUNT];
+	int n = pivot_lists(tiles, kinds);
+	if (n < 2 || from->selecting || from->reordering) {
+		return;
+	}
+	position = ((position % n) + n) % n;
+	if (kinds[position] == from->kind) {
+		return;
+	}
+	library_list_t kind = kinds[position];
+	bool tracks_like = kind == LIBRARY_LIST_TRACKS || kind == LIBRARY_LIST_FAVOURITES || kind == LIBRARY_LIST_MOST_PLAYED;
+	panel_t *to = tracks_like ? &panel_tracks : &panel_names;
+	// One list in another's place: not a step deeper, and nothing to step
+	// back through on the panel it lands on.
+	to->back_count = 0;
+	open_replacing = true;
+	medialist_open(tr(music_tile_tag(tiles[position])), kind, LIBRARY_FILTER_NONE, NULL);
+	open_replacing = false;
+
+	if (!motion_enabled() || lv_screen_active() != to->screen) {
+		return;
+	}
+	// The new list and its name glide in from the side the row turned from.
+	lv_obj_t *const moved[] = {to->list, to->pivot};
+	const int32_t from_x[] = {dir >= 0 ? 56 : -56, dir >= 0 ? 90 : -90};
+	const uint32_t ms[] = {300, 380};
+	for (int i = 0; i < 2; i++) {
+		if (!moved[i]) {
+			continue;
+		}
+		lv_anim_t a;
+		lv_anim_init(&a);
+		lv_anim_set_var(&a, moved[i]);
+		lv_anim_set_exec_cb(&a, pivot_x_cb);
+		lv_anim_set_values(&a, from_x[i], 0);
+		lv_anim_set_duration(&a, ms[i]);
+		lv_anim_set_path_cb(&a, motion_path_decel);
+		lv_anim_start(&a);
+	}
+}
+
+static lv_point_t pivot_press;
+
+static void pivot_event_cb(lv_event_t *e) {
+	panel_t *p = lv_event_get_user_data(e);
+	lv_indev_t *indev = lv_indev_active();
+	if (!p || !indev) {
+		return;
+	}
+	lv_point_t at;
+	lv_indev_get_point(indev, &at);
+	if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+		pivot_press = at;
+		return;
+	}
+	music_tile_t tiles[MUSIC_TILE_COUNT];
+	library_list_t kinds[MUSIC_TILE_COUNT];
+	int n = pivot_lists(tiles, kinds);
+	int here = pivot_position(p, kinds, n);
+	if (here < 0) {
+		return;
+	}
+	int dx = at.x - pivot_press.x;
+	if (dx <= -PIVOT_SWIPE_PX) {
+		pivot_go(p, here + 1, 1);
+		return;
+	}
+	if (dx >= PIVOT_SWIPE_PX) {
+		pivot_go(p, here - 1, -1);
+		return;
+	}
+	// A tap: the name under the finger. The names stand in the row's order
+	// from the list shown, so the i-th label is i lists on.
+	uint32_t count = lv_obj_get_child_count(p->pivot);
+	for (uint32_t i = 1; i < count; i++) {
+		lv_area_t area;
+		lv_obj_get_coords(lv_obj_get_child(p->pivot, (int32_t)i), &area);
+		if (at.x >= area.x1 - PIVOT_GAP / 2 && at.x <= area.x2 + PIVOT_GAP / 2) {
+			pivot_go(p, here + (int)i, 1);
+			return;
+		}
+	}
+}
+
+static void pivot_empty(panel_t *p) {
+	if (p->pivot) {
+		lv_obj_clean(p->pivot);
+	}
+}
+
+static void pivot_fonts_changed(void) {
+	// Nothing may still be drawn with the faces about to be closed.
+	pivot_empty(&panel_names);
+	pivot_empty(&panel_tracks);
+	fonts_preview_close(pivot_bold);
+	fonts_preview_close(pivot_light);
+	pivot_bold = pivot_light = NULL;
+	pivot_face[0] = '\0';
+	pivot_sync(&panel_names);
+	pivot_sync(&panel_tracks);
+}
+
+static void pivot_fonts(void) {
+	const char *name = fonts_get_custom();
+	if (pivot_bold && strcmp(name, pivot_face) != 0) {
+		pivot_fonts_changed();
+	}
+	if (!pivot_bold) {
+		snprintf(pivot_face, sizeof(pivot_face), "%s", name);
+		pivot_bold = fonts_preview_open_bold(name, PIVOT_FONT_PX);
+		pivot_light = fonts_preview_open(name, PIVOT_FONT_PX);
+	}
+	if (!pivot_hooked) {
+		pivot_hooked = true;
+		fonts_register_change(pivot_fonts_changed);
+	}
+}
+
+// Makes the row say what the panel shows now, or takes it away where the list
+// is not one of the Music page's own (or outside the text look). The page
+// heading follows: over the row it names the Music page, not the one list.
+static void pivot_sync(panel_t *p) {
+	if (!p->title_label || p == &panel_artist_albums) {
+		return;
+	}
+	bool want = pivot_wanted(p);
+	int room = want ? PIVOT_ROOM : 0;
+	bool changed = p->pivot_h != room;
+	if (changed) {
+		p->pivot_h = room;
+		list_place(p, false);
+	}
+	// The heading is the row's to set only while the row is there, and to give
+	// back once when it goes: an album under its head keeps its own empty.
+	if (want) {
+		if (strcmp(lv_label_get_text(p->title_label), tr("music")) != 0) {
+			lv_label_set_text(p->title_label, tr("music"));
+		}
+	} else if (changed) {
+		lv_label_set_text(p->title_label, p->title);
+	}
+	if (!want) {
+		if (p->pivot) {
+			lv_obj_set_hidden(p->pivot, true);
+		}
+		return;
+	}
+	pivot_fonts();
+	int left = (int)p->cfg->padding + 8;
+	if (!p->pivot) {
+		p->pivot = lv_obj_create(p->screen);
+		lv_obj_remove_style_all(p->pivot);
+		lv_obj_set_scrollable(p->pivot, false);
+		lv_obj_set_clickable(p->pivot, true);
+		lv_obj_add_event_cb(p->pivot, pivot_event_cb, LV_EVENT_PRESSED, p);
+		lv_obj_add_event_cb(p->pivot, pivot_event_cb, LV_EVENT_RELEASED, p);
+	}
+	lv_obj_set_size(p->pivot, p->cfg->screen_width - left, PIVOT_HEIGHT);
+	lv_obj_set_pos(p->pivot, left, settingsrow_content_top(p->cfg) - 6);
+	lv_obj_set_hidden(p->pivot, false);
+	lv_obj_clean(p->pivot);
+
+	music_tile_t tiles[MUSIC_TILE_COUNT];
+	library_list_t kinds[MUSIC_TILE_COUNT];
+	int n = pivot_lists(tiles, kinds);
+	int here = pivot_position(p, kinds, n);
+	const theme_palette_t *pal = theme();
+	int x = 0;
+	int width = p->cfg->screen_width - left;
+	for (int i = 0; i < n && x < width; i++) {
+		int at = (here + i) % n;
+		char caps[96];
+		gridpage_text_case(caps, sizeof(caps), tr(music_tile_tag(tiles[at])), true);
+		lv_obj_t *label = lv_label_create(p->pivot);
+		lv_label_set_text(label, caps);
+		const lv_font_t *font = i == 0 ? pivot_bold : pivot_light;
+		lv_obj_set_style_text_font(label, font ? font : &font_ui_32, 0);
+		lv_obj_set_style_text_color(label, pal->text_primary, 0);
+		lv_obj_set_style_text_opa(label, i == 0 ? LV_OPA_COVER : LV_OPA_40, 0);
+		lv_obj_set_clickable(label, false);
+		lv_obj_update_layout(label);
+		lv_obj_set_pos(label, x, (PIVOT_HEIGHT - lv_obj_get_height(label)) / 2);
+		x += lv_obj_get_width(label) + PIVOT_GAP;
+	}
+}
+
+// The look changed (theme, skin, the text look's switch): a list left open
+// behind the settings takes the new shape, its letters and its row.
+static void text_look_refresh(void) {
+	jump_close();
+	panels_reshape(false);
+	panel_t *const panels[] = {&panel_names, &panel_tracks, &panel_artist_albums};
+	for (size_t i = 0; i < sizeof(panels) / sizeof(panels[0]); i++) {
+		panel_t *p = panels[i];
+		if (!p->rows[0].button) {
+			continue;
+		}
+		letters_rebuild(p);
+		lv_obj_set_height(p->body, body_height(p));
+		pivot_sync(p);
+		if (lv_screen_active() == p->screen) {
+			window_update(p);
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -5284,6 +5879,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	snprintf(p->signature, sizeof(p->signature), "%s", signature);
 
 	lv_label_set_text(p->title_label, p->title);
+	pivot_sync(p);
 
 	// Which of the corner buttons this list has a use for.
 	//
@@ -5312,7 +5908,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 
 	// One album under the head: the head's own buttons are the circle-play
 	// menu's choices, so the corner does not offer them a second time.
-	if (album_head && kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM) {
+	if (head_on() && kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM) {
 		want_play = false;
 	}
 
@@ -5415,6 +6011,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 								   (kind == LIBRARY_LIST_ALBUMS && !artist_albums) || kind == LIBRARY_LIST_ARTISTS ||
 								   kind == LIBRARY_LIST_ALBUM_ARTISTS || kind == LIBRARY_LIST_GENRES);
 	index_rebuild(p, p->index_wanted, sortable && sort_is_desc(kind));
+	letters_rebuild(p);
+	lv_obj_set_height(p->body, body_height(p));
 
 	// The list's real height before anything is worked out from it. Until its
 	// screen has been shown once nothing has laid it out, and the height LVGL
@@ -5474,7 +6072,9 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 
 	// No album head and no disc headings on a list handed in.
 	album_extras_clear(p);
-	lv_label_set_text(p->title_label, title ? title : "");
+	snprintf(p->title, sizeof(p->title), "%s", title ? title : "");
+	lv_label_set_text(p->title_label, p->title);
+	pivot_sync(p);
 
 	// A list handed in as paths has an order of its own -- the one whoever
 	// built it put it in -- so the buttons that reorder the list stay away.
@@ -5521,6 +6121,7 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	// No A-Z strip on a playlist: its order is the one the user put it in.
 	p->index_wanted = false;
 	index_rebuild(p, false, false);
+	letters_rebuild(p);
 
 	lv_obj_scroll_to_y(p->list, 0, LV_ANIM_OFF);
 	p->saved_scroll = 0;
@@ -5591,6 +6192,7 @@ void medialist_init(gui_config_t *cfg) {
 	power_pause_in_standby(index_timer);
 	theme_register_refresh(index_theme_refresh);
 	theme_register_refresh(head_theme_refresh);
+	theme_register_refresh(text_look_refresh);
 	fonts_register_change(grid_fonts_changed);
 }
 
