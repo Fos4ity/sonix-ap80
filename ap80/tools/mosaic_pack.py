@@ -100,6 +100,8 @@ GLYPHS = {
     "now-playing": "music_note_2", "usb-audio-out": "speaker_usb", "wifi": "wifi_1",
     "wifi-off": "wifi_off", "control-center-line": "line_horizontal_1", "chapter": "book_number",
     "sleep-timer-music": "sleep", "sleep-timer-audiobook": "sleep", "sleep-timer-podcast": "sleep",
+    # Only the text look's player draws these (no built-in icon has the name).
+    "arrow-left": "arrow_left", "mic": "mic", "heart-filled": "heart:filled",
 }
 
 TILE_PX, GLYPH_PX = 160, 96
@@ -139,7 +141,8 @@ def main():
         tile(glyph, colour).save(os.path.join(OUT, "tiles", name + ".png"), optimize=True)
         n += 1
     for name, glyph in GLYPHS.items():
-        render(fluent_svg(glyph), GLYPH_PX).save(os.path.join(OUT, name + ".png"), optimize=True)
+        glyph, _, weight = glyph.partition(":")
+        render(fluent_svg(glyph, weight or "regular"), GLYPH_PX).save(os.path.join(OUT, name + ".png"), optimize=True)
         n += 1
     with open(os.path.join(OUT, "LICENSE.txt"), "w") as f:
         f.write(

@@ -95,4 +95,19 @@ void gridpage_show_empty(lv_obj_t *grid, lv_obj_t *panel, bool empty);
 // again between its tiles and the scan panel).
 void gridpage_show_no_card(lv_obj_t *grid, lv_obj_t *panel, void (*card_back)(void));
 
+// The words of the text page on `screen` arriving one after another, as on the
+// first page: for a page that comes back into view without a step in the
+// history (the player put away over it). False when it is not a text page.
+bool gridpage_text_reveal(lv_obj_t *screen);
+
+// A word of the text menu has just been touched and the page it opens is not a
+// text page: `head` is that page's large heading, which the word grows into
+// (`opa` is how faint the heading is drawn, of 255). Does nothing when no word
+// is waiting.
+void gridpage_text_fly_to(lv_obj_t *head, int opa);
+
+// `src` in capitals or in small letters (UTF-8, the Latin, Greek and Cyrillic
+// letters), as the text look writes its words.
+void gridpage_text_case(char *dst, size_t cap, const char *src, bool upper);
+
 #endif /* GRIDPAGE_H */

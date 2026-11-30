@@ -490,6 +490,26 @@ lv_font_t *fonts_preview_open(const char *name, int size) {
 	return f;
 }
 
+lv_font_t *fonts_preview_open_bold(const char *name, int size) {
+	char regular[600], bold[600];
+	const char *file = NULL;
+	if (name && name[0]) {
+		if (resolve_custom_into(name, regular, bold, sizeof(regular))) {
+			file = bold[0] ? bold : regular;
+		}
+	} else {
+		file = first_present(FONT_BOLD_FILES);
+		if (!file) {
+			file = first_present(FONT_DEFAULT_FILES);
+		}
+	}
+	lv_font_t *f = file ? open_face(file, size) : NULL;
+	if (f) {
+		f->fallback = &font_ui_24_bold;
+	}
+	return f;
+}
+
 void fonts_preview_close(lv_font_t *font) {
 	if (font) {
 		lv_freetype_font_delete(font);

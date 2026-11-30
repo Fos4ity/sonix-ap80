@@ -219,6 +219,15 @@ void settingsrow_big_heading(lv_obj_t *screen, int dir) {
 	}
 }
 
+lv_obj_t *settingsrow_big_heading_of(lv_obj_t *screen) {
+	for (int i = 0; i < title_count; i++) {
+		if (titles[i] && lv_obj_get_parent(titles[i]) == screen) {
+			return heads[i];
+		}
+	}
+	return NULL;
+}
+
 lv_obj_t *settingsrow_title_of(lv_obj_t *screen) {
 	for (int i = 0; i < title_count; i++) {
 		if (titles[i] && lv_obj_get_parent(titles[i]) == screen) {

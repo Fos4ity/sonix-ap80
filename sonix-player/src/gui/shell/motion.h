@@ -48,4 +48,16 @@ void motion_page_settle(lv_obj_t *screen);
 // would come to rest.
 int32_t motion_path_settle(const lv_anim_t *a);
 
+// The eases of the text look (Mosaic's text menu and its player): things that
+// arrive decelerate hard (decel, exp_out, pow_out, cubic_out, quad_out), things
+// that leave gather speed (pow_in, quad_in), and a fade may take the S curve.
+int32_t motion_path_decel(const lv_anim_t *a);
+int32_t motion_path_exp_out(const lv_anim_t *a);
+int32_t motion_path_pow_out(const lv_anim_t *a);
+int32_t motion_path_pow_in(const lv_anim_t *a);
+int32_t motion_path_cubic_out(const lv_anim_t *a);
+int32_t motion_path_quad_out(const lv_anim_t *a);
+int32_t motion_path_quad_in(const lv_anim_t *a);
+int32_t motion_path_smooth(const lv_anim_t *a);
+
 #endif /* MOTION_H */
