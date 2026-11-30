@@ -73,6 +73,13 @@ static void apply_tile_icon_mode(lv_obj_t *icon) {
 static void refresh_grid_icons(void);
 static void shape_tile(lv_obj_t *tile);
 static void shape_grid(lv_obj_t *grid);
+// The two children add_tile() puts on every tile, in the order it makes them.
+#define TILE_ICON_CHILD 0
+#define TILE_LABEL_CHILD 1
+// The text menu's two lines, made by add_tile() and hidden outside it.
+#define TILE_WORD_CHILD 2
+#define TILE_SUB_CHILD 3
+
 static void text_tile_words(lv_obj_t *tile);
 
 // The tiles' pixels have changed under them (another icon pack): every tile
@@ -111,14 +118,23 @@ static void refresh_grid_icons(void) {
 			}
 		}
 	}
+	if (!theme_text_menu()) {
+		return;
+	}
+	// A line's small print names the tiles of the page behind it, which may
+	// have been shaped after the line was: once more, now that all are.
+	for (int g = 0; g < tracked_grid_count; g++) {
+		lv_obj_t *grid = tracked_grids[g];
+		uint32_t cnt = grid ? lv_obj_get_child_count(grid) : 0;
+		for (uint32_t i = 0; i < cnt; i++) {
+			lv_obj_t *tile = lv_obj_get_child(grid, (int32_t)i);
+			if (tile && lv_obj_get_child_count(tile) > TILE_SUB_CHILD) {
+				text_tile_words(tile);
+			}
+		}
+	}
 }
 
-// The two children add_tile() puts on every tile, in the order it makes them.
-#define TILE_ICON_CHILD 0
-#define TILE_LABEL_CHILD 1
-// The text menu's two lines, made by add_tile() and hidden outside it.
-#define TILE_WORD_CHILD 2
-#define TILE_SUB_CHILD 3
 
 // Set from the moment a tile is picked up until the release that puts it down
 // has unwound: that release is followed by a CLICKED like any other.
@@ -1293,6 +1309,9 @@ static void shape_tile(lv_obj_t *tile) {
 		lv_label_set_long_mode(sub, LV_LABEL_LONG_CLIP);
 		lv_obj_set_size(sub, lv_pct(100), lv_font_get_line_height(&font_ui_14));
 		lv_obj_set_style_pad_left(sub, 4, 0);
+		// The caption is where the word comes from: hidden, it must not go
+		// on being cut to a tile's width, dots and all.
+		lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
 		text_tile_words(tile);
 		return;
 	}
