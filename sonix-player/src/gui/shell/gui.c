@@ -23,7 +23,6 @@
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/corners.h"
-#include "src/gui/shell/dimmer.h"
 #include "src/gui/settings/bootlogopage.h"
 #include "src/gui/settings/wallpaperpage.h"
 #include "src/gui/settings/kblayoutpage.h"
@@ -691,8 +690,6 @@ void gui_init(gui_config_t *cfg) {
 
 	// The rounded screen corners, if they are on: above everything, including
 	// the screensaver, which is why they live on the system layer.
-	// The extra-dim veil first, so the corners land above it.
-	dimmer_init(cfg); labels_settle();
 	corners_init(cfg); labels_settle();
 
 	main_menu_init(cfg); labels_settle();

@@ -5,7 +5,6 @@
 
 #include "src/gui/wireless/airplay.h"
 #include "src/gui/bluetooth/btsettings.h"
-#include "src/gui/shell/dimmer.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
@@ -78,6 +77,8 @@ static int CIRCLE_BUTTON_GAP = 14;
 #define CARD_ROW_GAP 12 // between the blocks inside the controls card
 #define HANDLE_ROOM 24	// added under the slider when the card has a handle
 #define BRIGHT_ROW_H 58
+// The dimmest backlight level on the slider: 0 would put the backlight out.
+#define BRIGHTNESS_FLOOR 1
 
 // The sheet's own padding. The cards are aligned inside the content area, so
 // every y below is measured from there and not from the top of the screen;
@@ -88,13 +89,6 @@ static int CIRCLE_BUTTON_GAP = 14;
 static lv_obj_t *veil;	// dims the page still showing while the sheet is part-way in
 static lv_obj_t *panel; // the full-screen sheet, parked above the top edge
 static lv_obj_t *brightness_slider;
-
-// The backlight's top level; the slider adds the extra dim below its lowest
-// (see dimmer.h).
-static long brightness_max_level(void) {
-	long max = power_get_max_brightness();
-	return max > 0 ? max : 100;
-}
 static lv_obj_t *mseb_btn, *eq_btn;
 static lv_obj_t *wifi_btn, *bt_btn;
 static lv_obj_t *fade_btn, *gain_btn;
@@ -626,11 +620,16 @@ static void expand_handle_clicked_cb(lv_event_t *e) {
 // Everything the sheet has to freshen before it becomes visible, whether it is
 // being animated in or dragged in a pixel at a time.
 static void panel_prepare(void) {
-	long max = brightness_max_level();
-	int32_t lo, hi;
-	dimmer_slider_range(max, &lo, &hi);
-	lv_slider_set_range(brightness_slider, lo, hi);
-	lv_slider_set_value(brightness_slider, dimmer_slider_position(max), LV_ANIM_OFF);
+	long max = power_get_max_brightness();
+	if (max <= 0) {
+		max = 100;
+	}
+	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, (int32_t)max);
+	long value = power_get_brightness();
+	if (value < BRIGHTNESS_FLOOR) {
+		value = max;
+	}
+	lv_slider_set_value(brightness_slider, (int32_t)value, LV_ANIM_OFF);
 	lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
 	// The sheet is built once at startup, so the knob outline has to be reapplied
 	// for whichever theme is live now; otherwise it keeps the ring (or lack of
@@ -839,12 +838,13 @@ static void panel_drag_cb(lv_event_t *e) {
 
 static void brightness_changed_cb(lv_event_t *e) {
 	(void)e;
-	dimmer_slider_apply(lv_slider_get_value(brightness_slider), brightness_max_level());
+	power_set_brightness(lv_slider_get_value(brightness_slider));
 }
 
 static void brightness_released_cb(lv_event_t *e) {
 	(void)e;
-	dimmer_slider_save(lv_slider_get_value(brightness_slider), brightness_max_level());
+	config_set_int("screen", "brightness", (int)lv_slider_get_value(brightness_slider));
+	config_save();
 }
 
 static void play_cb(lv_event_t *e) {
@@ -2301,7 +2301,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	brightness_slider = lv_slider_create(bright_row);
 	lv_obj_set_height(brightness_slider, 14);
 	lv_obj_set_flex_grow(brightness_slider, 1);
-	lv_slider_set_range(brightness_slider, 0, 132);
+	lv_slider_set_range(brightness_slider, BRIGHTNESS_FLOOR, 100);
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(brightness_slider, LV_OPA_40, LV_PART_MAIN);
