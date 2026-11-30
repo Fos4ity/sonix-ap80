@@ -323,6 +323,10 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	// Mosaic: its pages as large words and plain lines instead of tiles and cards.
 	{"Textov\xC3\xBD vzhled", "Text look", "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet.",
 	 "Words instead of tiles, lines without cards.", theme_flat_tiles, theme_text_menu_wanted, theme_set_text_menu},
+	// Nothing: the player as a record under the sleeve that turns while it plays.
+	{"Gramofon", "Turntable player", "Deska pod obalem se to\xC4\x8D\xC3\xAD, kdy\xC5\xBE hraje.",
+	 "A record under the sleeve that spins while it plays.", theme_nothing_dressed, theme_turntable_wanted,
+	 theme_set_turntable},
 };
 #define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
 

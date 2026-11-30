@@ -964,6 +964,34 @@ void theme_set_text_menu(bool on) {
 	theme_look_changed();
 }
 
+// The Nothing skin's turntable player: the sleeve over an outlined record
+// that turns while the music plays. A choice of its own ([ui] nothing_turntable),
+// offered while the Nothing skin (or Nothing Light) is worn whole.
+static int turntable = -1;
+
+bool theme_nothing_dressed(void) {
+	return theme_skin_dressed() && strncmp(skins[skin_index].name, "Nothing", 7) == 0;
+}
+
+bool theme_turntable_wanted(void) {
+	if (turntable < 0) {
+		turntable = config_get_bool("ui", "nothing_turntable", false) ? 1 : 0;
+	}
+	return turntable == 1;
+}
+
+bool theme_turntable(void) { return theme_nothing_dressed() && theme_turntable_wanted() && !theme_text_menu(); }
+
+void theme_set_turntable(bool on) {
+	if (theme_turntable_wanted() == on) {
+		return;
+	}
+	turntable = on ? 1 : 0;
+	config_set_bool("ui", "nothing_turntable", on);
+	config_save();
+	theme_look_changed();
+}
+
 void theme_flat_row(lv_obj_t *row) {
 	if (!row) {
 		return;

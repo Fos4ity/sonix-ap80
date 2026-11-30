@@ -1,0 +1,702 @@
+// The Nothing skin's turntable player. Part of player.c (included from it).
+//
+// With the Nothing skin worn whole and its "Turntable player" switch on
+// ([ui] nothing_turntable, theme_turntable()), the player is a black page: the
+// sleeve in a thin white frame, an outlined record that peeks out from under
+// it and turns while the music plays, the title in dot letters and the artist
+// in red under it, a red bar with its two clocks, and one row of buttons with
+// play/pause as a grey pill in the middle.
+//
+// Like the text look's page (textplayer.inc) it is one more face of the same
+// player: drawn over the usual one inside the sheet, told what to show from
+// the places the usual one is told, pressing the usual one's buttons. Laid out
+// and drawn here, with the skin's own icons and fonts; no picture of anyone
+// else's.
+//
+// What it costs on the AP80: the record is a circle border and the hub
+// another; only the groove mark turns, a line drawn in the record's draw
+// event. Its angle comes from where the song is (33 1/3 turns a minute), so it
+// moves on the player's own progress tick (60 ms) and stops with the music,
+// and every step repaints only the box around the mark's old and new places.
+
+#define NTP_RPM_DEG_PER_S 200.0 // 33 1/3 turns a minute
+
+enum { NG_BACK, NG_MORE, NG_SHUFFLE, NG_PREV, NG_PLAY, NG_PAUSE, NG_NEXT, NG_REPEAT, NG_REPEAT1, NG_NOTE, NG_COUNT };
+
+static const struct {
+	const char *file, *instead;
+	int px;
+} NTP_GLYPHS[NG_COUNT] = {
+	[NG_BACK] = {"arrow-left", "chevron-left", 26},
+	[NG_MORE] = {"ellipsis-vertical", NULL, 26},
+	[NG_SHUFFLE] = {"shuffle", NULL, 26},
+	[NG_PREV] = {"skip-back", NULL, 26},
+	[NG_PLAY] = {"play", NULL, 26},
+	[NG_PAUSE] = {"pause", NULL, 26},
+	[NG_NEXT] = {"skip-forward", NULL, 26},
+	[NG_REPEAT] = {"repeat", NULL, 26},
+	[NG_REPEAT1] = {"repeat-1", "repeat", 26},
+	[NG_NOTE] = {"music-note", NULL, 64},
+};
+
+static lv_obj_t *ntp_root;
+static lv_obj_t *ntp_album, *ntp_title, *ntp_artist, *ntp_elapsed, *ntp_total;
+static lv_obj_t *ntp_art_box, *ntp_art, *ntp_art_note;
+static lv_obj_t *ntp_disc, *ntp_hub;
+static lv_obj_t *ntp_track, *ntp_fill, *ntp_knob, *ntp_seek;
+static lv_obj_t *ntp_shuffle, *ntp_repeat, *ntp_pill;
+static lv_image_dsc_t *ntp_glyphs[NG_COUNT];
+static lv_font_t *ntp_f_title, *ntp_f_small, *ntp_f_top;
+static cover_image_t ntp_art_pic;
+static bool ntp_seeking;
+static bool ntp_hid_chevron;
+static int ntp_scale = 360;
+static int ntp_bar_w;
+static int ntp_knob_d;
+static int ntp_angle = -1; // the groove mark's angle in degrees, as drawn
+static int ntp_r_in, ntp_r_out;
+
+static bool ntp_czech(void) {
+	const char *l = lang_current();
+	return l && strncmp(l, "\xC4\x8C" "e", 3) == 0; // "Čeština"
+}
+
+static int N(int v) { return v * ntp_scale / 360; }
+
+// The artist's red: the skin's accent lifted a little towards white, so that
+// the small letters read on black.
+static lv_color_t ntp_red_soft(void) { return lv_color_mix(lv_color_white(), theme()->accent, 60); }
+
+// --- The record ----------------------------------------------------------------
+
+// The mark's two ends at `deg` (0 = straight down, turning clockwise), in the
+// record's own coordinates.
+static void ntp_mark_ends(int deg, int *x1, int *y1, int *x2, int *y2) {
+	int c = lv_obj_get_width(ntp_disc) / 2;
+	int32_t s = lv_trigo_sin((int16_t)(deg + 90)); // 0 deg points down
+	int32_t k = lv_trigo_cos((int16_t)(deg + 90));
+	*x1 = c + (int)((k * ntp_r_in) >> LV_TRIGO_SHIFT);
+	*y1 = c + (int)((s * ntp_r_in) >> LV_TRIGO_SHIFT);
+	*x2 = c + (int)((k * ntp_r_out) >> LV_TRIGO_SHIFT);
+	*y2 = c + (int)((s * ntp_r_out) >> LV_TRIGO_SHIFT);
+}
+
+static void ntp_mark_box(int deg, lv_area_t *out) {
+	int x1, y1, x2, y2;
+	ntp_mark_ends(deg, &x1, &y1, &x2, &y2);
+	lv_area_t d;
+	lv_obj_get_coords(ntp_disc, &d);
+	int pad = N(3);
+	out->x1 = d.x1 + LV_MIN(x1, x2) - pad;
+	out->x2 = d.x1 + LV_MAX(x1, x2) + pad;
+	out->y1 = d.y1 + LV_MIN(y1, y2) - pad;
+	out->y2 = d.y1 + LV_MAX(y1, y2) + pad;
+}
+
+static void ntp_disc_draw_cb(lv_event_t *e) {
+	if (ntp_angle < 0) {
+		return;
+	}
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t d;
+	lv_obj_get_coords(ntp_disc, &d);
+	int x1, y1, x2, y2;
+	ntp_mark_ends(ntp_angle, &x1, &y1, &x2, &y2);
+	lv_draw_line_dsc_t dsc;
+	lv_draw_line_dsc_init(&dsc);
+	dsc.p1.x = d.x1 + x1;
+	dsc.p1.y = d.y1 + y1;
+	dsc.p2.x = d.x1 + x2;
+	dsc.p2.y = d.y1 + y2;
+	dsc.width = N(2);
+	dsc.color = lv_color_white();
+	dsc.opa = LV_OPA_COVER;
+	lv_draw_line(layer, &dsc);
+}
+
+// Turns the record to where `seconds` into the song puts it. Repaints only the
+// mark's old and new boxes, and nothing at all when it would land on the same
+// degree.
+static void ntp_spin_to(double seconds) {
+	if (!ntp_disc) {
+		return;
+	}
+	double turned = seconds * NTP_RPM_DEG_PER_S;
+	int deg = (int)(turned - 360.0 * (double)(long)(turned / 360.0));
+	if (deg < 0) {
+		deg += 360;
+	}
+	if (deg == ntp_angle) {
+		return;
+	}
+	lv_area_t box;
+	if (ntp_angle >= 0) {
+		ntp_mark_box(ntp_angle, &box);
+		lv_obj_invalidate_area(ntp_disc, &box);
+	}
+	ntp_angle = deg;
+	ntp_mark_box(ntp_angle, &box);
+	lv_obj_invalidate_area(ntp_disc, &box);
+}
+
+// --- What it says --------------------------------------------------------------
+
+static lv_obj_t *ntp_label(int y, const lv_font_t *font, lv_color_t color) {
+	lv_obj_t *l = lv_label_create(ntp_root);
+	lv_obj_set_pos(l, N(24), y);
+	lv_obj_set_width(l, ntp_scale - 2 * N(24));
+	lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_color(l, color, 0);
+	lv_obj_set_clickable(l, false);
+	lv_label_set_text(l, "");
+	return l;
+}
+
+static void ntp_set_text(lv_obj_t *l, const char *text) {
+	if (l && strcmp(lv_label_get_text(l), text ? text : "") != 0) {
+		lv_label_set_text(l, text ? text : "");
+	}
+}
+
+static void ntp_sync_texts(void) {
+	if (!ntp_root || !song_title_label || !song_artist_label) {
+		return;
+	}
+	device_state_t state;
+	device_state_get(&state);
+	char top[300];
+	const char *album = state.live ? "" : state.metadata.album;
+	if (album[0]) {
+		snprintf(top, sizeof(top), "%s %s", ntp_czech() ? "Hraje" : "Playing", album);
+	} else {
+		top[0] = 0;
+	}
+	ntp_set_text(ntp_album, top);
+	ntp_set_text(ntp_title, lv_label_get_text(song_title_label));
+	ntp_set_text(ntp_artist, lv_label_get_text(song_artist_label));
+}
+
+// --- Buttons -------------------------------------------------------------------
+
+static void ntp_glyph_set(lv_obj_t *btn, int glyph, lv_color_t color) {
+	lv_obj_t *img = lv_obj_get_child(btn, 0);
+	if (!img) {
+		return;
+	}
+	if (glyph >= 0 && ntp_glyphs[glyph] && lv_image_get_src(img) != ntp_glyphs[glyph]) {
+		lv_image_set_src(img, ntp_glyphs[glyph]);
+	}
+	lv_obj_set_style_image_recolor(img, color, 0);
+	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+}
+
+static void ntp_sync_buttons(void) {
+	if (!ntp_root) {
+		return;
+	}
+	playback_mode_t mode = playlist_get_mode();
+	bool shuffle = mode == PLAYBACK_MODE_SHUFFLE || mode == PLAYBACK_MODE_SHUFFLE_REPEAT;
+	bool repeat = mode == PLAYBACK_MODE_REPEAT_ALL || mode == PLAYBACK_MODE_REPEAT_ONE ||
+				  mode == PLAYBACK_MODE_SHUFFLE_REPEAT;
+	lv_color_t on = theme()->accent, off = lv_color_white();
+	ntp_glyph_set(ntp_shuffle, NG_SHUFFLE, shuffle ? on : off);
+	ntp_glyph_set(ntp_repeat, mode == PLAYBACK_MODE_REPEAT_ONE ? NG_REPEAT1 : NG_REPEAT, repeat ? on : off);
+}
+
+static void ntp_status(audio_status_t status) {
+	if (!ntp_root) {
+		return;
+	}
+	bool playing = status == AUDIO_STATUS_PLAYING || live_mode;
+	ntp_glyph_set(ntp_pill, playing ? NG_PAUSE : NG_PLAY, lv_color_white());
+}
+
+// --- The bar -------------------------------------------------------------------
+
+static void ntp_bar_set(int value) {
+	if (!ntp_fill) {
+		return;
+	}
+	int w = (int)((int64_t)ntp_bar_w * LV_CLAMP(0, value, 1000) / 1000);
+	if (w == lv_obj_get_width(ntp_fill)) {
+		return;
+	}
+	lv_obj_set_width(ntp_fill, w);
+	lv_obj_set_x(ntp_knob, lv_obj_get_x(ntp_track) + w - ntp_knob_d / 2);
+}
+
+static void ntp_time(double shown, double length) {
+	if (!ntp_root) {
+		return;
+	}
+	ntp_spin_to(shown + view_start);
+	if (ntp_seeking) {
+		return;
+	}
+	char text[40];
+	formatDoubleSeconds(shown < 0 ? 0 : shown, text, sizeof(text));
+	ntp_set_text(ntp_elapsed, text);
+	if (length > 0) {
+		formatDoubleSeconds(length, text, sizeof(text));
+	} else {
+		text[0] = 0;
+	}
+	ntp_set_text(ntp_total, text);
+	ntp_bar_set(length > 0 ? (int)(shown * 1000.0 / length) : 0);
+}
+
+static void ntp_smooth(double seconds) {
+	if (!ntp_root) {
+		return;
+	}
+	ntp_spin_to(seconds);
+	if (ntp_seeking || view_length <= 0.1) {
+		return;
+	}
+	ntp_bar_set((int)((seconds - view_start) * 1000.0 / view_length));
+}
+
+static void ntp_seek_cb(lv_event_t *e) {
+	lv_event_code_t code = lv_event_get_code(e);
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev || view_length <= 0.1 || live_mode) {
+		return;
+	}
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	lv_area_t box;
+	lv_obj_get_coords(ntp_track, &box);
+	int value = (int)((int64_t)(p.x - box.x1) * 1000 / LV_MAX(ntp_bar_w, 1));
+	value = LV_CLAMP(0, value, 1000);
+	if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
+		ntp_seeking = true;
+		ntp_bar_set(value);
+		char text[40];
+		formatDoubleSeconds(view_length * value / 1000.0, text, sizeof(text));
+		ntp_set_text(ntp_elapsed, text);
+	} else if (code == LV_EVENT_RELEASED) {
+		ntp_seeking = false;
+		device_state_seek(view_seconds(value));
+	} else if (code == LV_EVENT_PRESS_LOST) {
+		ntp_seeking = false;
+	}
+}
+
+// --- The sleeve ----------------------------------------------------------------
+
+static void ntp_cover_drop(void) {
+	if (!ntp_root) {
+		return;
+	}
+	lv_image_set_src(ntp_art, NULL);
+	lv_obj_set_hidden(ntp_art, true);
+	lv_obj_set_hidden(ntp_art_note, false);
+	cover_free(&ntp_art_pic);
+}
+
+static void ntp_cover_sync(void) {
+	if (!ntp_root) {
+		return;
+	}
+	if (current_cover.pixels && !ntp_art_pic.pixels) {
+		int size = lv_obj_get_content_width(ntp_art_box);
+		if (cover_scaled_copy(&current_cover, size, &ntp_art_pic)) {
+			ntp_art_pic.dsc.data = ntp_art_pic.pixels;
+			lv_image_set_src(ntp_art, &ntp_art_pic.dsc);
+			lv_obj_center(ntp_art);
+			lv_obj_set_hidden(ntp_art, false);
+			lv_obj_set_hidden(ntp_art_note, true);
+		}
+	}
+}
+
+// --- Taps ----------------------------------------------------------------------
+
+static bool ntp_tap_ok(void) { return !player_sheet_drag_active(); }
+
+static void ntp_back_cb(lv_event_t *e) {
+	(void)e;
+	if (ntp_tap_ok()) {
+		player_sheet_close(true);
+	}
+}
+
+static void ntp_more_cb(lv_event_t *e) {
+	if (ntp_tap_ok()) {
+		more_btn_event_cb(e);
+	}
+}
+
+static void ntp_play_cb(lv_event_t *e) {
+	if (ntp_tap_ok()) {
+		play_btn_event_cb(e);
+	}
+}
+
+static void ntp_prev_cb(lv_event_t *e) {
+	(void)e;
+	if (ntp_tap_ok()) {
+		player_screen_prev();
+	}
+}
+
+static void ntp_next_cb(lv_event_t *e) {
+	(void)e;
+	if (ntp_tap_ok()) {
+		player_screen_next();
+	}
+}
+
+// Shuffle and repeat are two buttons here and one six-way switch in the
+// player: each moves between the modes that differ only in its own half.
+static void ntp_shuffle_cb(lv_event_t *e) {
+	(void)e;
+	if (!ntp_tap_ok()) {
+		return;
+	}
+	playback_mode_t next;
+	switch (playlist_get_mode()) {
+	case PLAYBACK_MODE_SHUFFLE:
+		next = PLAYBACK_MODE_NORMAL;
+		break;
+	case PLAYBACK_MODE_SHUFFLE_REPEAT:
+		next = PLAYBACK_MODE_REPEAT_ALL;
+		break;
+	case PLAYBACK_MODE_REPEAT_ALL:
+	case PLAYBACK_MODE_REPEAT_ONE:
+		next = PLAYBACK_MODE_SHUFFLE_REPEAT;
+		break;
+	default:
+		next = PLAYBACK_MODE_SHUFFLE;
+		break;
+	}
+	playlist_set_mode(next);
+	update_repeat_button();
+}
+
+static void ntp_repeat_cb(lv_event_t *e) {
+	(void)e;
+	if (!ntp_tap_ok()) {
+		return;
+	}
+	playback_mode_t next;
+	switch (playlist_get_mode()) {
+	case PLAYBACK_MODE_NORMAL:
+	case PLAYBACK_MODE_STOP_AFTER:
+		next = PLAYBACK_MODE_REPEAT_ALL;
+		break;
+	case PLAYBACK_MODE_REPEAT_ALL:
+		next = PLAYBACK_MODE_REPEAT_ONE;
+		break;
+	case PLAYBACK_MODE_SHUFFLE:
+		next = PLAYBACK_MODE_SHUFFLE_REPEAT;
+		break;
+	case PLAYBACK_MODE_SHUFFLE_REPEAT:
+		next = PLAYBACK_MODE_SHUFFLE;
+		break;
+	default:
+		next = PLAYBACK_MODE_NORMAL;
+		break;
+	}
+	playlist_set_mode(next);
+	update_repeat_button();
+}
+
+// --- Building and taking down --------------------------------------------------
+
+static lv_obj_t *ntp_button(int cx, int cy, int w, int h, int glyph, lv_event_cb_t cb) {
+	lv_obj_t *b = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(b);
+	lv_obj_set_size(b, w, h);
+	lv_obj_set_pos(b, cx - w / 2, cy - h / 2);
+	lv_obj_set_scrollable(b, false);
+	lv_obj_set_clickable(b, true);
+	lv_obj_set_ext_click_area(b, N(6));
+	lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(b, lv_color_white(), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(b, LV_OPA_20, LV_STATE_PRESSED);
+	lv_obj_t *img = lv_image_create(b);
+	lv_obj_set_clickable(img, false);
+	if (ntp_glyphs[glyph]) {
+		lv_image_set_src(img, ntp_glyphs[glyph]);
+	}
+	lv_obj_center(img);
+	ntp_glyph_set(b, -1, lv_color_white());
+	if (cb) {
+		lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+	}
+	return b;
+}
+
+static void ntp_chevron(bool hide) {
+	if (hide != ntp_hid_chevron) {
+		ntp_hid_chevron = hide;
+		back_btn_force_hidden(hide);
+	}
+}
+
+static void ntp_closed(void) {
+	ntp_seeking = false;
+	ntp_chevron(false);
+}
+
+static void ntp_destroy(void) {
+	if (!ntp_root) {
+		return;
+	}
+	lv_obj_delete(ntp_root);
+	ntp_root = NULL;
+	ntp_album = ntp_title = ntp_artist = ntp_elapsed = ntp_total = NULL;
+	ntp_art_box = ntp_art = ntp_art_note = ntp_disc = ntp_hub = NULL;
+	ntp_track = ntp_fill = ntp_knob = ntp_seek = NULL;
+	ntp_shuffle = ntp_repeat = ntp_pill = NULL;
+	for (int i = 0; i < NG_COUNT; i++) {
+		iconpack_preview_free(ntp_glyphs[i]);
+		ntp_glyphs[i] = NULL;
+	}
+	cover_free(&ntp_art_pic);
+	fonts_preview_close(ntp_f_title);
+	fonts_preview_close(ntp_f_small);
+	fonts_preview_close(ntp_f_top);
+	ntp_f_title = ntp_f_small = ntp_f_top = NULL;
+	ntp_seeking = false;
+	ntp_angle = -1;
+	ntp_chevron(false);
+	lv_obj_set_hidden(cover_panel, false);
+	lv_obj_set_hidden(player_menu, false);
+}
+
+static void ntp_strip(lv_obj_t *obj) {
+	lv_obj_add_event_cb(obj, panel_edge_drag_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(obj, panel_edge_drag_cb, LV_EVENT_PRESSING, NULL);
+	lv_obj_add_event_cb(obj, panel_edge_drag_cb, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(obj, panel_edge_drag_cb, LV_EVENT_PRESS_LOST, NULL);
+}
+
+static lv_font_t *ntp_font(const char *face, bool bold, int px) {
+	lv_font_t *f = bold ? fonts_preview_open_bold(face, px) : fonts_preview_open(face, px);
+	if (!f) {
+		const char *mine = fonts_get_custom();
+		f = bold ? fonts_preview_open_bold(mine, px) : fonts_preview_open(mine, px);
+	}
+	return f;
+}
+
+static void ntp_build(void) {
+	int sw = (int)lv_obj_get_width(player_screen), sh = (int)lv_obj_get_height(player_screen);
+	ntp_scale = sw;
+	// Laid out for 360 x 640; a shorter panel draws it all a little higher up.
+	int dy = sh < 640 ? (640 - sh) / 2 : 0;
+	const char *pack = iconpack_current();
+	for (int i = 0; i < NG_COUNT; i++) {
+		ntp_glyphs[i] = iconpack_preview(pack, NTP_GLYPHS[i].file, false, N(NTP_GLYPHS[i].px));
+		if (!ntp_glyphs[i] && NTP_GLYPHS[i].instead) {
+			ntp_glyphs[i] = iconpack_preview(pack, NTP_GLYPHS[i].instead, false, N(NTP_GLYPHS[i].px));
+		}
+		if (!ntp_glyphs[i]) {
+			ntp_glyphs[i] = iconpack_preview("", NTP_GLYPHS[i].instead ? NTP_GLYPHS[i].instead : NTP_GLYPHS[i].file,
+											 false, N(NTP_GLYPHS[i].px));
+		}
+	}
+	// The dot letters are the skin's bold face (Doto), the small print its
+	// regular one (Space Grotesk).
+	ntp_f_title = ntp_font("Nothing", true, N(30));
+	ntp_f_small = ntp_font("Nothing", false, N(17));
+	ntp_f_top = ntp_font("Nothing", false, N(15));
+	const lv_font_t *f_title = ntp_f_title ? ntp_f_title : &font_ui_32;
+	const lv_font_t *f_small = ntp_f_small ? ntp_f_small : &font_ui_18;
+	const lv_font_t *f_top = ntp_f_top ? ntp_f_top : &font_ui_16;
+
+	ntp_root = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(ntp_root);
+	lv_obj_set_pos(ntp_root, 0, 0);
+	lv_obj_set_size(ntp_root, sw, sh);
+	lv_obj_set_style_bg_color(ntp_root, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(ntp_root, LV_OPA_COVER, 0);
+	lv_obj_set_scrollable(ntp_root, false);
+	player_sheet_attach_drag(ntp_root, false);
+
+	// The pull that opens the control centre, where the status bar would be.
+	lv_obj_t *edge = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(edge);
+	lv_obj_set_pos(edge, 0, 0);
+	lv_obj_set_size(edge, sw, bar_height > 0 ? bar_height : N(28));
+	lv_obj_set_scrollable(edge, false);
+	lv_obj_set_clickable(edge, true);
+	ntp_strip(edge);
+
+	// The top row: back, what is playing, more.
+	int top_y = (bar_always && bar_height > 0 ? bar_height : 0) + N(34) - dy / 2;
+	lv_obj_t *back = ntp_button(N(30), top_y, N(44), N(44), NG_BACK, ntp_back_cb);
+	(void)back;
+	ntp_button(sw - N(30), top_y, N(44), N(44), NG_MORE, ntp_more_cb);
+	ntp_album = ntp_label(top_y - lv_font_get_line_height(f_top) / 2, f_top, lv_color_white());
+	lv_obj_set_x(ntp_album, N(60));
+	lv_obj_set_width(ntp_album, sw - 2 * N(60));
+
+	// The record first, so that the sleeve covers its top half.
+	int art = N(228), art_x = (sw - art) / 2, art_y = N(70) - dy;
+	int disc_d = N(196);
+	int disc_cy = art_y + art - N(6);
+	ntp_disc = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_disc);
+	lv_obj_set_size(ntp_disc, disc_d, disc_d);
+	lv_obj_set_pos(ntp_disc, (sw - disc_d) / 2, disc_cy - disc_d / 2);
+	lv_obj_set_style_radius(ntp_disc, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_width(ntp_disc, N(2), 0);
+	lv_obj_set_style_border_color(ntp_disc, lv_color_white(), 0);
+	lv_obj_set_scrollable(ntp_disc, false);
+	lv_obj_set_clickable(ntp_disc, false);
+	lv_obj_add_event_cb(ntp_disc, ntp_disc_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
+	ntp_r_in = N(46);
+	ntp_r_out = N(82);
+	int hub_d = N(46);
+	ntp_hub = lv_obj_create(ntp_disc);
+	lv_obj_remove_style_all(ntp_hub);
+	lv_obj_set_size(ntp_hub, hub_d, hub_d);
+	lv_obj_center(ntp_hub);
+	lv_obj_set_style_radius(ntp_hub, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_width(ntp_hub, N(2), 0);
+	lv_obj_set_style_border_color(ntp_hub, lv_color_white(), 0);
+	lv_obj_set_clickable(ntp_hub, false);
+
+	// The sleeve in its thin white frame. A tap on it plays or pauses.
+	ntp_art_box = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_art_box);
+	lv_obj_set_pos(ntp_art_box, art_x, art_y);
+	lv_obj_set_size(ntp_art_box, art, art);
+	lv_obj_set_style_bg_color(ntp_art_box, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(ntp_art_box, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_width(ntp_art_box, N(2), 0);
+	lv_obj_set_style_border_color(ntp_art_box, lv_color_white(), 0);
+	lv_obj_set_style_radius(ntp_art_box, N(4), 0);
+	lv_obj_set_style_clip_corner(ntp_art_box, false, 0);
+	lv_obj_set_style_pad_all(ntp_art_box, N(2), 0);
+	lv_obj_set_scrollable(ntp_art_box, false);
+	lv_obj_set_clickable(ntp_art_box, true);
+	lv_obj_add_event_cb(ntp_art_box, ntp_play_cb, LV_EVENT_CLICKED, NULL);
+	player_sheet_attach_drag(ntp_art_box, false);
+	ntp_art = lv_image_create(ntp_art_box);
+	lv_obj_set_clickable(ntp_art, false);
+	lv_obj_set_hidden(ntp_art, true);
+	ntp_art_note = lv_image_create(ntp_art_box);
+	lv_obj_set_clickable(ntp_art_note, false);
+	if (ntp_glyphs[NG_NOTE]) {
+		lv_image_set_src(ntp_art_note, ntp_glyphs[NG_NOTE]);
+	}
+	lv_obj_set_style_image_recolor(ntp_art_note, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(ntp_art_note, LV_OPA_COVER, 0);
+	lv_obj_set_style_image_opa(ntp_art_note, LV_OPA_60, 0);
+	lv_obj_center(ntp_art_note);
+
+	// Title and artist, centred under the record.
+	int title_y = disc_cy + disc_d / 2 + N(22);
+	ntp_title = ntp_label(title_y, f_title, lv_color_white());
+	int artist_y = title_y + lv_font_get_line_height(f_title) + N(2);
+	ntp_artist = ntp_label(artist_y, f_small, ntp_red_soft());
+
+	// The bar: red as far as the song has come, grey after, a white knob.
+	int bar_y = artist_y + lv_font_get_line_height(f_small) + N(22);
+	int bar_x = N(24), bar_h = N(4);
+	ntp_bar_w = sw - 2 * bar_x;
+	ntp_track = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_track);
+	lv_obj_set_pos(ntp_track, bar_x, bar_y);
+	lv_obj_set_size(ntp_track, ntp_bar_w, bar_h);
+	lv_obj_set_style_bg_color(ntp_track, lv_color_hex(0x4A4A4A), 0);
+	lv_obj_set_style_bg_opa(ntp_track, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(ntp_track, bar_h / 2, 0);
+	lv_obj_set_clickable(ntp_track, false);
+	lv_obj_set_scrollable(ntp_track, false);
+	ntp_fill = lv_obj_create(ntp_track);
+	lv_obj_remove_style_all(ntp_fill);
+	lv_obj_set_pos(ntp_fill, 0, 0);
+	lv_obj_set_size(ntp_fill, 0, bar_h);
+	lv_obj_set_style_bg_color(ntp_fill, theme()->accent, 0);
+	lv_obj_set_style_bg_opa(ntp_fill, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(ntp_fill, bar_h / 2, 0);
+	lv_obj_set_clickable(ntp_fill, false);
+	ntp_knob_d = N(16);
+	ntp_knob = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_knob);
+	lv_obj_set_size(ntp_knob, ntp_knob_d, ntp_knob_d);
+	lv_obj_set_pos(ntp_knob, bar_x - ntp_knob_d / 2, bar_y + bar_h / 2 - ntp_knob_d / 2);
+	lv_obj_set_style_radius(ntp_knob, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(ntp_knob, lv_color_white(), 0);
+	lv_obj_set_style_bg_opa(ntp_knob, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(ntp_knob, false);
+	ntp_seek = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_seek);
+	lv_obj_set_pos(ntp_seek, bar_x - N(10), bar_y - N(16));
+	lv_obj_set_size(ntp_seek, ntp_bar_w + N(20), N(36));
+	lv_obj_set_scrollable(ntp_seek, false);
+	lv_obj_set_clickable(ntp_seek, true);
+	lv_obj_add_event_cb(ntp_seek, ntp_seek_cb, LV_EVENT_ALL, NULL);
+
+	int time_y = bar_y + N(14);
+	ntp_elapsed = ntp_label(time_y, f_top, lv_color_hex(0xBDBDBD));
+	lv_obj_set_x(ntp_elapsed, bar_x);
+	lv_obj_set_width(ntp_elapsed, ntp_bar_w / 2);
+	lv_obj_set_style_text_align(ntp_elapsed, LV_TEXT_ALIGN_LEFT, 0);
+	ntp_total = ntp_label(time_y, f_top, lv_color_hex(0xBDBDBD));
+	lv_obj_set_x(ntp_total, bar_x + ntp_bar_w / 2);
+	lv_obj_set_width(ntp_total, ntp_bar_w - ntp_bar_w / 2);
+	lv_obj_set_style_text_align(ntp_total, LV_TEXT_ALIGN_RIGHT, 0);
+
+	// One row of buttons; play and pause in a grey pill in the middle.
+	int row_y = LV_MIN(time_y + lv_font_get_line_height(f_top) + N(46), sh - N(44));
+	int step = N(64), cx = sw / 2, b = N(48);
+	ntp_shuffle = ntp_button(cx - 2 * step, row_y, b, b, NG_SHUFFLE, ntp_shuffle_cb);
+	ntp_button(cx - step, row_y, b, b, NG_PREV, ntp_prev_cb);
+	ntp_pill = ntp_button(cx, row_y, N(72), N(40), NG_PAUSE, ntp_play_cb);
+	lv_obj_set_style_radius(ntp_pill, N(20), 0);
+	lv_obj_set_style_bg_color(ntp_pill, lv_color_hex(0x3C3C3C), 0);
+	lv_obj_set_style_bg_opa(ntp_pill, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(ntp_pill, lv_color_hex(0x5A5A5A), LV_STATE_PRESSED);
+	ntp_button(cx + step, row_y, b, b, NG_NEXT, ntp_next_cb);
+	ntp_repeat = ntp_button(cx + 2 * step, row_y, b, b, NG_REPEAT, ntp_repeat_cb);
+
+	// The usual player waits under this one without being drawn.
+	lv_obj_set_hidden(cover_panel, true);
+	lv_obj_set_hidden(player_menu, true);
+	lv_obj_move_foreground(ntp_root);
+}
+
+static void ntp_fonts_changed(void) {
+	if (ntp_root) {
+		ntp_destroy();
+		ntp_ensure();
+	}
+}
+
+// Puts the page up or takes it down as the switch and the skin change, and
+// brings what it shows in step with the player under it.
+static void ntp_ensure(void) {
+	static bool hooked;
+	if (!player_menu || !cover_panel) {
+		return;
+	}
+	if (!theme_turntable()) {
+		ntp_destroy();
+		return;
+	}
+	if (!hooked) {
+		hooked = true;
+		fonts_register_change(ntp_fonts_changed);
+	}
+	if (!ntp_root) {
+		ntp_build();
+	}
+	lv_obj_set_style_bg_color(ntp_fill, theme()->accent, 0);
+	lv_obj_set_style_text_color(ntp_artist, ntp_red_soft(), 0);
+	ntp_cover_sync();
+	ntp_sync_texts();
+	ntp_sync_buttons();
+	device_state_t state;
+	device_state_get(&state);
+	ntp_status(state.status);
+	ntp_time(state.progress_current_secs - view_start, view_length);
+	ntp_chevron(sheet_open);
+}
