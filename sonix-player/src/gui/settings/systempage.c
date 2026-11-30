@@ -14,6 +14,7 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/shell/toast.h"
 #include "src/system/core/config.h"
 #include "src/system/device/factoryreset.h"
 #include "src/system/audio/headset.h"
@@ -315,7 +316,11 @@ static void boot_direct_cb(lv_event_t *e) {
 	bool on = lv_obj_has_state(boot_direct_switch, LV_STATE_CHECKED);
 	printf("bootdirect: switch tapped, now %s\n", on ? "on" : "off");
 	if (!bootdirect_set(on)) {
-		// The card refused (read-only, full): show what is really there.
+		// The card refused (read-only, full): say why, and show what is
+		// really there instead of a switch that silently jumps back.
+		char text[256];
+		snprintf(text, sizeof(text), tr("system_boot_direct_failed"), bootdirect_last_error());
+		toast_error(text);
 		if (bootdirect_enabled()) {
 			lv_obj_add_state(boot_direct_switch, LV_STATE_CHECKED);
 		} else {
@@ -342,16 +347,16 @@ void systempage_init(gui_config_t *cfg) {
 			lv_obj_add_state(auto_switch, LV_STATE_CHECKED);
 		}
 		// Skipping the boot menu: a file on the card that the boot menu reads
-		// (bootdirect.h). With a boot menu too old to read it the switch is
-		// shown switched off and greyed, and the note says what is missing.
+		// (bootdirect.h). With a boot menu too old to read it the note says
+		// what is missing.
 		if (bootdirect_applies()) {
 			bool supported = bootdirect_supported();
 			settingsrow_toggle(container, "system_boot_direct", &boot_direct_switch, boot_direct_cb);
-			if (supported && bootdirect_enabled()) {
+			// Never greyed out: a check that guessed wrong left the switch
+			// stuck off with no way to turn it on. The note says when the
+			// boot menu looks too old, and the file does no harm then.
+			if (bootdirect_enabled()) {
 				lv_obj_add_state(boot_direct_switch, LV_STATE_CHECKED);
-			}
-			if (!supported) {
-				lv_obj_add_state(boot_direct_switch, LV_STATE_DISABLED);
 			}
 			lv_obj_t *note = lv_label_create(container);
 			lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
