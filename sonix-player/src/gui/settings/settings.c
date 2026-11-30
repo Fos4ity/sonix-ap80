@@ -269,6 +269,7 @@ static void build_screen_page(gui_config_t *cfg) {
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, 140);
 	lv_obj_add_style(card, &theme_style_card, 0);
+	theme_flat_row(card);
 	lv_obj_set_style_radius(card, 12, 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
@@ -590,6 +591,7 @@ static void build_keyboard_page(gui_config_t *cfg) {
 	lv_obj_set_width(kb_card, lv_pct(100));
 	lv_obj_set_height(kb_card, LV_SIZE_CONTENT);
 	lv_obj_add_style(kb_card, &theme_style_card, 0);
+	theme_flat_row(kb_card);
 	lv_obj_set_style_radius(kb_card, 12, 0);
 	lv_obj_set_style_border_width(kb_card, 0, 0);
 	lv_obj_set_style_shadow_width(kb_card, 0, 0);

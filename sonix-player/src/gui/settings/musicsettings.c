@@ -1168,6 +1168,7 @@ static void build_mseb_page(gui_config_t *cfg) {
 		lv_obj_set_width(card, lv_pct(100));
 		lv_obj_set_height(card, 116);
 		lv_obj_add_style(card, &theme_style_card, 0);
+		theme_flat_row(card);
 		lv_obj_set_style_radius(card, 12, 0);
 		lv_obj_set_style_border_width(card, 0, 0);
 		lv_obj_set_style_shadow_width(card, 0, 0);

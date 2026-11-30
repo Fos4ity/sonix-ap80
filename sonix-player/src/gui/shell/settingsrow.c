@@ -162,13 +162,27 @@ int settingsrow_title_corner_room(lv_obj_t *title) {
 	return 0;
 }
 
-static void head_place(int i, lv_obj_t *screen) {
-	lv_obj_t *title = titles[i];
-	lv_obj_t *head = heads[i];
+static void head_place_at(lv_obj_t *head, lv_obj_t *title, lv_obj_t *screen, int room) {
 	int32_t left = lv_obj_get_x(title) > 0 ? lv_obj_get_x(title) - 8 : 70;
 	int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
-	lv_obj_set_size(head, sw - left - corner_room(i), lv_font_get_line_height(&font_ui_72));
+	lv_obj_set_size(head, sw - left - room, lv_font_get_line_height(&font_ui_72));
 	lv_obj_set_pos(head, left, title_top - 6);
+}
+
+static void head_place(int i, lv_obj_t *screen) { head_place_at(heads[i], titles[i], screen, corner_room(i)); }
+
+static void head_dress(lv_obj_t *head) {
+	const theme_palette_t *p = theme();
+	lv_obj_set_style_text_font(head, &font_ui_72, 0);
+	lv_obj_set_style_text_color(head, lv_color_mix(p->text_primary, p->screen_bg, 96), 0);
+}
+
+void settingsrow_big_heading_for(lv_obj_t *head, lv_obj_t *title, lv_obj_t *screen) {
+	if (!head || !title || !screen) {
+		return;
+	}
+	head_dress(head);
+	head_place_at(head, title, screen, settingsrow_title_corner_room(title));
 }
 
 static void head_drop(int i) {
@@ -226,9 +240,7 @@ void settingsrow_big_heading(lv_obj_t *screen, int dir) {
 		if (strcmp(lv_label_get_text(head), buf) != 0) {
 			lv_label_set_text(head, buf);
 		}
-		const theme_palette_t *p = theme();
-		lv_obj_set_style_text_font(head, &font_ui_72, 0);
-		lv_obj_set_style_text_color(head, lv_color_mix(p->text_primary, p->screen_bg, 96), 0);
+		head_dress(head);
 		head_place(i, screen);
 		lv_anim_delete(head, head_x_cb);
 		lv_obj_set_style_translate_x(head, 0, 0);
@@ -500,6 +512,33 @@ lv_obj_t *settingsrow_page_title(lv_obj_t *screen) {
 
 // Shared shell for the richer rows: the same card, tall enough for a control
 // underneath the name.
+// A card's name stops short of the value at its right: a long name (a
+// translation) takes a second line instead of running into the value.
+static void card_fit_name(lv_obj_t *card) {
+	lv_obj_t *name = lv_obj_get_child(card, 0);
+	lv_obj_t *value = lv_obj_get_child(card, 1);
+	if (!name || !value || !lv_obj_check_type(name, &lv_label_class) || !lv_obj_check_type(value, &lv_label_class)) {
+		return;
+	}
+	int32_t room = lv_obj_get_content_width(card) - lv_obj_get_width(value) - 12;
+	if (room < 60) {
+		return; // not laid out yet
+	}
+	lv_point_t size;
+	const lv_font_t *font = lv_obj_get_style_text_font(name, 0);
+	lv_text_get_size(&size, lv_label_get_text(name), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	int32_t want = size.x > room ? room : LV_SIZE_CONTENT;
+	if (lv_obj_get_style_width(name, 0) != want) {
+		lv_obj_set_width(name, want);
+	}
+}
+
+static void card_fit_name_cb(lv_event_t *e) {
+	lv_obj_t *target = lv_event_get_target(e);
+	lv_obj_t *card = lv_event_get_user_data(e);
+	card_fit_name(card ? card : target);
+}
+
 static lv_obj_t *make_card(lv_obj_t *parent, const char *name, lv_obj_t **value_out, int height) {
 	lv_obj_t *card = lv_obj_create(parent);
 	lv_obj_set_width(card, lv_pct(100));
@@ -526,6 +565,8 @@ static lv_obj_t *make_card(lv_obj_t *parent, const char *name, lv_obj_t **value_
 		lv_obj_add_style(*value_out, &theme_style_text_dim, 0);
 		lv_obj_set_style_text_font(*value_out, &font_ui_24, 0);
 		lv_obj_align(*value_out, LV_ALIGN_TOP_RIGHT, 0, 0);
+		lv_obj_add_event_cb(*value_out, card_fit_name_cb, LV_EVENT_SIZE_CHANGED, card);
+		lv_obj_add_event_cb(card, card_fit_name_cb, LV_EVENT_SIZE_CHANGED, NULL);
 	}
 
 	return card;
@@ -1015,6 +1056,7 @@ lv_obj_t *settingsrow_toggle_pills(lv_obj_t *parent, const char *title, lv_event
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
+	theme_flat_row(card);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_row(card, 18, 0);
@@ -1070,6 +1112,7 @@ lv_obj_t *settingsrow_pills(lv_obj_t *parent, const char *title, lv_obj_t **pill
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
+	theme_flat_row(card);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_row(card, 18, 0);

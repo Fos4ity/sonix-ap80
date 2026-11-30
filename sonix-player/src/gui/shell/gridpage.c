@@ -714,7 +714,6 @@ static void text_fonts(void) {
 	if (!text_word_font) {
 		snprintf(text_font_name, sizeof(text_font_name), "%s", name);
 		text_word_font = fonts_preview_open(name, TEXT_WORD_PX);
-		text_head_font = fonts_preview_open(name, TEXT_HEAD_PX);
 	}
 	if (!text_font_hooked) {
 		text_font_hooked = true;
@@ -1208,7 +1207,7 @@ static void shape_grid(lv_obj_t *grid) {
 	}
 	lv_obj_set_style_pad_all(grid, t->pad, 0);
 	lv_obj_set_style_pad_left(grid, TEXT_LEFT, 0);
-	lv_obj_set_style_pad_top(grid, title ? 64 : 14, 0);
+	lv_obj_set_style_pad_top(grid, title ? 6 : 14, 0);
 	lv_obj_set_style_pad_gap(grid, 0, 0);
 	lv_obj_set_scrollable(grid, true);
 	lv_obj_set_scroll_dir(grid, LV_DIR_VER);
@@ -1228,16 +1227,10 @@ static void shape_grid(lv_obj_t *grid) {
 		char buf[160];
 		text_case(buf, sizeof(buf), lv_label_get_text(title), false);
 		lv_label_set_text(t->head, buf);
-		const lv_font_t *font = text_head_font ? text_head_font : &font_ui_72;
-		lv_obj_set_style_text_font(t->head, font, 0);
-		// Faded: a fifth of the way from the page to the type.
-		const theme_palette_t *p = theme();
-		lv_obj_set_style_text_color(t->head, lv_color_mix(p->text_primary, p->screen_bg, 56), 0);
-		int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
-		// Short of the page's corner buttons: a letter under one reads as a fault.
-		lv_obj_set_size(t->head, sw - 50 - settingsrow_title_corner_room(title), lv_font_get_line_height(font));
-		// High on the page, its top under the status bar, as a backdrop.
-		lv_obj_set_pos(t->head, 50, t->top - lv_font_get_line_height(font) * 62 / 100);
+		// The heading every other page of the look has: the same face, in the
+		// same place, short of the corner buttons, and over the words' window
+		// so that none of them scrolls across it.
+		settingsrow_big_heading_for(t->head, title, screen);
 	}
 }
 

@@ -4387,6 +4387,9 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 
 	p->empty = lv_label_create(p->list);
 	lv_label_set_text(p->empty, tr("library_empty_note"));
+	// As wide as the page less a margin, so a long line of it breaks instead
+	// of running off both edges.
+	lv_obj_set_width(p->empty, cfg->screen_width - 2 * cfg->padding - 24);
 	lv_obj_set_style_text_align(p->empty, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(p->empty, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(p->empty, &font_ui_24, 0);
@@ -4710,6 +4713,12 @@ static void list_place(panel_t *p, bool under_status_bar_only) {
 	int top = under_status_bar_only ? (int)p->cfg->top_bar_height : settingsrow_content_top(p->cfg) + p->pivot_h;
 	lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - top);
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
+	if (p->index_bar && !under_status_bar_only) {
+		// The strip of letters stands beside the list, not beside the row of
+		// lists over it.
+		lv_obj_set_size(p->index_bar, INDEX_BAR_WIDTH, p->cfg->screen_height - top - 8);
+		lv_obj_align(p->index_bar, LV_ALIGN_TOP_RIGHT, -2, top + 4);
+	}
 }
 
 // Takes the head away, gives the page heading back the album's name it was
