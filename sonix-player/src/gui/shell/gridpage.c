@@ -1234,7 +1234,8 @@ static void shape_grid(lv_obj_t *grid) {
 		const theme_palette_t *p = theme();
 		lv_obj_set_style_text_color(t->head, lv_color_mix(p->text_primary, p->screen_bg, 56), 0);
 		int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
-		lv_obj_set_size(t->head, sw - 50, lv_font_get_line_height(font));
+		// Short of the page's corner buttons: a letter under one reads as a fault.
+		lv_obj_set_size(t->head, sw - 50 - settingsrow_title_corner_room(title), lv_font_get_line_height(font));
 		// High on the page, its top under the status bar, as a backdrop.
 		lv_obj_set_pos(t->head, 50, t->top - lv_font_get_line_height(font) * 62 / 100);
 	}

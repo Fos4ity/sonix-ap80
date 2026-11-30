@@ -59,6 +59,10 @@ static lv_obj_t *titles[SETTINGSROW_MAX_TITLES];
 // thin, lower-case and faded instead: heads[i] stands in for titles[i]. Made
 // when its page is first shown that way (settingsrow_big_heading()).
 static lv_obj_t *heads[SETTINGSROW_MAX_TITLES];
+// How many corner buttons the page said it keeps beside its heading, or -1
+// when it never said: the big heading stops short of those.
+static int8_t corner_said[SETTINGSROW_MAX_TITLES];
+static int corner_pad = 16;
 static int title_count;
 static int title_top;
 
@@ -69,6 +73,7 @@ static void title_deleted_cb(lv_event_t *e) {
 			// Its big heading is a child of the same page and goes with it.
 			titles[i] = titles[--title_count];
 			heads[i] = heads[title_count];
+			corner_said[i] = corner_said[title_count];
 			heads[title_count] = NULL;
 			return;
 		}
@@ -106,6 +111,8 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 	title_top = cfg->top_bar_height;
 	if (title_count < SETTINGSROW_MAX_TITLES) {
 		heads[title_count] = NULL;
+		corner_said[title_count] = -1;
+		corner_pad = cfg->padding;
 		titles[title_count++] = label;
 		lv_obj_add_event_cb(label, title_deleted_cb, LV_EVENT_DELETE, NULL);
 	}
@@ -139,6 +146,30 @@ static void head_lower(char *dst, size_t cap, const char *src) {
 }
 
 static void head_x_cb(void *obj, int32_t v) { lv_obj_set_style_translate_x(obj, v, 0); }
+
+// The room at the right of a heading that its page's corner buttons stand in.
+static int corner_room(int i) {
+	int n = corner_said[i];
+	return n > 0 ? corner_pad + n * CORNER_BTN_SIZE + (n - 1) * CORNER_SLOT_GAP - 8 : 0; // up to the glyph of the first
+}
+
+int settingsrow_title_corner_room(lv_obj_t *title) {
+	for (int i = 0; i < title_count; i++) {
+		if (titles[i] == title) {
+			return corner_room(i);
+		}
+	}
+	return 0;
+}
+
+static void head_place(int i, lv_obj_t *screen) {
+	lv_obj_t *title = titles[i];
+	lv_obj_t *head = heads[i];
+	int32_t left = lv_obj_get_x(title) > 0 ? lv_obj_get_x(title) - 8 : 70;
+	int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
+	lv_obj_set_size(head, sw - left - corner_room(i), lv_font_get_line_height(&font_ui_72));
+	lv_obj_set_pos(head, left, title_top - 6);
+}
 
 static void head_drop(int i) {
 	if (heads[i]) {
@@ -198,10 +229,7 @@ void settingsrow_big_heading(lv_obj_t *screen, int dir) {
 		const theme_palette_t *p = theme();
 		lv_obj_set_style_text_font(head, &font_ui_72, 0);
 		lv_obj_set_style_text_color(head, lv_color_mix(p->text_primary, p->screen_bg, 96), 0);
-		int32_t left = lv_obj_get_x(title) > 0 ? lv_obj_get_x(title) - 8 : 70;
-		int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
-		lv_obj_set_size(head, sw - left, lv_font_get_line_height(&font_ui_72));
-		lv_obj_set_pos(head, left, title_top - 6);
+		head_place(i, screen);
 		lv_anim_delete(head, head_x_cb);
 		lv_obj_set_style_translate_x(head, 0, 0);
 		if (dir != 0) {
@@ -445,6 +473,15 @@ void settingsrow_title_corner_slots(lv_obj_t *title, gui_config_t *cfg, int butt
 	int width = cfg->screen_width - left - cfg->padding - reserved - 14;
 	lv_obj_set_width(title, width);
 	fit_title(title, width);
+	for (int i = 0; i < title_count; i++) {
+		if (titles[i] == title) {
+			corner_said[i] = (int8_t)(buttons > 100 ? 100 : buttons);
+			if (heads[i]) {
+				head_place(i, lv_obj_get_parent(title));
+			}
+			break;
+		}
+	}
 }
 
 // Returns the heading settingsrow_page() created, for pages whose title is not
