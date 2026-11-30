@@ -1,4 +1,5 @@
 #include "trackmenu.h"
+#include "src/gui/shell/scrolltext.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -1322,7 +1323,11 @@ static void build_queue_page(gui_config_t *cfg) {
 		lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
 
 		row->label = lv_label_create(row->button);
-		lv_label_set_long_mode(row->label, LV_LABEL_LONG_DOT);
+		if (theme_text_menu()) {
+			scrolltext_auto(row->label); // the text look cuts no name short
+		} else {
+			lv_label_set_long_mode(row->label, LV_LABEL_LONG_DOT);
+		}
 		lv_obj_set_flex_grow(row->label, 1);
 		lv_obj_set_height(row->label, 32);
 		lv_obj_add_style(row->label, &theme_style_text, 0);

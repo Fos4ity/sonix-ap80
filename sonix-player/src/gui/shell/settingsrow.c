@@ -62,6 +62,9 @@ static lv_obj_t *heads[SETTINGSROW_MAX_TITLES];
 // How many corner buttons the page said it keeps beside its heading, or -1
 // when it never said: the big heading stops short of those.
 static int8_t corner_said[SETTINGSROW_MAX_TITLES];
+// Whether the page moves those buttons under the heading in the text look,
+// which then has the whole line to itself.
+static bool corner_low[SETTINGSROW_MAX_TITLES];
 static int corner_pad = 16;
 static int title_count;
 static int title_top;
@@ -74,6 +77,7 @@ static void title_deleted_cb(lv_event_t *e) {
 			titles[i] = titles[--title_count];
 			heads[i] = heads[title_count];
 			corner_said[i] = corner_said[title_count];
+			corner_low[i] = corner_low[title_count];
 			heads[title_count] = NULL;
 			return;
 		}
@@ -112,6 +116,7 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 	if (title_count < SETTINGSROW_MAX_TITLES) {
 		heads[title_count] = NULL;
 		corner_said[title_count] = -1;
+		corner_low[title_count] = false;
 		corner_pad = cfg->padding;
 		titles[title_count++] = label;
 		lv_obj_add_event_cb(label, title_deleted_cb, LV_EVENT_DELETE, NULL);
@@ -149,7 +154,7 @@ static void head_x_cb(void *obj, int32_t v) { lv_obj_set_style_translate_x(obj, 
 
 // The room at the right of a heading that its page's corner buttons stand in.
 static int corner_room(int i) {
-	int n = corner_said[i];
+	int n = corner_low[i] ? 0 : corner_said[i];
 	return n > 0 ? corner_pad + n * CORNER_BTN_SIZE + (n - 1) * CORNER_SLOT_GAP - 8 : 0; // up to the glyph of the first
 }
 
@@ -162,6 +167,22 @@ int settingsrow_title_corner_room(lv_obj_t *title) {
 	return 0;
 }
 
+static void head_place(int i, lv_obj_t *screen);
+
+void settingsrow_title_corner_below(lv_obj_t *title, bool below) {
+	for (int i = 0; i < title_count; i++) {
+		if (titles[i] == title) {
+			if (corner_low[i] != below) {
+				corner_low[i] = below;
+				if (heads[i]) {
+					head_place(i, lv_obj_get_parent(title));
+				}
+			}
+			return;
+		}
+	}
+}
+
 static void head_place_at(lv_obj_t *head, lv_obj_t *title, lv_obj_t *screen, int room) {
 	int32_t left = lv_obj_get_x(title) > 0 ? lv_obj_get_x(title) - 8 : 70;
 	int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
@@ -169,7 +190,102 @@ static void head_place_at(lv_obj_t *head, lv_obj_t *title, lv_obj_t *screen, int
 	lv_obj_set_pos(head, left, title_top - 6);
 }
 
-static void head_place(int i, lv_obj_t *screen) { head_place_at(heads[i], titles[i], screen, corner_room(i)); }
+// ---------------------------------------------------------------------------
+// The text look's big heading is never cut short for the buttons a page keeps
+// in its top right corner. A word that ends before them shares the line with
+// them as ever. One that does not keeps the whole line, running off the edge
+// of the screen if it must, and the buttons stand a line lower with the page's
+// content starting under them.
+//
+// Done here for every page at once, by what the pages have in common: their
+// corner buttons are buttons of the screen aligned to its top right, and their
+// content is whatever of the screen starts at settingsrow_content_top(). A
+// page that is built otherwise keeps its buttons where they were and the
+// heading stops short of them, as before. A list or a tiled page does this
+// itself (settingsrow_title_corner_below()).
+// ---------------------------------------------------------------------------
+#define TOOLS_LINE 44
+#define TOOLS_MARK LV_OBJ_FLAG_USER_1 // content this file has lowered
+
+static bool tools_button(lv_obj_t *obj, int content_top) {
+	return lv_obj_check_type(obj, &lv_button_class) && lv_obj_get_style_align(obj, 0) == LV_ALIGN_TOP_RIGHT &&
+		   lv_obj_get_style_y(obj, 0) < content_top;
+}
+
+static bool tools_content(lv_obj_t *obj, int i) {
+	if (obj == heads[i] || obj == titles[i] || lv_obj_check_type(obj, &lv_button_class) ||
+		lv_obj_check_type(obj, &lv_label_class) || lv_obj_has_flag(obj, LV_OBJ_FLAG_FLOATING)) {
+		return false;
+	}
+	lv_align_t align = lv_obj_get_style_align(obj, 0);
+	return align == LV_ALIGN_DEFAULT || align == LV_ALIGN_TOP_LEFT || align == LV_ALIGN_TOP_MID;
+}
+
+static void tools_move(lv_obj_t *obj, int by) {
+	lv_obj_set_y(obj, lv_obj_get_style_y(obj, 0) + by);
+	int32_t h = lv_obj_get_style_height(obj, 0);
+	if (!LV_COORD_IS_PCT(h) && h != LV_SIZE_CONTENT && h > 2 * TOOLS_LINE) {
+		lv_obj_set_height(obj, h - by);
+	}
+}
+
+// Puts the buttons and the content of title i's page where the look has them,
+// and returns the room the heading must leave at its right: none when the
+// buttons went under it.
+static int tools_line(int i, lv_obj_t *screen) {
+	int content_top = title_top + 2 * corner_pad + CORNER_BTN_SIZE;
+	uint32_t count = lv_obj_get_child_count(screen);
+	int shown = 0, built = 0;
+	bool content = false;
+	for (uint32_t c = 0; c < count; c++) {
+		lv_obj_t *obj = lv_obj_get_child(screen, (int32_t)c);
+		if (tools_button(obj, content_top)) {
+			built++;
+			shown += lv_obj_is_hidden(obj) ? 0 : 1;
+		} else if (tools_content(obj, i)) {
+			int32_t y = lv_obj_get_style_y(obj, 0);
+			content = content || y == content_top || (lv_obj_has_flag(obj, TOOLS_MARK) && y == content_top + TOOLS_LINE);
+		}
+	}
+	// What is there to see counts, where the page's buttons can be seen from
+	// here; what the page said, where they cannot.
+	int said = built > 0 ? shown : corner_said[i];
+	int room = said > 0 ? corner_pad + said * CORNER_BTN_SIZE + (said - 1) * CORNER_SLOT_GAP - 8 : 0;
+	bool lower = false;
+	if (theme_text_menu() && heads[i] && shown > 0 && content) {
+		lv_point_t size;
+		lv_text_get_size(&size, lv_label_get_text(heads[i]), &font_ui_72, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		int32_t left = lv_obj_get_x(titles[i]) > 0 ? lv_obj_get_x(titles[i]) - 8 : 70;
+		int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
+		lower = left + size.x > sw - room;
+	}
+	for (uint32_t c = 0; c < count; c++) {
+		lv_obj_t *obj = lv_obj_get_child(screen, (int32_t)c);
+		if (tools_button(obj, content_top)) {
+			lv_obj_set_style_translate_y(obj, lower ? content_top - 11 - lv_obj_get_style_y(obj, 0) : 0, 0);
+			lv_obj_set_style_translate_x(obj, lower ? 8 : 0, 0);
+		} else if (tools_content(obj, i)) {
+			int32_t y = lv_obj_get_style_y(obj, 0);
+			bool marked = lv_obj_has_flag(obj, TOOLS_MARK);
+			if (marked && y != content_top + TOOLS_LINE) {
+				lv_obj_remove_flag(obj, TOOLS_MARK); // its page has placed it anew
+				marked = false;
+			}
+			if (lower && !marked && y == content_top) {
+				tools_move(obj, TOOLS_LINE);
+				lv_obj_add_flag(obj, TOOLS_MARK);
+			} else if (!lower && marked) {
+				tools_move(obj, -TOOLS_LINE);
+				lv_obj_remove_flag(obj, TOOLS_MARK);
+			}
+		}
+	}
+	return lower ? 0 : room;
+}
+
+static void head_place(int i, lv_obj_t *screen) {
+	head_place_at(heads[i], titles[i], screen, corner_low[i] ? 0 : tools_line(i, screen));
+}
 
 static void head_dress(lv_obj_t *head) {
 	const theme_palette_t *p = theme();
@@ -190,6 +306,9 @@ static void head_drop(int i) {
 		lv_obj_delete(heads[i]);
 		heads[i] = NULL;
 		lv_obj_remove_flag(titles[i], LV_OBJ_FLAG_HIDDEN);
+		if (!corner_low[i]) {
+			tools_line(i, lv_obj_get_parent(titles[i])); // the buttons and the content back up
+		}
 	}
 }
 

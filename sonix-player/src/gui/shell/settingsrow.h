@@ -38,6 +38,9 @@ void settingsrow_title_corner_slots(lv_obj_t *title, gui_config_t *cfg, int butt
 // The width at the right of that heading its corner buttons stand in (0 when
 // the page declared none).
 int settingsrow_title_corner_room(lv_obj_t *title);
+// Says the page stands those buttons a line lower in the text look, under the
+// big heading: the heading then keeps its whole line and is never cut short.
+void settingsrow_title_corner_below(lv_obj_t *title, bool below);
 // Gives `head`, a label a page keeps in place of `title`, the face, colour and
 // place of the text look's big heading.
 void settingsrow_big_heading_for(lv_obj_t *head, lv_obj_t *title, lv_obj_t *screen);
