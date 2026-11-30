@@ -55,13 +55,21 @@ static void fit_title(lv_obj_t *label, int width);
 // label's own, which is what both callers of fit_title() pass.
 #define SETTINGSROW_MAX_TITLES 160
 static lv_obj_t *titles[SETTINGSROW_MAX_TITLES];
+// With the text menu on (theme_text_menu()), a page's heading is shown large,
+// thin, lower-case and faded instead: heads[i] stands in for titles[i]. Made
+// when its page is first shown that way (settingsrow_big_heading()).
+static lv_obj_t *heads[SETTINGSROW_MAX_TITLES];
 static int title_count;
+static int title_top;
 
 static void title_deleted_cb(lv_event_t *e) {
 	lv_obj_t *label = lv_event_get_target(e);
 	for (int i = 0; i < title_count; i++) {
 		if (titles[i] == label) {
+			// Its big heading is a child of the same page and goes with it.
 			titles[i] = titles[--title_count];
+			heads[i] = heads[title_count];
+			heads[title_count] = NULL;
 			return;
 		}
 	}
@@ -95,12 +103,129 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 	if (title_count == 0) {
 		fonts_register_change(refit_titles);
 	}
+	title_top = cfg->top_bar_height;
 	if (title_count < SETTINGSROW_MAX_TITLES) {
+		heads[title_count] = NULL;
 		titles[title_count++] = label;
 		lv_obj_add_event_cb(label, title_deleted_cb, LV_EVENT_DELETE, NULL);
 	}
 
 	return label;
+}
+
+static void head_lower(char *dst, size_t cap, const char *src) {
+	// ASCII and the two-byte Latin ranges the menus use; the rest as it is.
+	size_t o = 0;
+	const unsigned char *p = (const unsigned char *)src;
+	while (*p && o + 3 < cap) {
+		if (*p < 0x80) {
+			dst[o++] = (char)((*p >= 'A' && *p <= 'Z') ? *p + 32 : *p);
+			p++;
+		} else if ((*p & 0xE0) == 0xC0 && p[1]) {
+			uint32_t c = ((uint32_t)(*p & 0x1F) << 6) | (p[1] & 0x3F);
+			if (c >= 0xC0 && c <= 0xDE && c != 0xD7) c += 32;
+			else if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) c |= 1;
+			else if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) c = (c & 1) ? c + 1 : c;
+			else if (c >= 0x410 && c <= 0x42F) c += 32;
+			else if (c >= 0x400 && c <= 0x40F) c += 80;
+			dst[o++] = (char)(0xC0 | (c >> 6));
+			dst[o++] = (char)(0x80 | (c & 0x3F));
+			p += 2;
+		} else {
+			dst[o++] = (char)*p++;
+		}
+	}
+	dst[o] = 0;
+}
+
+static void head_x_cb(void *obj, int32_t v) { lv_obj_set_style_translate_x(obj, v, 0); }
+
+static void head_drop(int i) {
+	if (heads[i]) {
+		lv_obj_delete(heads[i]);
+		heads[i] = NULL;
+		lv_obj_remove_flag(titles[i], LV_OBJ_FLAG_HIDDEN);
+	}
+}
+
+// Theme, skin or switch changed: without the text menu every page gets its
+// own heading back; with it, the page now shown is redone and the others
+// follow as they are shown.
+static void heads_refresh(void) {
+	bool text = theme_text_menu();
+	for (int i = 0; i < title_count; i++) {
+		if (!text) {
+			head_drop(i);
+		}
+	}
+	if (text) {
+		settingsrow_big_heading(lv_screen_active(), 0);
+	}
+}
+
+void settingsrow_big_heading(lv_obj_t *screen, int dir) {
+	static bool hooked;
+	if (!hooked) {
+		hooked = true;
+		theme_register_refresh(heads_refresh);
+	}
+	for (int i = 0; i < title_count; i++) {
+		lv_obj_t *title = titles[i];
+		if (!title || lv_obj_get_parent(title) != screen) {
+			continue;
+		}
+		if (!theme_text_menu()) {
+			head_drop(i);
+			return;
+		}
+		if (!heads[i]) {
+			if (lv_obj_has_flag(title, LV_OBJ_FLAG_HIDDEN)) {
+				return; // put away by its page (a tiled page draws its own)
+			}
+			heads[i] = lv_label_create(screen);
+			lv_obj_add_flag(heads[i], LV_OBJ_FLAG_IGNORE_LAYOUT);
+			lv_obj_remove_flag(heads[i], LV_OBJ_FLAG_CLICKABLE);
+			lv_label_set_long_mode(heads[i], LV_LABEL_LONG_CLIP);
+			lv_obj_move_to_index(heads[i], 0); // behind the page's content
+			lv_obj_add_flag(title, LV_OBJ_FLAG_HIDDEN);
+		}
+		lv_obj_t *head = heads[i];
+		char buf[200];
+		head_lower(buf, sizeof(buf), lv_label_get_text(title));
+		if (strcmp(lv_label_get_text(head), buf) != 0) {
+			lv_label_set_text(head, buf);
+		}
+		const theme_palette_t *p = theme();
+		lv_obj_set_style_text_font(head, &font_ui_72, 0);
+		lv_obj_set_style_text_color(head, lv_color_mix(p->text_primary, p->screen_bg, 96), 0);
+		int32_t left = lv_obj_get_x(title) > 0 ? lv_obj_get_x(title) - 8 : 70;
+		int32_t sw = lv_obj_get_width(screen) > 0 ? lv_obj_get_width(screen) : 360;
+		lv_obj_set_size(head, sw - left, lv_font_get_line_height(&font_ui_72));
+		lv_obj_set_pos(head, left, title_top - 6);
+		lv_anim_delete(head, head_x_cb);
+		lv_obj_set_style_translate_x(head, 0, 0);
+		if (dir != 0) {
+			// A little further than the page glides, so it trails the page in.
+			lv_anim_t a;
+			lv_anim_init(&a);
+			lv_anim_set_var(&a, head);
+			lv_anim_set_exec_cb(&a, head_x_cb);
+			lv_anim_set_values(&a, dir > 0 ? 90 : -90, 0);
+			lv_anim_set_duration(&a, 420);
+			lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+			lv_anim_start(&a);
+		}
+		return;
+	}
+}
+
+lv_obj_t *settingsrow_title_of(lv_obj_t *screen) {
+	for (int i = 0; i < title_count; i++) {
+		if (titles[i] && lv_obj_get_parent(titles[i]) == screen) {
+			return titles[i];
+		}
+	}
+	return NULL;
 }
 
 int settingsrow_content_top(gui_config_t *cfg) {

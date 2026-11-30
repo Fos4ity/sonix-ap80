@@ -12,7 +12,9 @@
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/shell/main_menu.h"
+#include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/motion.h"
+#include "src/gui/shell/settingsrow.h"
 #include "src/gui/library/music.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/theme.h"
@@ -540,8 +542,14 @@ static void load_screen(lv_obj_t *target_screen, int dir) {
 
 	bool changed = lv_screen_active() != target_screen;
 	lv_screen_load(target_screen);
-	if (changed && !back_swipe_landing) {
-		motion_page_enter(target_screen, dir);
+	// A page of the text menu brings its own entrance (its words arrive one
+	// after another); every other page glides.
+	if (changed && !gridpage_text_enter(target_screen, back_swipe_landing ? 0 : dir)) {
+		// Before the glide takes its picture of the page.
+		settingsrow_big_heading(target_screen, 0);
+		if (!back_swipe_landing) {
+			motion_page_enter(target_screen, dir);
+		}
 	}
 }
 

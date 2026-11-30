@@ -159,6 +159,11 @@ int theme_get_card_radius(void); // 0, 6, 12 (default), 20
 // .theme file), honoured while the icon pack of the skin's name is on.
 bool theme_skin_dressed(void);
 bool theme_flat_tiles(void);
+// The text menu of a flat-tile skin: words instead of tiles (see gridpage.c).
+// _wanted is the stored choice, theme_text_menu() whether it shows now.
+bool theme_text_menu_wanted(void);
+bool theme_text_menu(void);
+void theme_set_text_menu(bool on);
 // The icon pack changed: the shape a skin gives may have come or gone.
 void theme_look_changed(void);
 void theme_set_card_radius(int px);

@@ -938,6 +938,30 @@ bool theme_skin_dressed(void) {
 
 bool theme_flat_tiles(void) { return theme_skin_dressed() && skins[skin_index].flat_tiles; }
 
+// The text menu: instead of flat tiles, the tiled pages as lists of large thin
+// words under a giant faded heading. A choice of its own ([ui] text_menu),
+// offered for the skins that have flat tiles.
+static int text_menu = -1;
+
+bool theme_text_menu_wanted(void) {
+	if (text_menu < 0) {
+		text_menu = config_get_bool("ui", "text_menu", false) ? 1 : 0;
+	}
+	return text_menu == 1;
+}
+
+bool theme_text_menu(void) { return theme_flat_tiles() && theme_text_menu_wanted(); }
+
+void theme_set_text_menu(bool on) {
+	if (theme_text_menu_wanted() == on) {
+		return;
+	}
+	text_menu = on ? 1 : 0;
+	config_set_bool("ui", "text_menu", on);
+	config_save();
+	theme_look_changed();
+}
+
 static bool square_look(void) { return theme_skin_dressed() && skins[skin_index].square; }
 
 static int effective_radius(void) { return square_look() ? 0 : card_radius; }
