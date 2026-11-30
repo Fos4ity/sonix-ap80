@@ -308,32 +308,53 @@ static void refresh_nothing_toggle(void) {
 	refresh_text_toggle();
 }
 
-// The text look of a flat-tile skin (Mosaic): its pages as large words and
-// plain lines instead of tiles and cards. It belongs to the whole skin, so its
-// switch sits right under that one and is only there while such a skin is on.
-static lv_obj_t *text_toggle;
-static lv_obj_t *text_card;
-static lv_obj_t *text_note;
+// What a whole skin can do beyond colours, font and icons: one switch each,
+// right under "Whole skin", and only there while the skin now on has it. A skin
+// with a feature of its own adds a line to SKIN_EXTRAS; nothing else changes.
+typedef struct {
+	const char *name_cz, *name_en;
+	const char *note_cz, *note_en;
+	bool (*offered)(void);	// the skin now on has it (and Whole skin is on)
+	bool (*get)(void);		// the stored choice
+	void (*set)(bool on);
+} skin_extra_t;
+
+static const skin_extra_t SKIN_EXTRAS[] = {
+	// Mosaic: its pages as large words and plain lines instead of tiles and cards.
+	{"Textov\xC3\xBD vzhled", "Text look", "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet.",
+	 "Words instead of tiles, lines without cards.", theme_flat_tiles, theme_text_menu_wanted, theme_set_text_menu},
+};
+#define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
+
+static lv_obj_t *extra_card[SKIN_EXTRA_COUNT];
+static lv_obj_t *extra_toggle[SKIN_EXTRA_COUNT];
+static lv_obj_t *extra_note[SKIN_EXTRA_COUNT];
 
 static void refresh_text_toggle(void) {
-	if (!text_toggle) return;
-	bool has = theme_flat_tiles();
-	if (has && theme_text_menu_wanted()) {
-		lv_obj_add_state(text_toggle, LV_STATE_CHECKED);
-	} else {
-		lv_obj_remove_state(text_toggle, LV_STATE_CHECKED);
+	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
+		if (!extra_toggle[i]) continue;
+		bool has = SKIN_EXTRAS[i].offered() && whole_skin_on();
+		if (has && SKIN_EXTRAS[i].get()) {
+			lv_obj_add_state(extra_toggle[i], LV_STATE_CHECKED);
+		} else {
+			lv_obj_remove_state(extra_toggle[i], LV_STATE_CHECKED);
+		}
+		lv_obj_set_hidden(extra_card[i], !has);
+		if (extra_note[i]) lv_obj_set_hidden(extra_note[i], !has);
 	}
-	if (text_card) lv_obj_set_hidden(text_card, !has);
-	if (text_note) lv_obj_set_hidden(text_note, !has);
 }
 
-static void text_toggle_cb(lv_event_t *e) {
-	(void)e;
-	if (!theme_flat_tiles()) {
-		lv_obj_remove_state(text_toggle, LV_STATE_CHECKED);
+static void skin_extra_cb(lv_event_t *e) {
+	lv_obj_t *toggle = lv_event_get_target(e);
+	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
+		if (extra_toggle[i] != toggle) continue;
+		if (!SKIN_EXTRAS[i].offered()) {
+			lv_obj_remove_state(toggle, LV_STATE_CHECKED);
+			return;
+		}
+		SKIN_EXTRAS[i].set(lv_obj_has_state(toggle, LV_STATE_CHECKED));
 		return;
 	}
-	theme_set_text_menu(lv_obj_has_state(text_toggle, LV_STATE_CHECKED));
 }
 
 static void whole_toggle_cb(lv_event_t *e) {
@@ -690,10 +711,12 @@ void appearance_init(gui_config_t *cfg) {
 	// One switch for the whole look: with it on, a theme brings its font and
 	// icons along (Nothing its own, Sonix the built-in ones).
 	settingsrow_toggle(container, cz ? "Cel\xC3\xBD skin" : "Whole skin", &whole_toggle, whole_toggle_cb);
-	// ...and under it, while the skin has one, its text look.
-	text_card = settingsrow_toggle(container, cz ? "Textov\xC3\xBD vzhled" : "Text look", &text_toggle, text_toggle_cb);
-	text_note = add_note(container, cz ? "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet."
-						   : "Words instead of tiles, lines without cards.");
+	// ...and under it, what the skin now on can do beyond that.
+	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
+		extra_card[i] = settingsrow_toggle(container, cz ? SKIN_EXTRAS[i].name_cz : SKIN_EXTRAS[i].name_en, &extra_toggle[i], skin_extra_cb);
+		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
+		extra_note[i] = note && note[0] ? add_note(container, note) : NULL;
+	}
 	refresh_nothing_toggle();
 	add_note(container, cz ? "Motiv zm\xC4\x9Bn\xC3\xAD i p\xC3\xADsmo a ikony, ne jen barvy."
 						   : "A theme also changes the font and icons, not just the colours.");
