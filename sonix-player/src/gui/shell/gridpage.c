@@ -72,6 +72,7 @@ static void apply_tile_icon_mode(lv_obj_t *icon) {
 }
 
 static void refresh_grid_icons(void);
+static void refresh_grid_icons_now(void);
 static void shape_tile(lv_obj_t *tile);
 static void shape_grid(lv_obj_t *grid);
 // The two children add_tile() puts on every tile, in the order it makes them.
@@ -103,7 +104,20 @@ void gridpage_icons_changed(void) {
 	refresh_grid_icons();
 }
 
+static void text_fonts_retire(void);
+
 static void refresh_grid_icons(void) {
+	// A skin that brings colours, a font and icons asks three times in a
+	// row: the tiles of every page are shaped once, when it has all arrived.
+	if (theme_batch_open()) {
+		theme_batch_touch();
+		return;
+	}
+	refresh_grid_icons_now();
+	text_fonts_retire(); // nothing is drawn with the faces of before any more
+}
+
+static void refresh_grid_icons_now(void) {
 	for (int g = 0; g < tracked_grid_count; g++) {
 		lv_obj_t *grid = tracked_grids[g];
 		if (!grid) {
@@ -693,16 +707,29 @@ static void text_fonts_drop(void) {
 static void refresh_grid_icons(void);
 static void fly_land(void);
 
+static lv_font_t *text_retired[8];
+static int text_retired_count;
+
 static void text_fonts_changed(void) {
 	if (!text_word_font && !text_head_font) {
 		return;
 	}
-	lv_font_t *old_word = text_word_font, *old_head = text_head_font;
+	// The faces of before are closed once every text grid has taken the new
+	// ones, which may be later than here (refresh_grid_icons()).
+	if (text_retired_count + 2 <= (int)(sizeof(text_retired) / sizeof(text_retired[0]))) {
+		text_retired[text_retired_count++] = text_word_font;
+		text_retired[text_retired_count++] = text_head_font;
+	} // else left open: a few kilobytes, never a face closed under a label
 	text_word_font = text_head_font = NULL;
 	fly_land();	      // a word in flight is drawn with the old face
 	refresh_grid_icons(); // every text grid takes the new faces
-	fonts_preview_close(old_word);
-	fonts_preview_close(old_head);
+}
+
+static void text_fonts_retire(void) {
+	for (int i = 0; i < text_retired_count; i++) {
+		fonts_preview_close(text_retired[i]);
+	}
+	text_retired_count = 0;
 }
 
 // The two faces of the text menu, in the interface's own font at sizes it does

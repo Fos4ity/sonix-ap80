@@ -132,8 +132,11 @@ static bool tnp_on(void) { return tnp_root != NULL; }
 
 static bool tnp_words_showing(void) { return tnp_root && tnp_words; }
 
-static lv_color_t tnp_ink(void) { return tnp_have_bg ? lv_color_white() : theme()->text_primary; }
-static lv_color_t tnp_paper(void) { return tnp_have_bg ? lv_color_black() : theme()->screen_bg; }
+// On the blurred sleeve of a dark skin the page is white on black whatever
+// the skin's colours. A light skin has the sleeve washed towards white
+// (player_light_sleeve()) and the page in its own dark ink on its own paper.
+static lv_color_t tnp_ink(void) { return tnp_have_bg && theme()->dark ? lv_color_white() : theme()->text_primary; }
+static lv_color_t tnp_paper(void) { return tnp_have_bg && theme()->dark ? lv_color_black() : theme()->screen_bg; }
 
 // --- Parts -------------------------------------------------------------------
 

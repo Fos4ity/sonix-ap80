@@ -1415,6 +1415,11 @@ static char cover_shown_path[512];
 
 static void reload_cover(const char *filepath);
 
+// The text look's page in a light skin is a light page with dark writing: the
+// blurred sleeve behind it is washed towards white instead of dimmed. Every
+// other player keeps the dark sleeve in both themes.
+static bool player_light_sleeve(void) { return theme_text_menu() && !theme()->dark; }
+
 // Shows the placeholder and asks the worker for the album art of `filepath`.
 // Nothing is read or decoded here: on the X1600E that work is seconds long,
 // and doing it on this thread at every track change -- including the automatic
@@ -4240,11 +4245,14 @@ static void player_refresh_theme(void) {
 		return;
 
 	static bool prev_dark = true;
+	static bool prev_light_sleeve = false;
 	static uint32_t prev_bg = 0;
 	lv_color_t bg = theme()->screen_bg;
 	uint32_t cur_bg = ((uint32_t)bg.red << 16) | ((uint32_t)bg.green << 8) | bg.blue;
-	bool palette_changed = (prev_dark != theme()->dark) || (prev_bg != cur_bg);
+	bool palette_changed = (prev_dark != theme()->dark) || (prev_bg != cur_bg) ||
+						   (prev_light_sleeve != player_light_sleeve());
 	prev_dark = theme()->dark;
+	prev_light_sleeve = player_light_sleeve();
 	prev_bg = cur_bg;
 
 	if (studio_box) {
@@ -4254,9 +4262,10 @@ static void player_refresh_theme(void) {
 	lv_obj_set_style_bg_color(cover_panel, theme()->cover_bg, 0);
 	lv_obj_set_style_image_recolor(cover_placeholder_icon, theme()->text_secondary, 0);
 	apply_custom_art_layout();
-	// The backdrop over a loaded cover is always the dark treatment -- same
-	// look in both themes; only the no-cover panel follows the theme.
-	cover_set_backdrop_light(false);
+	// The backdrop over a loaded cover is the dark treatment in both themes;
+	// only the no-cover panel follows the theme. The one exception is the
+	// text look's page in a light skin (player_light_sleeve()).
+	cover_set_backdrop_light(player_light_sleeve());
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
 	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
@@ -7094,9 +7103,10 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_PRESS_LOST, NULL);
 	lv_obj_move_foreground(panel_edge);
 
-	// The backdrop over a loaded cover is always the dark treatment -- same
-	// look in both themes; only the no-cover panel follows the theme.
-	cover_set_backdrop_light(false);
+	// The backdrop over a loaded cover is the dark treatment in both themes;
+	// only the no-cover panel follows the theme. The one exception is the
+	// text look's page in a light skin (player_light_sleeve()).
+	cover_set_backdrop_light(player_light_sleeve());
 
 	// The status bar over the player, as it was left.
 	bar_height = (int)cfg->top_bar_height;
