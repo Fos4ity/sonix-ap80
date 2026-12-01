@@ -170,6 +170,8 @@ bool theme_text_menu_wanted(void);
 bool theme_text_menu(void);
 void theme_set_text_menu(bool on);
 // The Nothing skin's turntable player (see nowplaying/turntable.inc).
+// "Not a Thing" for the Nothing skin, its packs and fonts; any other name as it is.
+const char *theme_shown_name(const char *name);
 bool theme_nothing_dressed(void);
 // Which player the Nothing skin shows: the usual one, the record, the cassette.
 enum { THEME_NOTHING_BASIC = 0, THEME_NOTHING_RECORD = 1, THEME_NOTHING_CASSETTE = 2 };

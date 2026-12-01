@@ -970,6 +970,24 @@ void theme_set_text_menu(bool on) {
 // the cassette.
 static int nothing_player = -1;
 
+// The name a skin, icon pack or font folder is shown under. The Nothing
+// skin is called "Not a Thing" wherever it is shown; its files, folders and the
+// saved settings keep the old name, so nothing on a card has to move.
+const char *theme_shown_name(const char *name) {
+	if (!name) {
+		return "";
+	}
+	if (strncmp(name, "Nothing", 7) == 0 && (name[7] == 0 || name[7] == ' ')) {
+		static char shown[4][64];
+		static int next;
+		char *out = shown[next];
+		next = (next + 1) % 4;
+		snprintf(out, sizeof(shown[0]), "Not a Thing%s", name + 7);
+		return out;
+	}
+	return name;
+}
+
 bool theme_nothing_dressed(void) {
 	return theme_skin_dressed() && strncmp(skins[skin_index].name, "Nothing", 7) == 0;
 }
