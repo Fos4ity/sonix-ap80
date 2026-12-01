@@ -58,7 +58,7 @@ static const char *preset_label(int index) {
 
 const char *lookpicker_theme_name(void) {
 	int skin = theme_get_skin();
-	return skin >= 0 ? theme_skin_name(skin) : preset_label(theme_get_preset());
+	return skin >= 0 ? theme_shown_name(theme_skin_name(skin)) : preset_label(theme_get_preset());
 }
 
 static void apply_theme_row(int i) {
@@ -205,7 +205,7 @@ static lv_obj_t *add_theme_row(lv_obj_t *list, int index, const char *name, cons
 	lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_font(text, &font_ui_22, 0);
 	lv_obj_set_style_text_color(text, p->text_primary, 0);
-	lv_label_set_text(text, name);
+	lv_label_set_text(text, theme_shown_name(name));
 	lv_obj_set_clickable(text, false);
 
 	// A whole skin shows its music tile: it brings its icons along. A colour
@@ -437,10 +437,10 @@ static void open_list(pick_kind_t what, const char *title, void (*on_done)(void)
 			// The name in its own face, and a line of sample text under it.
 			row_font[i] = fonts_preview_open(row_name[i], PREVIEW_FONT_PX);
 			const lv_font_t *face = row_font[i] ? row_font[i] : &font_ui_24;
-			add_label(row, row_name[i][0] ? row_name[i] : "MiSans", face, false);
+			add_label(row, row_name[i][0] ? theme_shown_name(row_name[i]) : "MiSans", face, false);
 			add_label(row, "Abc \xC4\x8D\xC5\x99\xC5\xBE 0123  12:45", face, true);
 		} else {
-			add_label(row, row_name[i][0] ? row_name[i] : "Sonix", &font_ui_22, false);
+			add_label(row, row_name[i][0] ? theme_shown_name(row_name[i]) : "Sonix", &font_ui_22, false);
 			lv_obj_t *strip = lv_obj_create(row);
 			lv_obj_set_size(strip, lv_pct(100), LV_SIZE_CONTENT);
 			lv_obj_set_style_bg_opa(strip, LV_OPA_TRANSP, 0);
