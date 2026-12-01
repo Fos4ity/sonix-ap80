@@ -316,7 +316,7 @@ static int ntp_build_cassette(int sw, int top, int bottom) {
 	for (int i = 0; i < 2; i++) {
 		int cx = i == 0 ? wh / 2 + N(4) : ww - wh / 2 - N(4);
 		ntp_pack[i] = ntp_ring(win, cx, wh / 2, 2 * ntp_pack_min, 0, lv_color_hex(0x5A5A5A), true);
-		ntp_reel[i] = ntp_ring(win, cx, wh / 2, reel_d, N(2), lv_color_black(), true);
+		ntp_reel[i] = ntp_ring(win, cx, wh / 2, reel_d, 0, theme()->accent, true); // red hubs, as the record's label
 		lv_obj_add_event_cb(ntp_reel[i], ntp_reel_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
 	}
 	ntp_pack_r[0] = ntp_pack_r[1] = -1;
@@ -768,7 +768,7 @@ static void ntp_build(void) {
 	lv_obj_set_width(ntp_album, sw - 2 * N(60));
 
 	int title_y;
-	ntp_cassette = config_get_bool("ui", "nothing_cassette", false);
+	ntp_cassette = theme_cassette_wanted();
 	if (ntp_cassette) {
 		title_y = N(412) - dy;
 		ntp_build_cassette(sw, top_y + N(24), title_y - N(20));
@@ -934,6 +934,9 @@ static void ntp_ensure(void) {
 	if (!hooked) {
 		hooked = true;
 		fonts_register_change(ntp_fonts_changed);
+	}
+	if (ntp_root && ntp_cassette != theme_cassette_wanted()) {
+		ntp_destroy(); // record and cassette swapped: built again below
 	}
 	if (!ntp_root) {
 		ntp_build();

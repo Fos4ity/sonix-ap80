@@ -174,6 +174,8 @@ bool theme_nothing_dressed(void);
 bool theme_turntable_wanted(void);
 bool theme_turntable(void);
 void theme_set_turntable(bool on);
+bool theme_cassette_wanted(void);
+void theme_set_cassette(bool on);
 // The icon pack changed: the shape a skin gives may have come or gone.
 void theme_look_changed(void);
 void theme_set_card_radius(int px);
