@@ -21,7 +21,7 @@
 
 #define NTP_RPM_DEG_PER_S 200.0 // 33 1/3 turns a minute
 
-enum { NG_BACK, NG_MORE, NG_SHUFFLE, NG_PREV, NG_PLAY, NG_PAUSE, NG_NEXT, NG_REPEAT, NG_REPEAT1, NG_NOTE, NG_COUNT };
+enum { NG_BACK, NG_MORE, NG_SHUFFLE, NG_PREV, NG_PLAY, NG_PAUSE, NG_NEXT, NG_REPEAT, NG_REPEAT1, NG_NOTE, NG_LYRICS, NG_AA, NG_COUNT };
 
 static const struct {
 	const char *file, *instead;
@@ -37,6 +37,8 @@ static const struct {
 	[NG_REPEAT] = {"repeat", NULL, 26},
 	[NG_REPEAT1] = {"repeat-1", "repeat", 26},
 	[NG_NOTE] = {"music-note", NULL, 64},
+	[NG_LYRICS] = {"microphone", NULL, 26},
+	[NG_AA] = {"text-size", NULL, 26},
 };
 
 static lv_obj_t *ntp_root;
@@ -63,6 +65,17 @@ static int ntp_pack_r[2] = {-1, -1};
 static int ntp_pack_min, ntp_pack_max;
 static int ntp_angle = -1; // the groove mark's angle in degrees, as drawn
 static int ntp_r_in, ntp_r_out;
+// The words in place of the sleeve: a microphone in the top row swaps them in
+// and out, Aa beside them opens the player's own lyrics menu (size, timing).
+static bool ntp_words;
+static lv_obj_t *ntp_lyr_btn, *ntp_lyr_dot, *ntp_lyr, *ntp_aa;
+static int ntp_lyr_line = -3; // the line drawn; -3 = nothing drawn yet
+static unsigned ntp_lyr_gen;
+static lv_font_t *ntp_f_lyr[LYRICS_SIZES];
+static void ntp_lyrics_follow(double seconds);
+static void ntp_words_cb(lv_event_t *e);
+static void ntp_aa_cb(lv_event_t *e);
+static lv_font_t *ntp_font(const char *face, bool bold, int px);
 
 static bool ntp_czech(void) {
 	const char *l = lang_current();
@@ -376,6 +389,8 @@ static const char *const NTP_DOTS[NG_COUNT][8] = {
 	[NG_NEXT] = {"#....#", "##...#", "###..#", "####.#", "###..#", "##...#", "#....#", NULL},
 	[NG_REPEAT] = {"......#..", ".#######.", "#.....#..", "#.......#", "..#.....#", ".#######.", "..#......", NULL},
 	[NG_REPEAT1] = {"......#..", ".#######.", "#.....#..", "#...#...#", "..#.....#", ".#######.", "..#......", NULL},
+	[NG_LYRICS] = {"..###..", ".#####.", ".#####.", "#.###.#", "#.....#", ".#####.", "...#...", NULL},
+	[NG_AA] = {".##......", "#..#.....", "#..#..##.", "####....#", "#..#..###", "#..#.#..#", "#..#..###", NULL},
 };
 
 static void ntp_dots_draw_cb(lv_event_t *e) {
@@ -486,6 +501,7 @@ static void ntp_smooth(double seconds) {
 	if (!ntp_root) {
 		return;
 	}
+	ntp_lyrics_follow(seconds);
 	ntp_spin_to(seconds);
 	if (ntp_seeking || view_length <= 0.1) {
 		return;
@@ -639,6 +655,166 @@ static void ntp_repeat_cb(lv_event_t *e) {
 	update_repeat_button();
 }
 
+// --- The words -----------------------------------------------------------------
+
+static bool ntp_words_showing(void) { return ntp_root && ntp_words; }
+
+// The popover of the player's lyrics menu hangs from Aa while the words are up.
+static lv_obj_t *ntp_lyrics_anchor(void) { return ntp_words_showing() && ntp_aa ? ntp_aa : NULL; }
+
+// The line being sung in the skin's dot face, at the size the lyrics menu
+// sets (the same four steps as the usual player's words).
+static const lv_font_t *ntp_lyr_font(void) {
+	static const int px[LYRICS_SIZES] = {22, 26, 28, 32};
+	lyrics_font(); // reads the stored size
+	int i = lyrics_text_size;
+	if (!ntp_f_lyr[i]) {
+		ntp_f_lyr[i] = ntp_font("Nothing", true, N(px[i]));
+	}
+	return ntp_f_lyr[i] ? ntp_f_lyr[i] : lyrics_font();
+}
+
+static lv_obj_t *ntp_lyr_row(const char *text, const lv_font_t *font, int y, int max_rows, lv_color_t color, int *h_out) {
+	int w = lv_obj_get_content_width(ntp_lyr);
+	lv_point_t size;
+	lv_text_get_size(&size, text, font, 0, 0, w, LV_TEXT_FLAG_NONE);
+	int line = lv_font_get_line_height(font);
+	int h = LV_CLAMP(line, size.y, line * max_rows);
+	lv_obj_t *l = lv_label_create(ntp_lyr);
+	lv_obj_set_pos(l, 0, y);
+	lv_obj_set_size(l, w, h);
+	lv_label_set_long_mode(l, max_rows > 1 ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT);
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_color(l, color, 0);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_clickable(l, false);
+	lv_label_set_text(l, text);
+	*h_out = h;
+	return l;
+}
+
+// Timed words: the line before small and faint, the one being sung large in
+// dot letters, the ones after small and grey for as far as there is room.
+// Untimed: the whole text, to be scrolled with a finger.
+static void ntp_lyr_draw(int line) {
+	lv_obj_clean(ntp_lyr);
+	lv_obj_scroll_to_y(ntp_lyr, 0, LV_ANIM_OFF);
+	ntp_lyr_line = line;
+	ntp_lyr_gen = lyrics_generation;
+	const lv_font_t *small = ntp_f_small ? ntp_f_small : &font_ui_18;
+	lv_color_t grey = lv_color_hex(0x9A9A9A), faint = lv_color_hex(0x5A5A5A);
+	int room = lv_obj_get_content_height(ntp_lyr), h = 0, y = 0;
+	if (!lyrics_loaded || lyrics_cur.count == 0) {
+		lv_obj_set_scrollable(ntp_lyr, false);
+		lv_obj_t *l = ntp_lyr_row(lyrics_loaded ? tr("lyrics_none") : "...", small, 0, 2, grey, &h);
+		lv_obj_set_y(l, (room - h) / 2);
+		return;
+	}
+	if (!lyrics_cur.synced) {
+		for (int i = 0; i < lyrics_cur.count; i++) {
+			const char *t = lyrics_cur.lines[i].text;
+			ntp_lyr_row(t[0] ? t : " ", small, y, 12, lv_color_white(), &h);
+			y += h + N(4);
+		}
+		lv_obj_set_scrollable(ntp_lyr, true);
+		return;
+	}
+	lv_obj_set_scrollable(ntp_lyr, false);
+	int small_h = lv_font_get_line_height(small);
+	y = room / 6;
+	int before = line - 1;
+	while (before >= 0 && !lyrics_cur.lines[before].text[0]) {
+		before--;
+	}
+	if (before >= 0) {
+		ntp_lyr_row(lyrics_cur.lines[before].text, small, y, 1, faint, &h);
+	}
+	y += small_h + N(10);
+	const char *now = line >= 0 ? lyrics_cur.lines[line].text : "";
+	ntp_lyr_row(now[0] ? now : "...", ntp_lyr_font(), y, 4, lv_color_white(), &h);
+	y += h + N(12);
+	// The last row stays clear of Aa in the corner.
+	for (int i = line + 1; i < lyrics_cur.count && y + small_h <= room - N(40); i++) {
+		if (!lyrics_cur.lines[i].text[0]) {
+			continue;
+		}
+		ntp_lyr_row(lyrics_cur.lines[i].text, small, y, 1, grey, &h);
+		y += h + N(6);
+	}
+}
+
+static int ntp_lyr_line_now(double seconds) {
+	if (!lyrics_loaded || !lyrics_cur.synced || lyrics_cur.count == 0) {
+		return -1;
+	}
+	return lyrics_line_at(&lyrics_cur, (int32_t)(seconds * 1000.0) + lyrics_offset_ms);
+}
+
+// New words (another track, the download arrived, another size): drawn again.
+static void ntp_lyrics_changed(void) {
+	if (!ntp_words_showing()) {
+		ntp_lyr_line = -3;
+		return;
+	}
+	device_state_t state;
+	device_state_get(&state);
+	ntp_lyr_draw(ntp_lyr_line_now(state.progress_current_secs));
+}
+
+static void ntp_lyrics_follow(double seconds) {
+	if (!ntp_words_showing()) {
+		return;
+	}
+	if (ntp_lyr_gen != lyrics_generation || ntp_lyr_line == -3) {
+		ntp_lyrics_changed();
+		return;
+	}
+	if (!lyrics_loaded || !lyrics_cur.synced || lyrics_cur.count == 0) {
+		return;
+	}
+	int line = ntp_lyr_line_now(seconds);
+	// A pause between verses keeps the last words up.
+	if (line >= 0 && !lyrics_cur.lines[line].text[0] && ntp_lyr_line >= 0 && ntp_lyr_line < line) {
+		return;
+	}
+	if (line != ntp_lyr_line) {
+		ntp_lyr_draw(line);
+	}
+}
+
+static void ntp_words_set(bool on) {
+	if (!ntp_root || on == ntp_words) {
+		return;
+	}
+	ntp_words = on;
+	lv_obj_set_hidden(ntp_lyr, !on);
+	lv_obj_set_hidden(ntp_aa, !on);
+	lv_obj_set_hidden(ntp_lyr_dot, !on);
+	if (on) {
+		lv_obj_move_foreground(ntp_lyr);
+		lv_obj_move_foreground(ntp_aa);
+		ntp_lyr_line = -3;
+		ntp_lyrics_changed();
+	} else {
+		lv_obj_clean(ntp_lyr);
+	}
+	lyrics_screen_hold_update();
+}
+
+static void ntp_words_cb(lv_event_t *e) {
+	(void)e;
+	if (ntp_tap_ok()) {
+		ntp_words_set(!ntp_words);
+	}
+}
+
+static void ntp_aa_cb(lv_event_t *e) {
+	(void)e;
+	if (ntp_tap_ok()) {
+		lyrics_opts_menu();
+	}
+}
+
 // --- Building and taking down --------------------------------------------------
 
 static lv_obj_t *ntp_button(int cx, int cy, int w, int h, int glyph, lv_event_cb_t cb) {
@@ -683,6 +859,14 @@ static void ntp_destroy(void) {
 	ntp_shell = ntp_reel[0] = ntp_reel[1] = ntp_pack[0] = ntp_pack[1] = NULL;
 	ntp_track = ntp_fill = ntp_knob = ntp_seek = NULL;
 	ntp_shuffle = ntp_repeat = ntp_pill = ntp_dot[0] = ntp_dot[1] = NULL;
+	ntp_lyr_btn = ntp_lyr_dot = ntp_lyr = ntp_aa = NULL;
+	ntp_words = false;
+	ntp_lyr_line = -3;
+	for (int i = 0; i < LYRICS_SIZES; i++) {
+		fonts_preview_close(ntp_f_lyr[i]);
+		ntp_f_lyr[i] = NULL;
+	}
+	lyrics_screen_hold_update();
 	for (int i = 0; i < NG_COUNT; i++) {
 		iconpack_preview_free(ntp_glyphs[i]);
 		ntp_glyphs[i] = NULL;
@@ -763,9 +947,10 @@ static void ntp_build(void) {
 	lv_obj_t *back = ntp_button(N(30), top_y, N(44), N(44), NG_BACK, ntp_back_cb);
 	(void)back;
 	ntp_button(sw - N(30), top_y, N(44), N(44), NG_MORE, ntp_more_cb);
+	ntp_lyr_btn = ntp_button(sw - N(74), top_y, N(44), N(44), NG_LYRICS, ntp_words_cb);
 	ntp_album = ntp_label(top_y - lv_font_get_line_height(f_top) / 2, f_top, lv_color_white());
-	lv_obj_set_x(ntp_album, N(60));
-	lv_obj_set_width(ntp_album, sw - 2 * N(60));
+	lv_obj_set_x(ntp_album, N(100));
+	lv_obj_set_width(ntp_album, sw - 2 * N(100));
 
 	int title_y;
 	ntp_cassette = theme_cassette_wanted();
@@ -831,6 +1016,26 @@ static void ntp_build(void) {
 	lv_obj_set_style_image_recolor_opa(ntp_art_note, LV_OPA_COVER, 0);
 	lv_obj_set_style_image_opa(ntp_art_note, LV_OPA_60, 0);
 	lv_obj_center(ntp_art_note);
+
+	// The words' place: over the sleeve and the record (or the cassette), from
+	// under the top row to above the title. Hidden until the microphone is on.
+	int lyr_y = top_y + N(30), lyr_h = title_y - N(14) - lyr_y;
+	ntp_lyr = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_lyr);
+	lv_obj_set_pos(ntp_lyr, N(6), lyr_y);
+	lv_obj_set_size(ntp_lyr, sw - N(12), lyr_h); // wide enough to hide the cassette's sides
+	lv_obj_set_style_pad_hor(ntp_lyr, N(14), 0);
+	lv_obj_set_style_bg_color(ntp_lyr, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(ntp_lyr, LV_OPA_COVER, 0);
+	lv_obj_set_scrollbar_mode(ntp_lyr, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_set_scroll_dir(ntp_lyr, LV_DIR_VER);
+	lv_obj_set_scrollable(ntp_lyr, false);
+	lv_obj_set_clickable(ntp_lyr, true);
+	lv_obj_add_event_cb(ntp_lyr, ntp_words_cb, LV_EVENT_CLICKED, NULL); // a tap brings the sleeve back
+	player_sheet_attach_drag(ntp_lyr, false);
+	lv_obj_set_hidden(ntp_lyr, true);
+	ntp_aa = ntp_button(sw - N(30), lyr_y + lyr_h - N(22), N(44), N(44), NG_AA, ntp_aa_cb);
+	lv_obj_set_hidden(ntp_aa, true);
 
 	// Title and artist, centred under the record.
 	ntp_title = ntp_label(title_y, f_title, lv_color_white());
@@ -901,6 +1106,8 @@ static void ntp_build(void) {
 		ntp_dot[i] = ntp_ring(ntp_root, cx + (i ? 2 : -2) * step, row_y + N(20), N(5), 0, theme()->accent, true);
 		lv_obj_set_hidden(ntp_dot[i], true);
 	}
+	ntp_lyr_dot = ntp_ring(ntp_root, sw - N(74), top_y + N(18), N(5), 0, theme()->accent, true);
+	lv_obj_set_hidden(ntp_lyr_dot, true);
 
 	// The usual player waits under this one without being drawn.
 	lv_obj_set_hidden(cover_panel, true);
@@ -941,6 +1148,7 @@ static void ntp_ensure(void) {
 	for (int i = 0; i < 2; i++) {
 		lv_obj_set_style_bg_color(ntp_dot[i], theme()->accent, 0);
 	}
+	lv_obj_set_style_bg_color(ntp_lyr_dot, theme()->accent, 0);
 	ntp_cover_sync();
 	ntp_sync_texts();
 	ntp_sync_buttons();
