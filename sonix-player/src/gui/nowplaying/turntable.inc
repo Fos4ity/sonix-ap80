@@ -97,7 +97,15 @@ static int N(int v) { return v * ntp_scale / 360; }
 
 // The artist's red: the skin's accent lifted a little towards white, so that
 // the small letters read on black.
-static lv_color_t ntp_red_soft(void) { return lv_color_mix(lv_color_white(), theme()->accent, 60); }
+static lv_color_t ntp_red_soft(void) {
+	return theme()->dark ? lv_color_mix(lv_color_white(), theme()->accent, 60) : theme()->accent;
+}
+
+// The page's ink and paper: white on black in Not a Thing, black on off-white
+// in Not a Thing Light. ntp_shade(p) is p percent of the way from paper to ink.
+static lv_color_t ntp_ink(void) { return theme()->text_primary; }
+static lv_color_t ntp_paper(void) { return theme()->screen_bg; }
+static lv_color_t ntp_shade(int percent) { return lv_color_mix(ntp_ink(), ntp_paper(), (uint8_t)(percent * 255 / 100)); }
 
 // --- The record ----------------------------------------------------------------
 
@@ -141,7 +149,7 @@ static void ntp_disc_draw_cb(lv_event_t *e) {
 	dsc.p2.x = d.x1 + x2;
 	dsc.p2.y = d.y1 + y2;
 	dsc.width = N(2);
-	dsc.color = lv_color_white();
+	dsc.color = ntp_ink();
 	dsc.opa = LV_OPA_COVER;
 	lv_draw_line(layer, &dsc);
 }
@@ -255,7 +263,7 @@ static void ntp_shell_draw_cb(lv_event_t *e) {
 		dsc.p2.x = x0 + pts[i + 1][0];
 		dsc.p2.y = y0 + pts[i + 1][1];
 		dsc.width = N(2);
-		dsc.color = lv_color_white();
+		dsc.color = ntp_ink();
 		dsc.round_start = dsc.round_end = 1;
 		lv_draw_line(layer, &dsc);
 	}
@@ -269,7 +277,7 @@ static lv_obj_t *ntp_ring(lv_obj_t *parent, int cx, int cy, int d, int stroke, l
 	lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
 	if (stroke > 0) {
 		lv_obj_set_style_border_width(o, stroke, 0);
-		lv_obj_set_style_border_color(o, lv_color_white(), 0);
+		lv_obj_set_style_border_color(o, ntp_ink(), 0);
 	}
 	if (filled) {
 		lv_obj_set_style_bg_color(o, fill, 0);
@@ -292,18 +300,18 @@ static int ntp_build_cassette(int sw, int top, int bottom) {
 	lv_obj_set_size(ntp_shell, w, h);
 	lv_obj_set_style_radius(ntp_shell, N(12), 0);
 	lv_obj_set_style_border_width(ntp_shell, N(2), 0);
-	lv_obj_set_style_border_color(ntp_shell, lv_color_white(), 0);
+	lv_obj_set_style_border_color(ntp_shell, ntp_ink(), 0);
 	lv_obj_set_scrollable(ntp_shell, false);
 	lv_obj_set_clickable(ntp_shell, false);
 	lv_obj_add_event_cb(ntp_shell, ntp_shell_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
 	// Four screws, two holes in the strip.
 	int sc = N(12);
-	ntp_ring(ntp_shell, sc, sc, N(7), N(2), lv_color_black(), false);
-	ntp_ring(ntp_shell, w - sc, sc, N(7), N(2), lv_color_black(), false);
-	ntp_ring(ntp_shell, sc, h - sc, N(7), N(2), lv_color_black(), false);
-	ntp_ring(ntp_shell, w - sc, h - sc, N(7), N(2), lv_color_black(), false);
-	ntp_ring(ntp_shell, w * 36 / 100, h - N(17), N(10), N(2), lv_color_black(), false);
-	ntp_ring(ntp_shell, w * 64 / 100, h - N(17), N(10), N(2), lv_color_black(), false);
+	ntp_ring(ntp_shell, sc, sc, N(7), N(2), ntp_paper(), false);
+	ntp_ring(ntp_shell, w - sc, sc, N(7), N(2), ntp_paper(), false);
+	ntp_ring(ntp_shell, sc, h - sc, N(7), N(2), ntp_paper(), false);
+	ntp_ring(ntp_shell, w - sc, h - sc, N(7), N(2), ntp_paper(), false);
+	ntp_ring(ntp_shell, w * 36 / 100, h - N(17), N(10), N(2), ntp_paper(), false);
+	ntp_ring(ntp_shell, w * 64 / 100, h - N(17), N(10), N(2), ntp_paper(), false);
 
 	// The label: the sleeve, cut to the label's shape. A tap plays or pauses.
 	int lx = N(24), ly = N(14), lw = w - 2 * lx, lh = h - ly - N(46);
@@ -313,7 +321,7 @@ static int ntp_build_cassette(int sw, int top, int bottom) {
 	lv_obj_set_size(ntp_art_box, lw, lh);
 	lv_obj_set_style_radius(ntp_art_box, N(6), 0);
 	lv_obj_set_style_clip_corner(ntp_art_box, true, 0);
-	lv_obj_set_style_bg_color(ntp_art_box, lv_color_hex(0x1A1A1A), 0);
+	lv_obj_set_style_bg_color(ntp_art_box, ntp_shade(10), 0);
 	lv_obj_set_style_bg_opa(ntp_art_box, LV_OPA_COVER, 0);
 	lv_obj_set_scrollable(ntp_art_box, false);
 	lv_obj_set_clickable(ntp_art_box, true);
@@ -328,10 +336,10 @@ static int ntp_build_cassette(int sw, int top, int bottom) {
 	lv_obj_set_pos(win, (w - ww) / 2, ly + lh * 52 / 100 - wh / 2);
 	lv_obj_set_style_radius(win, wh / 2, 0);
 	lv_obj_set_style_clip_corner(win, true, 0);
-	lv_obj_set_style_bg_color(win, lv_color_black(), 0);
+	lv_obj_set_style_bg_color(win, ntp_paper(), 0);
 	lv_obj_set_style_bg_opa(win, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(win, N(2), 0);
-	lv_obj_set_style_border_color(win, lv_color_white(), 0);
+	lv_obj_set_style_border_color(win, ntp_ink(), 0);
 	lv_obj_set_scrollable(win, false);
 	lv_obj_set_clickable(win, false);
 	int reel_d = wh * 44 / 100;
@@ -339,7 +347,7 @@ static int ntp_build_cassette(int sw, int top, int bottom) {
 	ntp_pack_max = wh / 2 - N(5);
 	for (int i = 0; i < 2; i++) {
 		int cx = i == 0 ? wh / 2 + N(4) : ww - wh / 2 - N(4);
-		ntp_pack[i] = ntp_ring(win, cx, wh / 2, 2 * ntp_pack_min, 0, lv_color_hex(0x5A5A5A), true);
+		ntp_pack[i] = ntp_ring(win, cx, wh / 2, 2 * ntp_pack_min, 0, ntp_shade(35), true);
 		ntp_reel[i] = ntp_ring(win, cx, wh / 2, reel_d, 0, theme()->accent, true); // red hubs, as the record's label
 		lv_obj_add_event_cb(ntp_reel[i], ntp_reel_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
 	}
@@ -425,7 +433,7 @@ static void ntp_dots_draw_cb(lv_event_t *e) {
 	lv_layer_t *layer = lv_event_get_layer(e);
 	lv_draw_rect_dsc_t dsc;
 	lv_draw_rect_dsc_init(&dsc);
-	dsc.bg_color = lv_color_white();
+	dsc.bg_color = ntp_ink();
 	dsc.bg_opa = LV_OPA_COVER;
 	dsc.radius = LV_RADIUS_CIRCLE;
 	for (int r = 0; r < nrows; r++) {
@@ -738,7 +746,7 @@ static void ntp_lyr_draw(int line) {
 	ntp_lyr_line = line;
 	ntp_lyr_gen = lyrics_generation;
 	const lv_font_t *small = ntp_lyr_font(NTP_LYR_SMALL);
-	lv_color_t grey = lv_color_hex(0x9A9A9A), faint = lv_color_hex(0x5A5A5A);
+	lv_color_t grey = ntp_shade(60), faint = ntp_shade(35);
 	int room = lv_obj_get_content_height(ntp_lyr), h = 0, y = 0;
 	if (!lyrics_loaded || lyrics_cur.count == 0) {
 		lv_obj_set_scrollable(ntp_lyr, false);
@@ -751,7 +759,7 @@ static void ntp_lyr_draw(int line) {
 		const lv_font_t *flat = ntp_lyr_font(NTP_LYR_FLAT);
 		for (int i = 0; i < lyrics_cur.count; i++) {
 			const char *t = lyrics_cur.lines[i].text;
-			ntp_lyr_row(t[0] ? t : " ", flat, y, 12, lv_color_white(), &h);
+			ntp_lyr_row(t[0] ? t : " ", flat, y, 12, ntp_ink(), &h);
 			y += h + N(4);
 		}
 		lv_obj_set_scrollable(ntp_lyr, true);
@@ -773,7 +781,7 @@ static void ntp_lyr_draw(int line) {
 	const char *now = line >= 0 ? lyrics_cur.lines[line].text : "";
 	// The line being sung is no tap target: a tap on it, as on untimed words,
 	// brings the sleeve back (the same as the text look's page).
-	ntp_lyr_row(now[0] ? now : "...", big, y, big_rows, lv_color_white(), &h);
+	ntp_lyr_row(now[0] ? now : "...", big, y, big_rows, ntp_ink(), &h);
 	y += h + N(12);
 	for (int i = line + 1; i < lyrics_cur.count && y + small_h <= room; i++) {
 		if (!lyrics_cur.lines[i].text[0]) {
@@ -917,7 +925,7 @@ static lv_obj_t *ntp_button(int cx, int cy, int w, int h, int glyph, lv_event_cb
 	lv_obj_set_clickable(b, true);
 	lv_obj_set_ext_click_area(b, N(6));
 	lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(b, lv_color_white(), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_color(b, ntp_ink(), LV_STATE_PRESSED);
 	lv_obj_set_style_bg_opa(b, LV_OPA_20, LV_STATE_PRESSED);
 	lv_obj_add_event_cb(b, ntp_dots_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
 	ntp_glyph_set(b, glyph, lv_color_white());
@@ -1022,7 +1030,7 @@ static void ntp_build(void) {
 	lv_obj_remove_style_all(ntp_root);
 	lv_obj_set_pos(ntp_root, 0, 0);
 	lv_obj_set_size(ntp_root, sw, sh);
-	lv_obj_set_style_bg_color(ntp_root, lv_color_black(), 0);
+	lv_obj_set_style_bg_color(ntp_root, ntp_paper(), 0);
 	lv_obj_set_style_bg_opa(ntp_root, LV_OPA_COVER, 0);
 	lv_obj_set_scrollable(ntp_root, false);
 	player_sheet_attach_drag(ntp_root, false);
@@ -1042,7 +1050,7 @@ static void ntp_build(void) {
 	(void)back;
 	ntp_button(sw - N(30), top_y, N(44), N(44), NG_MORE, ntp_more_cb);
 	ntp_lyr_btn = ntp_button(sw - N(74), top_y, N(44), N(44), NG_LYRICS, ntp_words_cb);
-	ntp_album = ntp_label(top_y - lv_font_get_line_height(f_top) / 2, f_top, lv_color_white());
+	ntp_album = ntp_label(top_y - lv_font_get_line_height(f_top) / 2, f_top, ntp_ink());
 	lv_obj_set_x(ntp_album, N(100));
 	lv_obj_set_width(ntp_album, sw - 2 * N(100));
 
@@ -1063,7 +1071,7 @@ static void ntp_build(void) {
 	lv_obj_set_pos(ntp_disc, (sw - disc_d) / 2, disc_cy - disc_d / 2);
 	lv_obj_set_style_radius(ntp_disc, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_border_width(ntp_disc, N(2), 0);
-	lv_obj_set_style_border_color(ntp_disc, lv_color_white(), 0);
+	lv_obj_set_style_border_color(ntp_disc, ntp_ink(), 0);
 	lv_obj_set_scrollable(ntp_disc, false);
 	lv_obj_set_clickable(ntp_disc, false);
 	lv_obj_add_event_cb(ntp_disc, ntp_disc_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
@@ -1077,7 +1085,7 @@ static void ntp_build(void) {
 	lv_obj_center(ntp_hub);
 	lv_obj_set_style_radius(ntp_hub, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_border_width(ntp_hub, N(2), 0);
-	lv_obj_set_style_border_color(ntp_hub, lv_color_white(), 0);
+	lv_obj_set_style_border_color(ntp_hub, ntp_ink(), 0);
 	lv_obj_set_clickable(ntp_hub, false);
 
 	// The sleeve in its thin white frame. A tap on it plays or pauses.
@@ -1085,10 +1093,10 @@ static void ntp_build(void) {
 	lv_obj_remove_style_all(ntp_art_box);
 	lv_obj_set_pos(ntp_art_box, art_x, art_y);
 	lv_obj_set_size(ntp_art_box, art, art);
-	lv_obj_set_style_bg_color(ntp_art_box, lv_color_black(), 0);
+	lv_obj_set_style_bg_color(ntp_art_box, ntp_paper(), 0);
 	lv_obj_set_style_bg_opa(ntp_art_box, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(ntp_art_box, N(2), 0);
-	lv_obj_set_style_border_color(ntp_art_box, lv_color_white(), 0);
+	lv_obj_set_style_border_color(ntp_art_box, ntp_ink(), 0);
 	lv_obj_set_style_radius(ntp_art_box, N(4), 0);
 	lv_obj_set_style_clip_corner(ntp_art_box, false, 0);
 	lv_obj_set_style_pad_all(ntp_art_box, N(2), 0);
@@ -1106,7 +1114,7 @@ static void ntp_build(void) {
 	if (ntp_glyphs[NG_NOTE]) {
 		lv_image_set_src(ntp_art_note, ntp_glyphs[NG_NOTE]);
 	}
-	lv_obj_set_style_image_recolor(ntp_art_note, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor(ntp_art_note, ntp_ink(), 0);
 	lv_obj_set_style_image_recolor_opa(ntp_art_note, LV_OPA_COVER, 0);
 	lv_obj_set_style_image_opa(ntp_art_note, LV_OPA_60, 0);
 	lv_obj_center(ntp_art_note);
@@ -1121,7 +1129,7 @@ static void ntp_build(void) {
 	// their own under it, so no words run under them.
 	lv_obj_set_size(ntp_lyr, sw - N(12), lyr_h - N(44));
 	lv_obj_set_style_pad_hor(ntp_lyr, N(14), 0);
-	lv_obj_set_style_bg_color(ntp_lyr, lv_color_black(), 0);
+	lv_obj_set_style_bg_color(ntp_lyr, ntp_paper(), 0);
 	lv_obj_set_style_bg_opa(ntp_lyr, LV_OPA_COVER, 0);
 	lv_obj_set_scrollbar_mode(ntp_lyr, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_set_scroll_dir(ntp_lyr, LV_DIR_VER);
@@ -1134,7 +1142,7 @@ static void ntp_build(void) {
 	lv_obj_remove_style_all(ntp_lyr_strip);
 	lv_obj_set_pos(ntp_lyr_strip, N(6), lyr_y + lyr_h - N(44));
 	lv_obj_set_size(ntp_lyr_strip, sw - N(12), N(44));
-	lv_obj_set_style_bg_color(ntp_lyr_strip, lv_color_black(), 0);
+	lv_obj_set_style_bg_color(ntp_lyr_strip, ntp_paper(), 0);
 	lv_obj_set_style_bg_opa(ntp_lyr_strip, LV_OPA_COVER, 0);
 	lv_obj_set_scrollable(ntp_lyr_strip, false);
 	lv_obj_add_event_cb(ntp_lyr_strip, ntp_words_tap_cb, LV_EVENT_CLICKED, NULL);
@@ -1145,7 +1153,7 @@ static void ntp_build(void) {
 	lv_obj_set_hidden(ntp_find, true);
 
 	// Title and artist, centred under the record.
-	ntp_title = ntp_label(title_y, f_title, lv_color_white());
+	ntp_title = ntp_label(title_y, f_title, ntp_ink());
 	int artist_y = title_y + lv_font_get_line_height(f_title) + N(4);
 	ntp_artist = ntp_label(artist_y, f_small, ntp_red_soft());
 
@@ -1157,7 +1165,7 @@ static void ntp_build(void) {
 	lv_obj_remove_style_all(ntp_track);
 	lv_obj_set_pos(ntp_track, bar_x, bar_y);
 	lv_obj_set_size(ntp_track, ntp_bar_w, bar_h);
-	lv_obj_set_style_bg_color(ntp_track, lv_color_hex(0x4A4A4A), 0);
+	lv_obj_set_style_bg_color(ntp_track, ntp_shade(29), 0);
 	lv_obj_set_style_bg_opa(ntp_track, LV_OPA_COVER, 0);
 	lv_obj_set_style_radius(ntp_track, bar_h / 2, 0);
 	lv_obj_set_clickable(ntp_track, false);
@@ -1176,7 +1184,7 @@ static void ntp_build(void) {
 	lv_obj_set_size(ntp_knob, ntp_knob_d, ntp_knob_d);
 	lv_obj_set_pos(ntp_knob, bar_x - ntp_knob_d / 2, bar_y + bar_h / 2 - ntp_knob_d / 2);
 	lv_obj_set_style_radius(ntp_knob, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(ntp_knob, lv_color_white(), 0);
+	lv_obj_set_style_bg_color(ntp_knob, ntp_ink(), 0);
 	lv_obj_set_style_bg_opa(ntp_knob, LV_OPA_COVER, 0);
 	lv_obj_set_clickable(ntp_knob, false);
 	ntp_seek = lv_obj_create(ntp_root);
@@ -1188,11 +1196,11 @@ static void ntp_build(void) {
 	lv_obj_add_event_cb(ntp_seek, ntp_seek_cb, LV_EVENT_ALL, NULL);
 
 	int time_y = bar_y + N(14);
-	ntp_elapsed = ntp_label(time_y, f_top, lv_color_hex(0xBDBDBD));
+	ntp_elapsed = ntp_label(time_y, f_top, ntp_shade(74));
 	lv_obj_set_x(ntp_elapsed, bar_x);
 	lv_obj_set_width(ntp_elapsed, ntp_bar_w / 2);
 	lv_obj_set_style_text_align(ntp_elapsed, LV_TEXT_ALIGN_LEFT, 0);
-	ntp_total = ntp_label(time_y, f_top, lv_color_hex(0xBDBDBD));
+	ntp_total = ntp_label(time_y, f_top, ntp_shade(74));
 	lv_obj_set_x(ntp_total, bar_x + ntp_bar_w / 2);
 	lv_obj_set_width(ntp_total, ntp_bar_w - ntp_bar_w / 2);
 	lv_obj_set_style_text_align(ntp_total, LV_TEXT_ALIGN_RIGHT, 0);
@@ -1204,9 +1212,9 @@ static void ntp_build(void) {
 	ntp_button(cx - step, row_y, b, b, NG_PREV, ntp_prev_cb);
 	ntp_pill = ntp_button(cx, row_y, N(72), N(40), NG_PAUSE, ntp_play_cb);
 	lv_obj_set_style_radius(ntp_pill, N(20), 0);
-	lv_obj_set_style_bg_color(ntp_pill, lv_color_hex(0x3C3C3C), 0);
+	lv_obj_set_style_bg_color(ntp_pill, ntp_shade(theme()->dark ? 24 : 12), 0);
 	lv_obj_set_style_bg_opa(ntp_pill, LV_OPA_COVER, 0);
-	lv_obj_set_style_bg_color(ntp_pill, lv_color_hex(0x5A5A5A), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_color(ntp_pill, ntp_shade(theme()->dark ? 35 : 22), LV_STATE_PRESSED);
 	ntp_button(cx + step, row_y, b, b, NG_NEXT, ntp_next_cb);
 	ntp_repeat = ntp_button(cx + 2 * step, row_y, b, b, NG_REPEAT, ntp_repeat_cb);
 	for (int i = 0; i < 2; i++) {
@@ -1244,9 +1252,12 @@ static void ntp_ensure(void) {
 		hooked = true;
 		fonts_register_change(ntp_fonts_changed);
 	}
-	if (ntp_root && ntp_cassette != theme_cassette_wanted()) {
-		ntp_destroy(); // record and cassette swapped: built again below
+	static uint32_t built_paper;
+	uint32_t paper = lv_color_to_u32(ntp_paper()) ^ (lv_color_to_u32(ntp_ink()) << 1);
+	if (ntp_root && (ntp_cassette != theme_cassette_wanted() || built_paper != paper)) {
+		ntp_destroy(); // record and cassette swapped, or light and dark: built again below
 	}
+	built_paper = paper;
 	if (!ntp_root) {
 		ntp_build();
 	}
