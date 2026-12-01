@@ -323,13 +323,6 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	// Mosaic: its pages as large words and plain lines instead of tiles and cards.
 	{"Textov\xC3\xBD vzhled", "Text look", "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet.",
 	 "Words instead of tiles, lines without cards.", theme_flat_tiles, theme_text_menu_wanted, theme_set_text_menu},
-	// Nothing: the player as a record under the sleeve that turns while it plays.
-	{"Gramofon", "Turntable player", "Deska pod obalem se to\xC4\x8D\xC3\xAD, kdy\xC5\xBE hraje.",
-	 "A record under the sleeve that spins while it plays.", theme_nothing_dressed, theme_turntable_wanted,
-	 theme_set_turntable},
-	// ...and a cassette in place of the record.
-	{"Kazeta m\xC3\xADsto desky", "Cassette instead of record", "Cívky se točí, pásek se přetáčí.",
-	 "The reels turn, the tape winds across.", theme_nothing_dressed, theme_cassette_wanted, theme_set_cassette},
 };
 #define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
 
@@ -340,8 +333,30 @@ static lv_obj_t *extra_note[SKIN_EXTRA_COUNT];
 static lv_obj_t *skinopts_screen;
 static lv_obj_t *skinopts_row; // on the Appearance page; only while the skin has any
 
+// Nothing's player: one of three, so pills and not switches.
+static lv_obj_t *nplayer_card, *nplayer_pill[3];
+
+static void nplayer_refresh(void) {
+	if (!nplayer_card) {
+		return;
+	}
+	lv_obj_set_hidden(nplayer_card, !(theme_nothing_dressed() && whole_skin_on()));
+	for (int i = 0; i < 3; i++) {
+		settingsrow_pill_active(nplayer_pill[i], theme_nothing_player() == i);
+	}
+}
+
+static void nplayer_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	theme_set_nothing_player((int)(intptr_t)lv_event_get_user_data(e));
+	nplayer_refresh();
+}
+
 static void refresh_text_toggle(void) {
-	bool any = false;
+	nplayer_refresh();
+	bool any = theme_nothing_dressed() && whole_skin_on();
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
 		any = any || (SKIN_EXTRAS[i].offered() && whole_skin_on());
 	}
@@ -737,6 +752,12 @@ void appearance_init(gui_config_t *cfg) {
 		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
 		extra_note[i] = note && note[0] ? add_note(opts, note) : NULL;
 	}
+	lv_obj_t *np_pills;
+	nplayer_card = settingsrow_pills(opts, cz ? "P\xC5\x99" "ehr\xC3\xA1va\xC4\x8D" : "Player", &np_pills);
+	nplayer_pill[0] = settingsrow_pill_text(np_pills, cz ? "Z\xC3\xA1kladn\xC3\xAD" : "Basic", THEME_NOTHING_BASIC, nplayer_cb);
+	nplayer_pill[1] = settingsrow_pill_text(np_pills, "Gramofon", THEME_NOTHING_RECORD, nplayer_cb);
+	nplayer_pill[2] = settingsrow_pill_text(np_pills, cz ? "Kazeta" : "Cassette", THEME_NOTHING_CASSETTE, nplayer_cb);
+	theme_register_refresh(nplayer_refresh);
 	switcher_attach_back_gesture(skinopts_screen);
 	skinopts_row = settingsrow_add(container, cz ? "Mo\xC5\xBEnosti cel\xC3\xA9ho skinu" : "Whole skin options", NULL,
 								   switch_screen_cb, skinopts_screen);
