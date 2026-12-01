@@ -24,6 +24,9 @@ static uint64_t win_first_us, win_last_us; // first frame began, last frame ende
 static uint64_t flush_start_us;
 static uint64_t win_flush_us; // of win_busy_us, the part spent pushing to the panel
 static uint64_t win_px;		  // pixels pushed
+static uint64_t render_start_us;
+static uint64_t win_draw_us; // of win_busy_us, the part spent drawing (render start to first push)
+static bool frame_drawn;
 
 static uint64_t now_us(void) {
 	struct timespec ts;
@@ -42,6 +45,8 @@ static void refr_start_cb(lv_event_t *e) {
 static void render_start_cb(lv_event_t *e) {
 	(void)e;
 	frame_rendering = true;
+	frame_drawn = false;
+	render_start_us = now_us();
 }
 
 static void flush_start_cb(lv_event_t *e) {
@@ -56,6 +61,10 @@ static void flush_start_cb(lv_event_t *e) {
 #endif
 	}
 	flush_start_us = now_us();
+	if (frame_rendering && !frame_drawn) {
+		frame_drawn = true;
+		win_draw_us += flush_start_us - render_start_us;
+	}
 }
 
 static void flush_finish_cb(lv_event_t *e) {
@@ -92,13 +101,16 @@ static void window_cb(lv_timer_t *t) {
 		uint32_t avg_ms10 = (uint32_t)(win_busy_us / win_frames / 100u); // tenths of a ms
 		uint32_t flush_ms10 = (uint32_t)(win_flush_us / win_frames / 100u);
 		uint32_t kpx = (uint32_t)(win_px / win_frames / 1000u);
+		uint32_t draw_us = (uint32_t)(win_draw_us / win_frames);
 		char text[80];
 		snprintf(text, sizeof(text), "%u FPS  %u.%u ms (panel %u.%u)  max %u  %uk px", fps, avg_ms10 / 10,
 				 avg_ms10 % 10, flush_ms10 / 10, flush_ms10 % 10, win_max_us / 1000u, kpx);
 		lv_label_set_text(label, text);
 		lv_obj_set_style_text_opa(label, LV_OPA_COVER, 0);
-		fprintf(stderr, "perf: %u fps, %u.%u ms a frame (panel %u.%u), max %u ms, %u frames, %uk px a frame\n", fps,
-				avg_ms10 / 10, avg_ms10 % 10, flush_ms10 / 10, flush_ms10 % 10, win_max_us / 1000u, win_frames, kpx);
+		fprintf(stderr,
+				"perf: %u fps, %u.%u ms a frame (draw %u us, panel %u.%u), max %u ms, %u frames, %uk px a frame\n", fps,
+				avg_ms10 / 10, avg_ms10 % 10, draw_us, flush_ms10 / 10, flush_ms10 % 10,
+				win_max_us / 1000u, win_frames, kpx);
 	} else if (lv_obj_get_style_text_opa(label, 0) == LV_OPA_COVER && win_frames == 0) {
 		lv_obj_set_style_text_opa(label, LV_OPA_60, 0);
 	}
@@ -109,6 +121,7 @@ static void window_cb(lv_timer_t *t) {
 	win_max_us = 0;
 	win_flush_us = 0;
 	win_px = 0;
+	win_draw_us = 0;
 }
 
 bool fpsmeter_enabled(void) {

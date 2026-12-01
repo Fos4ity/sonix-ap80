@@ -16,6 +16,7 @@
 #include <ucontext.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <errno.h>
 
 #include "src/gui/nowplaying/cover.h"
 #include "src/system/audio/waveform.h"
@@ -1547,15 +1548,34 @@ static lv_area_t flip_area;
 static bool flip_second_page;
 static bool flip_rotated;
 
+// The driver answers EBUSY while the last pan has not been taken by the panel
+// yet. Left at that, the frame just drawn is never shown, and the next one is
+// drawn into the page still on the panel: a dropped frame, then a torn one.
+// So a busy driver is asked again, a couple of milliseconds apart, for about as
+// long as one refresh of the panel; and the page is only taken as shown once
+// the driver has said yes.
+#define PAN_BUSY_TRIES 10
+#define PAN_BUSY_WAIT_US 2000
+
 static void pan_to(bool second_page) {
-	fb_var.yoffset = second_page ? fb_var.yres : 0;
-	if (ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var) < 0) {
+	struct fb_var_screeninfo var = fb_var;
+	var.yoffset = second_page ? fb_var.yres : 0;
+	for (int tries = 0;; tries++) {
+		if (ioctl(fb_fd, FBIOPAN_DISPLAY, &var) == 0) {
+			fb_var.yoffset = var.yoffset;
+			return;
+		}
+		if (errno == EBUSY && tries < PAN_BUSY_TRIES) {
+			usleep(PAN_BUSY_WAIT_US);
+			continue;
+		}
 		// One warning, not one per frame.
 		static bool warned;
 		if (!warned) {
 			perror("fb: FBIOPAN_DISPLAY");
 			warned = true;
 		}
+		return;
 	}
 }
 
