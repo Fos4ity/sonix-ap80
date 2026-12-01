@@ -763,7 +763,7 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *np_pills;
 	nplayer_card = settingsrow_pills(opts, cz ? "P\xC5\x99" "ehr\xC3\xA1va\xC4\x8D" : "Player", &np_pills);
 	nplayer_pill[0] = settingsrow_pill_text(np_pills, cz ? "Z\xC3\xA1kladn\xC3\xAD" : "Basic", THEME_NOTHING_BASIC, nplayer_cb);
-	nplayer_pill[1] = settingsrow_pill_text(np_pills, "Gramofon", THEME_NOTHING_RECORD, nplayer_cb);
+	nplayer_pill[1] = settingsrow_pill_text(np_pills, cz ? "Gramofon" : "Turntable", THEME_NOTHING_RECORD, nplayer_cb);
 	nplayer_pill[2] = settingsrow_pill_text(np_pills, cz ? "Kazeta" : "Cassette", THEME_NOTHING_CASSETTE, nplayer_cb);
 	theme_register_refresh(nplayer_refresh);
 	switcher_attach_back_gesture(skinopts_screen);
