@@ -462,16 +462,12 @@ static void *emu_worker(void *unused) {
 	// whether to use them. Missing files or option off: boot straight into the
 	// game.
 	if (config_get_int("gearboy", "bootrom", 0) != 0) {
-		const char *bios = gbdb_bios_dir();
-		if (bios[0]) {
-			char dmg[560], cgb[560];
-			snprintf(dmg, sizeof(dmg), "%s/dmg_boot.bin", bios);
-			snprintf(cgb, sizeof(cgb), "%s/cgb_boot.bin", bios);
-			if (gb_core_set_bootroms(core, dmg, cgb)) {
-				printf("gearboy: boot roms loaded from %s\n", bios);
-			} else {
-				printf("gearboy: boot roms asked for but missing in %s\n", bios);
-			}
+		char dmg[GBROM_PATH_MAX], cgb[GBROM_PATH_MAX];
+		gbdb_bios_paths(dmg, cgb, sizeof(dmg));
+		if (gb_core_set_bootroms(core, dmg, cgb)) {
+			printf("gearboy: boot roms: dmg '%s', cgb '%s'\n", dmg, cgb);
+		} else {
+			printf("gearboy: boot roms asked for but none found on the card\n");
 		}
 	}
 
