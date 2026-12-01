@@ -149,6 +149,9 @@ static void ntp_smooth(double seconds);
 static void ntp_status(audio_status_t status);
 static void ntp_cover_sync(void);
 static void ntp_cover_drop(void);
+static bool ntp_words_showing(void);
+static lv_obj_t *ntp_lyrics_anchor(void);
+static void ntp_lyrics_changed(void);
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
 static double progress_anchor_secs;
@@ -1830,6 +1833,7 @@ static void lyrics_scroll_exec(void *obj, int32_t y) { lv_obj_scroll_to_y(obj, y
 
 // The column's lines, one label each, from lyrics_cur.
 static void lyrics_fill(void) {
+	ntp_lyrics_changed(); // the turntable's words, from the same lyrics
 	if (!lyrics_view) {
 		return;
 	}
@@ -1919,7 +1923,7 @@ static bool lyrics_on_screen(void) { return lyrics_pane && !lv_obj_is_hidden(lyr
 // wherever either half changes; the hold itself ignores a call that changes
 // nothing.
 static void lyrics_screen_hold_update(void) {
-	power_hold_screen_for_view(sheet_open && (lyrics_on_screen() || tnp_words_showing()));
+	power_hold_screen_for_view(sheet_open && (lyrics_on_screen() || tnp_words_showing() || ntp_words_showing()));
 }
 
 // The words of the file playing are known before any swipe: on a track with
@@ -2824,8 +2828,12 @@ static void lyrics_opts_pick(void *user) {
 }
 
 static void lyrics_opts_menu(void) {
-	if (!lyrics_opts_btn || lv_obj_is_hidden(lyrics_opts_btn)) {
+	lv_obj_t *anchor = ntp_lyrics_anchor(); // the turntable's Aa while its words are up
+	if (!anchor && (!lyrics_opts_btn || lv_obj_is_hidden(lyrics_opts_btn))) {
 		return;
+	}
+	if (!anchor) {
+		anchor = lyrics_opts_btn;
 	}
 	static char timing[96];
 	snprintf(timing, sizeof(timing), "%s (%+.1f s)", tr("lyrics_timing_reset"), lyrics_offset_ms / 1000.0);
@@ -2842,7 +2850,7 @@ static void lyrics_opts_menu(void) {
 		items[n++] = (popover_item_t){.label = "lyrics_later_05", .action = lyrics_opts_pick, .user = (void *)(intptr_t)-50};
 		items[n++] = (popover_item_t){.label = timing, .action = lyrics_opts_pick, .user = (void *)(intptr_t)0};
 	}
-	popover_show(lyrics_opts_btn, items, n);
+	popover_show(anchor, items, n);
 }
 
 static void lyrics_opts_cb(lv_event_t *e) {
