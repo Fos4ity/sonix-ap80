@@ -1011,6 +1011,13 @@ static void pause_anim_cb(void *var, int32_t v) {
 
 // `paused` is the state to show; `animate` false puts it there at once (the
 // player is not on screen, or the switch was just turned off).
+static void pause_anim_done_cb(lv_anim_t *a) {
+	(void)a;
+	if (cover_img) {
+		lv_image_set_antialias(cover_img, true);
+	}
+}
+
 static void pause_visuals_set(bool paused, bool animate) {
 	if (!motion_enabled()) {
 		paused = false;
@@ -1024,6 +1031,9 @@ static void pause_visuals_set(bool paused, bool animate) {
 	lv_anim_delete(&pause_progress, pause_anim_cb);
 	int32_t target = paused ? 1000 : 0;
 	if (!animate) {
+		if (cover_img) {
+			lv_image_set_antialias(cover_img, true);
+		}
 		pause_visuals_apply(target);
 		return;
 	}
@@ -1034,6 +1044,14 @@ static void pause_visuals_set(bool paused, bool animate) {
 	lv_anim_set_values(&a, pause_progress, target);
 	lv_anim_set_duration(&a, MOTION_PAUSE_MS);
 	lv_anim_set_path_cb(&a, motion_path_settle);
+	lv_anim_set_completed_cb(&a, pause_anim_done_cb);
+	// While it grows, the picture is scaled by taking the nearest pixel rather
+	// than blending four: several times less work a frame on this processor,
+	// and nobody reads a cover's edges while it moves. Once it rests it is
+	// drawn smooth again.
+	if (cover_img) {
+		lv_image_set_antialias(cover_img, false);
+	}
 	lv_anim_start(&a);
 }
 
