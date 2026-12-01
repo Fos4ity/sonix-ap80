@@ -139,6 +139,8 @@ static void tnp_cover_sync(void);
 static void tnp_cover_drop(void);
 static void tnp_lyrics_changed(void);
 static void tnp_lyrics_follow(double seconds);
+static void tnp_words_wanted(void);
+static lv_obj_t *tnp_lyrics_anchor(void);
 // The Nothing skin's turntable player (turntable.inc, included beside it).
 static void ntp_ensure(void);
 static void ntp_closed(void);
@@ -152,6 +154,7 @@ static void ntp_cover_drop(void);
 static bool ntp_words_showing(void);
 static lv_obj_t *ntp_lyrics_anchor(void);
 static void ntp_lyrics_changed(void);
+static bool ntp_page_on(void);
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
 static double progress_anchor_secs;
@@ -2185,7 +2188,11 @@ static void lyrics_find_sync(bool full) {
 	if (!lyrics_find_btn) {
 		return;
 	}
-	bool show = full && lyrics_now;
+	// The text look and the turntable have a page of their own over this one,
+	// with their own words and their own Aa: these two buttons belong to the
+	// words under that page and must not come up through it, where they would
+	// change words nobody sees.
+	bool show = full && lyrics_now && !tnp_on() && !ntp_page_on();
 	if (!show) {
 		lv_obj_set_hidden(lyrics_find_btn, true);
 		if (lyrics_opts_btn) {
@@ -2258,6 +2265,12 @@ static void lyrics_progress_apply(int32_t progress) {
 	}
 	lyrics_shift(cover_img, away);
 	lyrics_shift(cover_placeholder_icon, away);
+	if (layout_carousel_now) {
+		// The neighbours' sleeves leave with this one, twice as far: the one
+		// on the right has the whole panel to cross before it is out of the words.
+		lyrics_shift(carousel_prev_frame, away * 2);
+		lyrics_shift(carousel_next_frame, away * 2);
+	}
 	if (!layout_alt_now) {
 		return; // the names stay in their row below the sleeve
 	}
@@ -2441,7 +2454,9 @@ void player_lyrics_reload(const char *path) {
 	bool up = lyrics_now;
 	lyrics_path[0] = '\0';
 	lyrics_request(&state);
-	if (!up) {
+	if (tnp_on()) {
+		tnp_words_wanted(); // the text look shows them on its own page
+	} else if (!up) {
 		lyrics_commit(true);
 	}
 }
@@ -2786,8 +2801,8 @@ static void lyrics_tap_cb(lv_event_t *e) {
 }
 
 // The "Aa" menu: text size for all lyrics, and for synced ones the timing of
-// this track. A pick reopens the menu, so the words can be nudged a few times
-// in a row while they play.
+// this track. A timing pick reopens the menu, so the words can be nudged a few
+// times in a row while they play; a size pick closes it, so the words show.
 static void lyrics_opts_menu(void);
 
 static void lyrics_opts_pick(void *user) {
@@ -2796,7 +2811,6 @@ static void lyrics_opts_pick(void *user) {
 		lyrics_font();
 		int size = lyrics_text_size + what;
 		if (size < 0 || size >= LYRICS_SIZES) {
-			lyrics_opts_menu();
 			return;
 		}
 		lyrics_text_size = size;
@@ -2804,7 +2818,9 @@ static void lyrics_opts_pick(void *user) {
 		config_save();
 		lyrics_fill();
 		lyrics_settle();
-		lyrics_opts_menu();
+		tnp_lyrics_changed(); // the text look's words are drawn in it as well
+		// Not reopened: the menu lies over the words, and the new size is
+		// what there is to see.
 		return;
 	}
 	device_state_t state;
@@ -2829,6 +2845,9 @@ static void lyrics_opts_pick(void *user) {
 
 static void lyrics_opts_menu(void) {
 	lv_obj_t *anchor = ntp_lyrics_anchor(); // the turntable's Aa while its words are up
+	if (!anchor) {
+		anchor = tnp_lyrics_anchor(); // or the text look's
+	}
 	if (!anchor && (!lyrics_opts_btn || lv_obj_is_hidden(lyrics_opts_btn))) {
 		return;
 	}
@@ -2840,8 +2859,15 @@ static void lyrics_opts_menu(void) {
 	popover_item_t items[7];
 	memset(items, 0, sizeof(items));
 	int n = 0;
-	items[n++] = (popover_item_t){.label = "lyrics_text_larger", .action = lyrics_opts_pick, .user = (void *)(intptr_t)1};
-	items[n++] = (popover_item_t){.label = "lyrics_text_smaller", .action = lyrics_opts_pick, .user = (void *)(intptr_t)-1};
+	// Only the steps there are: at the largest size there is no "larger" to
+	// tap and find that nothing happens.
+	lyrics_font(); // reads the stored size
+	if (lyrics_text_size < LYRICS_SIZES - 1) {
+		items[n++] = (popover_item_t){.label = "lyrics_text_larger", .action = lyrics_opts_pick, .user = (void *)(intptr_t)1};
+	}
+	if (lyrics_text_size > 0) {
+		items[n++] = (popover_item_t){.label = "lyrics_text_smaller", .action = lyrics_opts_pick, .user = (void *)(intptr_t)-1};
+	}
 	if (lyrics_cur.synced) {
 		// Tags, not raw strings, so the language files can say them.
 		items[n++] = (popover_item_t){.label = "lyrics_sooner_05", .action = lyrics_opts_pick, .user = (void *)(intptr_t)50};
@@ -3550,6 +3576,10 @@ static void apply_custom_art_layout(void) {
 		lv_obj_set_style_bg_color(carousel_next_frame, theme()->surface, 0);
 		lv_obj_set_hidden(carousel_prev_frame, false);
 		lv_obj_set_hidden(carousel_next_frame, false);
+		// Where the words have them now (see lyrics_progress_apply).
+		int32_t aside = -(int32_t)cover_box_w * lyrics_progress / LYRICS_FULL * 2;
+		lyrics_shift(carousel_prev_frame, aside);
+		lyrics_shift(carousel_next_frame, aside);
 		lv_obj_move_foreground(art_frame);
 		carousel_refresh_sides();
 	}
@@ -6417,6 +6447,7 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 
 #include "src/gui/nowplaying/textplayer.inc"
 #include "src/gui/nowplaying/turntable.inc"
+static bool ntp_page_on(void) { return ntp_root != NULL; }
 
 // Builds the player sheet: artwork, controls and the poll that drives them.
 void player_init(gui_config_t *cfg) {
