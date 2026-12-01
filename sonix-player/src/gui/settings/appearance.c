@@ -337,7 +337,17 @@ static lv_obj_t *extra_card[SKIN_EXTRA_COUNT];
 static lv_obj_t *extra_toggle[SKIN_EXTRA_COUNT];
 static lv_obj_t *extra_note[SKIN_EXTRA_COUNT];
 
+static lv_obj_t *skinopts_screen;
+static lv_obj_t *skinopts_row; // on the Appearance page; only while the skin has any
+
 static void refresh_text_toggle(void) {
+	bool any = false;
+	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
+		any = any || (SKIN_EXTRAS[i].offered() && whole_skin_on());
+	}
+	if (skinopts_row) {
+		lv_obj_set_hidden(skinopts_row, !any);
+	}
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
 		if (!extra_toggle[i]) continue;
 		bool has = SKIN_EXTRAS[i].offered() && whole_skin_on();
@@ -718,12 +728,18 @@ void appearance_init(gui_config_t *cfg) {
 	// One switch for the whole look: with it on, a theme brings its font and
 	// icons along (Nothing its own, Sonix the built-in ones).
 	settingsrow_toggle(container, cz ? "Cel\xC3\xBD skin" : "Whole skin", &whole_toggle, whole_toggle_cb);
-	// ...and under it, what the skin now on can do beyond that.
+	// ...and under it one row to a page of its own with what the skin now on
+	// can do beyond that (Radek: the switches out of the way, on their page).
+	skinopts_screen = lv_obj_create(NULL);
+	lv_obj_t *opts = settingsrow_page(skinopts_screen, cfg, cz ? "Mo\xC5\xBEnosti skinu" : "Skin options");
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
-		extra_card[i] = settingsrow_toggle(container, cz ? SKIN_EXTRAS[i].name_cz : SKIN_EXTRAS[i].name_en, &extra_toggle[i], skin_extra_cb);
+		extra_card[i] = settingsrow_toggle(opts, cz ? SKIN_EXTRAS[i].name_cz : SKIN_EXTRAS[i].name_en, &extra_toggle[i], skin_extra_cb);
 		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
-		extra_note[i] = note && note[0] ? add_note(container, note) : NULL;
+		extra_note[i] = note && note[0] ? add_note(opts, note) : NULL;
 	}
+	switcher_attach_back_gesture(skinopts_screen);
+	skinopts_row = settingsrow_add(container, cz ? "Mo\xC5\xBEnosti cel\xC3\xA9ho skinu" : "Whole skin options", NULL,
+								   switch_screen_cb, skinopts_screen);
 	refresh_nothing_toggle();
 	add_note(container, cz ? "Motiv zm\xC4\x9Bn\xC3\xAD i p\xC3\xADsmo a ikony, ne jen barvy."
 						   : "A theme also changes the font and icons, not just the colours.");
