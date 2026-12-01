@@ -752,7 +752,7 @@ void appearance_init(gui_config_t *cfg) {
 	// icons along (Nothing its own, Sonix the built-in ones).
 	settingsrow_toggle(container, cz ? "Cel\xC3\xBD skin" : "Whole skin", &whole_toggle, whole_toggle_cb);
 	// ...and under it one row to a page of its own with what the skin now on
-	// can do beyond that (Radek: the switches out of the way, on their page).
+	// can do beyond that (the switches out of the way, on their page).
 	skinopts_screen = lv_obj_create(NULL);
 	lv_obj_t *opts = settingsrow_page(skinopts_screen, cfg, cz ? "Mo\xC5\xBEnosti skinu" : "Skin options");
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
