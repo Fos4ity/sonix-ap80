@@ -25,8 +25,8 @@ static bool file_path(char *out, size_t size) {
 bool bootdirect_applies(void) { return sonixpkg_active(); }
 
 // A boot menu that reads the file has the file's name in it. Read in small
-// pieces: the 4 MB block the first version asked for at once is a lot on a
-// player with 64 MB, and a refused malloc greyed the switch out for good.
+// pieces: one 4 MB block is a lot on a player with 64 MB, and a refused
+// malloc would grey the switch out for good.
 static bool menu_knows_file(void) {
 	const char *path = getenv("SONIX_BOOTMENU");
 	if (!path || !*path) {
