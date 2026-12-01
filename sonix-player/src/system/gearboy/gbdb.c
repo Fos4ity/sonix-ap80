@@ -13,9 +13,8 @@
 #include <unistd.h>
 
 // Where ROMs are looked for: the WHOLE card, every folder (see walk_dir).
-// Games/GB and Games/GBC are no longer required -- people copy ROMs wherever
-// they like and an empty list with no explanation is the worst answer -- but a
-// file in a folder called GBC still counts as a colour title.
+// Games/GB and Games/GBC are not required, so a ROM copied anywhere is found,
+// but a file in a folder called GBC still counts as a colour title.
 #define DIR_GBC_NAME "GBC"
 
 // How deep the walk goes. Music libraries are Artist/Album/CD deep; eight is

@@ -2475,7 +2475,7 @@ int main(int argc, char **argv) {
 	splash_show();
 
 	// The saved icon pack, before any other widget takes an icon. After the
-	// start screen and not before the fonts as it used to be: reading a pack
+	// start screen, not before the fonts: reading a pack
 	// of ~190 pictures from the card takes about three seconds on the AP80,
 	// and those were three seconds of black screen.
 	iconpack_init();

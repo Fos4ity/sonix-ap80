@@ -1061,7 +1061,7 @@ static void ntp_build(void) {
 		ntp_build_cassette(sw, top_y + N(24), title_y - N(20));
 	} else {
 	// The record first, so that the sleeve covers its top half: an outline
-	// peeking out under it, with a mark that turns (liked best in testing).
+	// peeking out under it, with a mark that turns.
 	int art = N(228), art_x = (sw - art) / 2, art_y = N(70) - dy;
 	int disc_d = N(196);
 	int disc_cy = art_y + art - N(6);

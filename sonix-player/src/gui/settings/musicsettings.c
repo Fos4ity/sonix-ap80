@@ -1916,7 +1916,7 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 
 // ---------------------------------------------------------------------------
 // Nightly automatic sleep timer, right under the manual one so every sleep
-// setting for the music is in one place (it used to sit in Settings > Device). The two time rows borrow the duration wheels:
+// setting for the music is in one place. The two time rows borrow the duration wheels:
 // they already run 0-23 and 00-59. Their own switches are hidden because one
 // switch governs the whole window.
 // ---------------------------------------------------------------------------
