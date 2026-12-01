@@ -349,7 +349,8 @@ void settingsrow_big_heading(lv_obj_t *screen, int dir) {
 			heads[i] = lv_label_create(screen);
 			lv_obj_add_flag(heads[i], LV_OBJ_FLAG_IGNORE_LAYOUT);
 			lv_obj_remove_flag(heads[i], LV_OBJ_FLAG_CLICKABLE);
-			lv_label_set_long_mode(heads[i], LV_LABEL_LONG_CLIP);
+			// A heading longer than the screen is wide travels across it.
+			scrolltext_auto(heads[i]);
 			lv_obj_move_to_index(heads[i], 0); // behind the page's content
 			lv_obj_add_flag(title, LV_OBJ_FLAG_HIDDEN);
 		}

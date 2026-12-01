@@ -9,6 +9,7 @@
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/scrolltext.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/icons.h"
@@ -1250,12 +1251,14 @@ static void shape_grid(lv_obj_t *grid) {
 			t->head = lv_label_create(screen);
 			lv_obj_add_flag(t->head, LV_OBJ_FLAG_IGNORE_LAYOUT);
 			lv_obj_remove_flag(t->head, LV_OBJ_FLAG_CLICKABLE);
-			lv_label_set_long_mode(t->head, LV_LABEL_LONG_CLIP);
+			scrolltext_auto(t->head); // longer than the screen is wide: it travels
 			lv_obj_move_to_index(t->head, 0); // behind the list
 		}
 		char buf[160];
 		text_case(buf, sizeof(buf), lv_label_get_text(title), false);
-		lv_label_set_text(t->head, buf);
+		if (strcmp(lv_label_get_text(t->head), buf) != 0) {
+			lv_label_set_text(t->head, buf); // only when new: a text set starts its travel over
+		}
 		// The heading every other page of the look has: the same face, in the
 		// same place and whole, over the words' window so that none of them
 		// scrolls across it. The page's corner buttons give it the line and
@@ -1325,7 +1328,9 @@ static void shape_tile(lv_obj_t *tile) {
 		text_fonts();
 		const lv_font_t *font = text_word_font ? text_word_font : &font_ui_32;
 		lv_obj_set_style_text_font(word, font, 0);
-		lv_label_set_long_mode(word, LV_LABEL_LONG_CLIP);
+		// A word or a line under it that is longer than the page is wide
+		// travels, as every other long text of the look does.
+		scrolltext_auto(word);
 		lv_obj_set_size(word, lv_pct(100), lv_font_get_line_height(font));
 		// The small line sits close under the word, in the room the face
 		// leaves under its baseline.
@@ -1333,7 +1338,7 @@ static void shape_tile(lv_obj_t *tile) {
 		lv_obj_set_style_text_font(sub, &font_ui_14, 0);
 		lv_obj_set_style_text_color(sub, p->text_secondary, 0);
 		lv_obj_set_style_text_letter_space(sub, 1, 0);
-		lv_label_set_long_mode(sub, LV_LABEL_LONG_CLIP);
+		scrolltext_auto(sub);
 		lv_obj_set_size(sub, lv_pct(100), lv_font_get_line_height(&font_ui_14));
 		lv_obj_set_style_pad_left(sub, 4, 0);
 		// The caption is where the word comes from: hidden, it must not go

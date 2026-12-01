@@ -11,6 +11,7 @@
 
 #include "lvgl/lvgl.h"
 
+#include "src/gui/shell/scrolltext.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
@@ -776,6 +777,9 @@ static void pick_rebuild(void) {
 		lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 		lv_obj_set_flex_grow(label, 1);
 		lv_obj_set_height(label, 32);
+		if (theme_text_menu()) {
+			scrolltext_auto(label); // the text look cuts no name short
+		}
 		lv_obj_add_style(label, &theme_style_text, 0);
 		lv_obj_set_style_text_font(label, &font_ui_22, 0);
 	}
@@ -1028,6 +1032,9 @@ static void build_row(int index) {
 	lv_obj_set_height(label, 32);
 	lv_obj_add_style(label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(label, &font_ui_22, 0);
+	if (theme_text_menu()) {
+		scrolltext_auto(label); // the text look cuts no name short
+	}
 
 	// The size, asked of the card only for the rows that are really built.
 	if (!entry->dir) {
