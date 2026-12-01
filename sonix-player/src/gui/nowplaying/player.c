@@ -1326,8 +1326,15 @@ static void cover_show(bool have_cover) {
 	}
 }
 
+static bool player_light_sleeve(void);
+
 static void set_over_cover(bool on) {
 	chrome_over_cover = on;
+	// Over a sleeve washed towards white (player_light_sleeve()) the writing
+	// keeps the skin's own dark ink, as with no cover at all.
+	bool light = player_light_sleeve();
+	lv_color_t ink = light ? theme()->text_primary : lv_color_white();
+	lv_color_t dim = light ? theme()->text_secondary : lv_color_make(200, 200, 200);
 
 	lv_obj_t *const text_objs[] = {song_title_label, elapsed_label, remaining_label};
 	lv_obj_t *const dim_objs[] = {song_artist_label, format_label, queue_position_label};
@@ -1338,7 +1345,7 @@ static void set_over_cover(bool on) {
 			continue;
 		}
 		if (on) {
-			lv_obj_set_style_text_color(text_objs[i], lv_color_white(), 0);
+			lv_obj_set_style_text_color(text_objs[i], ink, 0);
 		} else {
 			lv_obj_remove_local_style_prop(text_objs[i], LV_STYLE_TEXT_COLOR, 0);
 		}
@@ -1348,7 +1355,7 @@ static void set_over_cover(bool on) {
 			continue;
 		}
 		if (on) {
-			lv_obj_set_style_text_color(dim_objs[i], lv_color_make(200, 200, 200), 0);
+			lv_obj_set_style_text_color(dim_objs[i], dim, 0);
 		} else {
 			lv_obj_remove_local_style_prop(dim_objs[i], LV_STYLE_TEXT_COLOR, 0);
 		}
@@ -1358,7 +1365,7 @@ static void set_over_cover(bool on) {
 			continue;
 		}
 		if (on) {
-			lv_obj_set_style_image_recolor(icon_objs[i], lv_color_white(), 0);
+			lv_obj_set_style_image_recolor(icon_objs[i], ink, 0);
 			lv_obj_set_style_image_recolor_opa(icon_objs[i], LV_OPA_COVER, 0);
 		} else {
 			lv_obj_remove_local_style_prop(icon_objs[i], LV_STYLE_IMAGE_RECOLOR, 0);
@@ -1371,7 +1378,7 @@ static void set_over_cover(bool on) {
 	// light theme with no cover -- a white disc on a near-white panel is
 	// invisible.
 	if (play_btn) {
-		bool white_disc = on || theme()->dark;
+		bool white_disc = (on && !light) || theme()->dark;
 		lv_obj_set_style_bg_color(play_btn, white_disc ? lv_color_white() : theme()->surface_pressed, 0);
 		lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
 	}
@@ -1381,7 +1388,7 @@ static void set_over_cover(bool on) {
 	}
 
 	// The floating chevron parks over the artwork's top-left corner.
-	back_btn_over_cover(on);
+	back_btn_over_cover(on && !light);
 }
 
 // Told before the loaded track's artwork is freed. The screensaver borrows
@@ -1422,10 +1429,11 @@ static char cover_shown_path[512];
 
 static void reload_cover(const char *filepath);
 
-// The text look's page in a light skin is a light page with dark writing: the
-// blurred sleeve behind it is washed towards white instead of dimmed. Every
-// other player keeps the dark sleeve in both themes.
-static bool player_light_sleeve(void) { return theme_text_menu() && !theme()->dark; }
+// The text look's page in a light skin, and every player page of Not a Thing
+// Light, is a light page with dark writing: the blurred sleeve behind it is
+// washed towards white instead of dimmed. Every other player keeps the dark
+// sleeve in both themes.
+static bool player_light_sleeve(void) { return (theme_text_menu() || theme_nothing_dressed()) && !theme()->dark; }
 
 // Shows the placeholder and asks the worker for the album art of `filepath`.
 // Nothing is read or decoded here: on the X1600E that work is seconds long,
@@ -2130,11 +2138,12 @@ static void lyrics_look(bool on) {
 	lyrics_look_on = on;
 	// The words are white over a blurred sleeve, and in the theme's own
 	// colour over the page's own background where there is no picture.
-	lv_color_t ink = lyrics_backdrop() ? lv_color_white() : theme()->text_primary;
+	bool dark_words = lyrics_backdrop() && !player_light_sleeve();
+	lv_color_t ink = dark_words ? lv_color_white() : theme()->text_primary;
 	lv_obj_set_style_text_color(lyrics_view, ink, 0);
 	lv_obj_set_style_text_color(lyrics_note, ink, 0);
 	lv_obj_set_style_text_color(lyrics_head_title, ink, 0);
-	lv_obj_set_style_text_color(lyrics_head_artist, lyrics_backdrop() ? lv_color_make(200, 200, 200) : theme()->text_secondary, 0);
+	lv_obj_set_style_text_color(lyrics_head_artist, dark_words ? lv_color_make(200, 200, 200) : theme()->text_secondary, 0);
 }
 
 // What travels with the sleeve: it goes out to the left as the words come in.
@@ -2227,11 +2236,11 @@ static void lyrics_find_sync(bool full) {
 	lyrics_find_make_room(layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
 	// The ink of the names beside it: white over the blurred sleeve, the
 	// theme's own over the page's background.
-	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
+	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() && !player_light_sleeve() ? lv_color_white() : theme()->text_primary, 0);
 	lv_obj_set_hidden(lyrics_find_btn, false);
 	lv_obj_move_foreground(lyrics_find_btn);
 	if (lyrics_opts_btn) {
-		lv_obj_set_style_image_recolor(lyrics_opts_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
+		lv_obj_set_style_image_recolor(lyrics_opts_icon, lyrics_backdrop() && !player_light_sleeve() ? lv_color_white() : theme()->text_primary, 0);
 		lv_obj_set_hidden(lyrics_opts_btn, false);
 		lv_obj_move_foreground(lyrics_opts_btn);
 	}
