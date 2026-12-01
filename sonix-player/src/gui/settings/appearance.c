@@ -83,7 +83,7 @@ static lv_obj_t *font_value;
 static void refresh_font_row(void) {
 	if (!font_value) return;
 	const char *cur = fonts_get_custom();
-	lv_label_set_text(font_value, cur[0] ? cur : "MiSans");
+	lv_label_set_text(font_value, cur[0] ? theme_shown_name(cur) : "MiSans");
 }
 
 static void font_picked(void) {
@@ -107,7 +107,7 @@ static lv_obj_t *iconpack_value;
 static void refresh_iconpack_row(void) {
 	if (!iconpack_value) return;
 	const char *cur = iconpack_current();
-	lv_label_set_text(iconpack_value, cur[0] ? cur : "Sonix");
+	lv_label_set_text(iconpack_value, cur[0] ? theme_shown_name(cur) : "Sonix");
 }
 
 static void iconpack_picked(void) {

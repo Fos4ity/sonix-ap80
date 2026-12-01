@@ -26,9 +26,9 @@ when you switch it on, a small menu lets you pick Sonix or HiBy OS (or
 |:---:|:---:|:---:|:---:|
 | ![Home screen](ap80/screenshots/home.png) | ![Rockbox DSP](ap80/screenshots/rockbox-dsp.png) | ![AutoEQ target list, 20 targets from AutoEq and PEQdB](ap80/screenshots/autoeq-targets.png) | ![YouTube Music](ap80/screenshots/ytm.png) |
 
-| Nothing skin | Nothing Light skin | Icon packs and fonts | Whole skin |
+| Not a Thing skin | Not a Thing Light skin | Icon packs and fonts | Whole skin |
 |:---:|:---:|:---:|:---:|
-| ![Nothing skin](ap80/screenshots/nothing-home.png) | ![Nothing Light skin](ap80/screenshots/nothing-light.png) | ![Phosphor icons, Comfortaa font](ap80/screenshots/phosphor.png) | ![Appearance with the Whole skin switch](ap80/screenshots/nothing-appearance.png) |
+| ![Not a Thing skin](ap80/screenshots/nothing-home.png) | ![Not a Thing Light skin](ap80/screenshots/nothing-light.png) | ![Phosphor icons, Comfortaa font](ap80/screenshots/phosphor.png) | ![Appearance with the Whole skin switch](ap80/screenshots/nothing-appearance.png) |
 
 Screenshots come from the PC simulator at the AP80's resolution (360x640).
 
@@ -152,7 +152,7 @@ original [README](README.sonix.md). On top of that:
   add it in *Settings > Control centre*.
 - **Skins.** Colour skins in the simple `.theme` format used by
   [Compas player](https://github.com/Starnished66/compas-player), with an
-  optional accent colour. 23 are included: Nothing and Nothing Light made for
+  optional accent colour. 23 are included: Not a Thing and Not a Thing Light made for
   this port, and 21 from Compas player (Arctic Glass, Game Boy, Terminal...).
 - **Fonts and icon packs.** 13 fonts and 6 icon packs to choose from, with previews.
 - **YouTube Music.** Search, albums, artists, playlists and playback, with no
@@ -192,7 +192,7 @@ New in 1.7:
   effects on and off, hold opens their page. *Settings > Control centre* is
   where buttons are added and removed, with a double tap on a row.
 - **Icon packs filled in.** Every pack now covers every icon it should (the
-  metronome in Nothing, the Navidrome tile everywhere), and *Monochrome menu
+  metronome in Not a Thing, the Navidrome tile everywhere), and *Monochrome menu
   icons* draws properly with every pack.
 - **Fixes**: the Streaming page scrolls, so its seventh tile (Navidrome) can be
   reached, and the clock no longer shows twice after its position is changed.
@@ -248,11 +248,11 @@ Also in 1.9, more from other Sonix forks (see Credits):
 - **Auto sleep timer.** Between two times of your choice (at night, say) the
   sleep timer starts by itself. *Settings > Auto sleep timer.*
 - **Whole skin.** A switch under the theme row in *Settings > Appearance*. On, a
-  theme changes the whole look: colours, font and icons. Nothing gets its own
+  theme changes the whole look: colours, font and icons. Not a Thing gets its own
   font and icons, the Sonix themes bring back the original Sonix look. Off, a
   theme only changes the colours. On a theme that has colours only (the colour
-  themes and most skins) the switch is greyed out. It replaces the *Nothing
-  preset* switch.
+  themes and most skins) the switch is greyed out. It replaces the old
+  preset switch for that skin.
 - **Fix**: `.m4b` audiobooks from some programs showed 0:00 and did not play.
 
 ## How it works
@@ -324,7 +324,7 @@ Everything here is provided **as is, with no warranty**, as the GPL says.
 | `ap80/make_upt.sh` | Puts the boot menu into a firmware file you supply |
 | `ap80/make_sdcard.sh` | Collects everything that goes on the SD card |
 | `ap80/sdcard/` | `sonix.sh` and the extra resources: fonts, icon packs, skins |
-| `ap80/tools/` | Scripts that generated the Nothing icon tiles and the Doto font variant |
+| `ap80/tools/` | Scripts that generated the Not a Thing icon tiles and the Doto font variant |
 | `docs/`, `tools/`, `screenshots/`, `scripts/` | Notes, host tests and pictures that came with the merged Sonix forks (Audiobookshelf, auto sleep timer) and upstream's language check |
 | `ap80/BUILD.md` | Build details |
 
