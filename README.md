@@ -261,38 +261,25 @@ New in 2.0:
 |:---:|:---:|:---:|:---:|
 | ![Mosaic skin, text look: the menu as large words](ap80/screenshots/mosaic-text-look.png) | ![Mosaic skin with flat square tiles](ap80/screenshots/mosaic-tiles.png) | ![Not a Thing skin, turntable player](ap80/screenshots/turntable.png) | ![Not a Thing skin, dotted control centre](ap80/screenshots/dotted-control-centre.png) |
 
-- **Mosaic, a new skin of our own.** Black (or white in Mosaic Light), flat
-  square colour tiles, its own icon pack and font. Worn as a whole skin it also
-  offers a **text look**: the menus become large thin words with the page's
-  items in a line under each, rows lose their cards, albums show as a grid with
-  a letter tile before each letter, and the player gets a layer of controls you
-  pull up from the bottom. *Settings > Appearance > Whole skin options.*
-- **Not a Thing: three players and a dotted control centre.** The skin's Now
-  Playing page can be the usual one, a **turntable** whose record turns with the
-  music, or a **cassette** with turning reels. The control centre can be drawn
-  in dots to match the skin's dot font. *Settings > Appearance > Whole skin
-  options.*
-- **Whole skin options** on a page of their own, and putting a whole skin on is
-  quicker: one repaint instead of several.
-- **Smooth animations.** Pages glide in and out, and the cover comes forward when
-  you pause. Drawing on the AP80 is faster in general: the screen is now sent to
-  the panel on its own thread, so motion and touch no longer wait for it.
-  *Settings > Appearance > Smooth animations* (on by default).
-- **Lyrics work the same on every Now Playing page**: the usual player, the text
-  look and the turntable and cassette. Every line follows the *Aa* text size,
-  tapping a synced line jumps there, other lyrics can be searched for, and a
-  track without lyrics offers to download them.
-- **Energy Saver.** Turns Wi-Fi and Bluetooth off while nothing uses them; sound
-  is unchanged. *Settings > Power*, or a button you can add to the control centre.
-- **Game Boy emulator (Gearboy)** fills the AP80's 360-pixel screen, finds games
-  and boot ROMs anywhere on the card, and plays zipped ROMs.
-- **SonixOS start screen**, a new start screen style with the Sonix logo, and the
-  start screen no longer flickers.
-- **Shorter notes** under the settings in all 14 languages, and no settings that
-  appeared on two pages.
-- **Fixes**: *Boot straight into Sonix* no longer gets stuck greyed out, and it
-  waits while the computer has the card over USB; the text look's long names
-  scroll instead of being cut off.
+- **New skin: Mosaic** (dark, and Mosaic Light). Flat square colour tiles with
+  matching icons and font. It also has an optional **text look**: menus shown as
+  large words instead of tiles.
+- **Not a Thing skin: choose your player.** The Now Playing screen can be the
+  normal one, a **turntable** with a spinning record, or a **cassette**. The
+  control centre can also be drawn in dots.
+- Find these under *Settings > Appearance*: turn on **Whole skin**, then open
+  **Whole skin options**.
+- **Smooth animations.** Pages slide in and out, and the whole interface feels
+  faster. You can turn this off in *Settings > Appearance*.
+- **Lyrics on every player screen**, with text size, tap a line to jump to it,
+  and download lyrics for songs that have none.
+- **Energy Saver.** Turns Wi-Fi and Bluetooth off when you are not using them.
+  *Settings > Power*.
+- **Game Boy games** fill the whole screen and are found anywhere on the card,
+  also inside .zip files.
+- **New start screen** with the Sonix logo, and shorter, clearer descriptions in
+  the settings (all 14 languages).
+- **Fixes** for the *Boot straight into Sonix* switch.
 
 ## How it works
 
