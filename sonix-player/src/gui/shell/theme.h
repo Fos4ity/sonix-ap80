@@ -171,11 +171,12 @@ bool theme_text_menu(void);
 void theme_set_text_menu(bool on);
 // The Nothing skin's turntable player (see nowplaying/turntable.inc).
 bool theme_nothing_dressed(void);
-bool theme_turntable_wanted(void);
-bool theme_turntable(void);
-void theme_set_turntable(bool on);
+// Which player the Nothing skin shows: the usual one, the record, the cassette.
+enum { THEME_NOTHING_BASIC = 0, THEME_NOTHING_RECORD = 1, THEME_NOTHING_CASSETTE = 2 };
+int theme_nothing_player(void);
+void theme_set_nothing_player(int style);
+bool theme_turntable(void); // the record or the cassette is showing
 bool theme_cassette_wanted(void);
-void theme_set_cassette(bool on);
 // The icon pack changed: the shape a skin gives may have come or gone.
 void theme_look_changed(void);
 void theme_set_card_radius(int px);

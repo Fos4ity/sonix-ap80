@@ -964,45 +964,45 @@ void theme_set_text_menu(bool on) {
 	theme_look_changed();
 }
 
-// The Nothing skin's turntable player: the sleeve over an outlined record
-// that turns while the music plays. A choice of its own ([ui] nothing_turntable),
-// offered while the Nothing skin (or Nothing Light) is worn whole.
-static int turntable = -1;
+// The Nothing skin's player: one choice of three ([ui] nothing_player),
+// offered while the Nothing skin (or Nothing Light) is worn whole. 0 is the
+// usual Now Playing in the skin's colours, 1 the record under the sleeve, 2
+// the cassette.
+static int nothing_player = -1;
 
 bool theme_nothing_dressed(void) {
 	return theme_skin_dressed() && strncmp(skins[skin_index].name, "Nothing", 7) == 0;
 }
 
-bool theme_turntable_wanted(void) {
-	if (turntable < 0) {
-		turntable = config_get_bool("ui", "nothing_turntable", false) ? 1 : 0;
+int theme_nothing_player(void) {
+	if (nothing_player < 0) {
+		// Before this was one choice it was two switches; carry them over.
+		int old = config_get_bool("ui", "nothing_turntable", false)
+					  ? (config_get_bool("ui", "nothing_cassette", false) ? THEME_NOTHING_CASSETTE : THEME_NOTHING_RECORD)
+					  : THEME_NOTHING_BASIC;
+		nothing_player = (int)config_get_int("ui", "nothing_player", old);
+		if (nothing_player < THEME_NOTHING_BASIC || nothing_player > THEME_NOTHING_CASSETTE) {
+			nothing_player = THEME_NOTHING_BASIC;
+		}
 	}
-	return turntable == 1;
+	return nothing_player;
 }
 
-bool theme_turntable(void) { return theme_nothing_dressed() && theme_turntable_wanted() && !theme_text_menu(); }
-
-// The turntable's cassette: a tape in place of the record ([ui] nothing_cassette).
-bool theme_cassette_wanted(void) { return config_get_bool("ui", "nothing_cassette", false); }
-
-void theme_set_cassette(bool on) {
-	if (theme_cassette_wanted() == on) {
+void theme_set_nothing_player(int style) {
+	if (theme_nothing_player() == style) {
 		return;
 	}
-	config_set_bool("ui", "nothing_cassette", on);
+	nothing_player = style;
+	config_set_int("ui", "nothing_player", style);
 	config_save();
 	theme_look_changed();
 }
 
-void theme_set_turntable(bool on) {
-	if (theme_turntable_wanted() == on) {
-		return;
-	}
-	turntable = on ? 1 : 0;
-	config_set_bool("ui", "nothing_turntable", on);
-	config_save();
-	theme_look_changed();
+bool theme_turntable(void) {
+	return theme_nothing_dressed() && theme_nothing_player() != THEME_NOTHING_BASIC && !theme_text_menu();
 }
+
+bool theme_cassette_wanted(void) { return theme_nothing_player() == THEME_NOTHING_CASSETTE; }
 
 void theme_flat_row(lv_obj_t *row) {
 	if (!row) {
