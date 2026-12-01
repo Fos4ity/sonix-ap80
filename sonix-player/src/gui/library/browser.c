@@ -22,6 +22,7 @@
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/musicsettings.h"
+#include "src/gui/shell/scrolltext.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
@@ -490,6 +491,7 @@ static void row_bind(row_t *row, int index) {
 
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, index * ROW_PITCH);
+	scrolltext_auto_lines(row->label, theme_text_menu()); // the text look cuts no name short
 	lv_label_set_text(row->label, entry_name((size_t)index));
 	row_show_glyph(row, shown.entries[index].is_dir != 0);
 	row_update_playmark(row);

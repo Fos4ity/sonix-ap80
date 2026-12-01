@@ -2469,7 +2469,9 @@ static void index_show_bar(panel_t *p, bool shown) {
 // The strip is wanted: it is scrolling, or a finger is on it. Called often, so
 // it only notes the moment; the timer takes it away again.
 static void index_flash(panel_t *p) {
-	if (!p->index_enabled) {
+	// Not where the letters already stand among the records (the text look's
+	// grid): a tap on one of those opens the alphabet, and two are one too many.
+	if (!p->index_enabled || p->gap_count > 0) {
 		return;
 	}
 	p->index_wanted_at = lv_tick_get();
