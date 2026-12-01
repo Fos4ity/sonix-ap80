@@ -323,6 +323,10 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	// Mosaic: its pages as large words and plain lines instead of tiles and cards.
 	{"Textov\xC3\xBD vzhled", "Text look", "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet.",
 	 "Words instead of tiles, lines without cards.", theme_flat_tiles, theme_text_menu_wanted, theme_set_text_menu},
+	// Not a Thing: the control centre (swipe down from the top) in dots.
+	{"Te\xC4\x8Dkov\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Dotted control centre",
+	 "Ikony, n\xC3\xA1zev a jas z te\xC4\x8D" "ek.", "Icons, title and brightness made of dots.",
+	 theme_nothing_dressed, theme_dot_panel_wanted, theme_set_dot_panel},
 };
 #define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
 
