@@ -43,6 +43,7 @@ static lv_obj_t *ntp_root;
 static lv_obj_t *ntp_album, *ntp_title, *ntp_artist, *ntp_elapsed, *ntp_total;
 static lv_obj_t *ntp_art_box, *ntp_art, *ntp_art_note;
 static lv_obj_t *ntp_disc, *ntp_hub;
+static lv_obj_t *ntp_mark_on; // what the turning mark is drawn on (the record)
 static lv_obj_t *ntp_track, *ntp_fill, *ntp_knob, *ntp_seek;
 static lv_obj_t *ntp_shuffle, *ntp_repeat, *ntp_pill, *ntp_dot[2];
 static lv_image_dsc_t *ntp_glyphs[NG_COUNT];
@@ -79,7 +80,7 @@ static lv_color_t ntp_red_soft(void) { return lv_color_mix(lv_color_white(), the
 // The mark's two ends at `deg` (0 = straight down, turning clockwise), in the
 // record's own coordinates.
 static void ntp_mark_ends(int deg, int *x1, int *y1, int *x2, int *y2) {
-	int c = lv_obj_get_width(ntp_hub) / 2;
+	int c = lv_obj_get_width(ntp_mark_on) / 2;
 	int32_t s = lv_trigo_sin((int16_t)(deg + 90)); // 0 deg points down
 	int32_t k = lv_trigo_cos((int16_t)(deg + 90));
 	*x1 = c + (int)((k * ntp_r_in) >> LV_TRIGO_SHIFT);
@@ -92,8 +93,8 @@ static void ntp_mark_box(int deg, lv_area_t *out) {
 	int x1, y1, x2, y2;
 	ntp_mark_ends(deg, &x1, &y1, &x2, &y2);
 	lv_area_t d;
-	lv_obj_get_coords(ntp_hub, &d);
-	int pad = N(4);
+	lv_obj_get_coords(ntp_mark_on, &d);
+	int pad = N(3);
 	out->x1 = d.x1 + LV_MIN(x1, x2) - pad;
 	out->x2 = d.x1 + LV_MAX(x1, x2) + pad;
 	out->y1 = d.y1 + LV_MIN(y1, y2) - pad;
@@ -106,7 +107,7 @@ static void ntp_disc_draw_cb(lv_event_t *e) {
 	}
 	lv_layer_t *layer = lv_event_get_layer(e);
 	lv_area_t d;
-	lv_obj_get_coords(ntp_hub, &d);
+	lv_obj_get_coords(ntp_mark_on, &d);
 	int x1, y1, x2, y2;
 	ntp_mark_ends(ntp_angle, &x1, &y1, &x2, &y2);
 	lv_draw_line_dsc_t dsc;
@@ -115,10 +116,9 @@ static void ntp_disc_draw_cb(lv_event_t *e) {
 	dsc.p1.y = d.y1 + y1;
 	dsc.p2.x = d.x1 + x2;
 	dsc.p2.y = d.y1 + y2;
-	dsc.width = N(5);
+	dsc.width = N(2);
 	dsc.color = lv_color_white();
 	dsc.opa = LV_OPA_COVER;
-	dsc.round_start = dsc.round_end = 1;
 	lv_draw_line(layer, &dsc);
 }
 
@@ -143,7 +143,7 @@ static void ntp_spin_to(double seconds) {
 		}
 		return;
 	}
-	if (!ntp_hub) {
+	if (!ntp_mark_on) {
 		return;
 	}
 	double turned = seconds * NTP_RPM_DEG_PER_S;
@@ -157,11 +157,11 @@ static void ntp_spin_to(double seconds) {
 	lv_area_t box;
 	if (ntp_angle >= 0) {
 		ntp_mark_box(ntp_angle, &box);
-		lv_obj_invalidate_area(ntp_hub, &box);
+		lv_obj_invalidate_area(ntp_mark_on, &box);
 	}
 	ntp_angle = deg;
 	ntp_mark_box(ntp_angle, &box);
-	lv_obj_invalidate_area(ntp_hub, &box);
+	lv_obj_invalidate_area(ntp_mark_on, &box);
 }
 
 // A reel's hub: three spokes from near the middle to the ring, turned to
@@ -679,7 +679,7 @@ static void ntp_destroy(void) {
 	lv_obj_delete(ntp_root);
 	ntp_root = NULL;
 	ntp_album = ntp_title = ntp_artist = ntp_elapsed = ntp_total = NULL;
-	ntp_art_box = ntp_art = ntp_art_note = ntp_disc = ntp_hub = NULL;
+	ntp_art_box = ntp_art = ntp_art_note = ntp_disc = ntp_hub = ntp_mark_on = NULL;
 	ntp_shell = ntp_reel[0] = ntp_reel[1] = ntp_pack[0] = ntp_pack[1] = NULL;
 	ntp_track = ntp_fill = ntp_knob = ntp_seek = NULL;
 	ntp_shuffle = ntp_repeat = ntp_pill = ntp_dot[0] = ntp_dot[1] = NULL;
@@ -773,11 +773,11 @@ static void ntp_build(void) {
 		title_y = N(412) - dy;
 		ntp_build_cassette(sw, top_y + N(24), title_y - N(20));
 	} else {
-	// The record first, so that the sleeve covers its top part: it is pulled
-	// out far enough that its whole red label shows, and only the label turns.
-	int art = N(212), art_x = (sw - art) / 2, art_y = N(60) - dy;
-	int disc_d = N(200);
-	int disc_cy = art_y + art + N(32);
+	// The record first, so that the sleeve covers its top half: an outline
+	// peeking out under it, with a mark that turns (Radek liked this one best).
+	int art = N(228), art_x = (sw - art) / 2, art_y = N(70) - dy;
+	int disc_d = N(196);
+	int disc_cy = art_y + art - N(6);
 	ntp_disc = lv_obj_create(ntp_root);
 	lv_obj_remove_style_all(ntp_disc);
 	lv_obj_set_size(ntp_disc, disc_d, disc_d);
@@ -787,24 +787,19 @@ static void ntp_build(void) {
 	lv_obj_set_style_border_color(ntp_disc, lv_color_white(), 0);
 	lv_obj_set_scrollable(ntp_disc, false);
 	lv_obj_set_clickable(ntp_disc, false);
-	// Two faint grooves.
-	for (int g = 0; g < 2; g++) {
-		lv_obj_t *groove = ntp_ring(ntp_disc, disc_d / 2, disc_d / 2, g ? N(150) : N(112), 1, lv_color_black(), false);
-		lv_obj_set_style_border_opa(groove, LV_OPA_30, 0);
-	}
-	ntp_r_in = N(17);
-	ntp_r_out = N(19);
-	int hub_d = N(58);
+	lv_obj_add_event_cb(ntp_disc, ntp_disc_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
+	ntp_mark_on = ntp_disc;
+	ntp_r_in = N(46);
+	ntp_r_out = N(82);
+	int hub_d = N(46);
 	ntp_hub = lv_obj_create(ntp_disc);
 	lv_obj_remove_style_all(ntp_hub);
 	lv_obj_set_size(ntp_hub, hub_d, hub_d);
 	lv_obj_center(ntp_hub);
 	lv_obj_set_style_radius(ntp_hub, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_color(ntp_hub, theme()->accent, 0);
-	lv_obj_set_style_bg_opa(ntp_hub, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_width(ntp_hub, N(2), 0);
+	lv_obj_set_style_border_color(ntp_hub, lv_color_white(), 0);
 	lv_obj_set_clickable(ntp_hub, false);
-	lv_obj_add_event_cb(ntp_hub, ntp_disc_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
-	ntp_ring(ntp_hub, hub_d / 2, hub_d / 2, N(8), 0, lv_color_black(), true); // the spindle hole
 
 	// The sleeve in its thin white frame. A tap on it plays or pauses.
 	ntp_art_box = lv_obj_create(ntp_root);
@@ -943,9 +938,6 @@ static void ntp_ensure(void) {
 	}
 	lv_obj_set_style_bg_color(ntp_fill, theme()->accent, 0);
 	lv_obj_set_style_text_color(ntp_artist, ntp_red_soft(), 0);
-	if (ntp_hub) {
-		lv_obj_set_style_bg_color(ntp_hub, theme()->accent, 0);
-	}
 	for (int i = 0; i < 2; i++) {
 		lv_obj_set_style_bg_color(ntp_dot[i], theme()->accent, 0);
 	}
