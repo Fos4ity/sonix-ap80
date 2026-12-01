@@ -78,10 +78,12 @@ enum { NTP_LYR_BIG, NTP_LYR_SMALL, NTP_LYR_FLAT, NTP_LYR_KINDS };
 static lv_font_t *ntp_f_lyr[NTP_LYR_KINDS][LYRICS_SIZES];
 static bool ntp_words_pending; // the mic asked for words that are still on their way
 static lv_obj_t *ntp_find;
+static lv_obj_t *ntp_lyr_strip; // black under find and Aa, hiding the record there
 static void ntp_lyrics_follow(double seconds);
 static void ntp_words_cb(lv_event_t *e);
 static void ntp_aa_cb(lv_event_t *e);
 static void ntp_words_set(bool on);
+static void ntp_words_tap_cb(lv_event_t *e);
 static void ntp_lyr_draw(int line);
 static bool ntp_tap_ok(void);
 static lv_font_t *ntp_font(const char *face, bool bold, int px);
@@ -773,8 +775,7 @@ static void ntp_lyr_draw(int line) {
 	// brings the sleeve back (the same as the text look's page).
 	ntp_lyr_row(now[0] ? now : "...", big, y, big_rows, lv_color_white(), &h);
 	y += h + N(12);
-	// The last row stays clear of Aa and find in the corner.
-	for (int i = line + 1; i < lyrics_cur.count && y + small_h <= room - N(40); i++) {
+	for (int i = line + 1; i < lyrics_cur.count && y + small_h <= room; i++) {
 		if (!lyrics_cur.lines[i].text[0]) {
 			continue;
 		}
@@ -837,10 +838,12 @@ static void ntp_words_set(bool on) {
 	ntp_words = on;
 	lv_obj_set_hidden(ntp_lyr, !on);
 	lv_obj_set_hidden(ntp_aa, !on);
+	lv_obj_set_hidden(ntp_lyr_strip, !on);
 	lv_obj_set_hidden(ntp_find, !on || !lyrics_available());
 	lv_obj_set_hidden(ntp_lyr_dot, !on);
 	if (on) {
 		lv_obj_move_foreground(ntp_lyr);
+		lv_obj_move_foreground(ntp_lyr_strip);
 		lv_obj_move_foreground(ntp_aa);
 		lv_obj_move_foreground(ntp_find);
 		ntp_lyr_line = -3;
@@ -947,7 +950,7 @@ static void ntp_destroy(void) {
 	ntp_shell = ntp_reel[0] = ntp_reel[1] = ntp_pack[0] = ntp_pack[1] = NULL;
 	ntp_track = ntp_fill = ntp_knob = ntp_seek = NULL;
 	ntp_shuffle = ntp_repeat = ntp_pill = ntp_dot[0] = ntp_dot[1] = NULL;
-	ntp_lyr_btn = ntp_lyr_dot = ntp_lyr = ntp_aa = ntp_find = NULL;
+	ntp_lyr_btn = ntp_lyr_dot = ntp_lyr = ntp_aa = ntp_find = ntp_lyr_strip = NULL;
 	ntp_words = false;
 	ntp_words_pending = false;
 	ntp_lyr_line = -3;
@@ -1114,7 +1117,9 @@ static void ntp_build(void) {
 	ntp_lyr = lv_obj_create(ntp_root);
 	lv_obj_remove_style_all(ntp_lyr);
 	lv_obj_set_pos(ntp_lyr, N(6), lyr_y);
-	lv_obj_set_size(ntp_lyr, sw - N(12), lyr_h); // wide enough to hide the cassette's sides
+	// Wide enough to hide the cassette's sides; find and Aa get a strip of
+	// their own under it, so no words run under them.
+	lv_obj_set_size(ntp_lyr, sw - N(12), lyr_h - N(44));
 	lv_obj_set_style_pad_hor(ntp_lyr, N(14), 0);
 	lv_obj_set_style_bg_color(ntp_lyr, lv_color_black(), 0);
 	lv_obj_set_style_bg_opa(ntp_lyr, LV_OPA_COVER, 0);
@@ -1125,6 +1130,15 @@ static void ntp_build(void) {
 	lv_obj_add_event_cb(ntp_lyr, ntp_words_tap_cb, LV_EVENT_CLICKED, NULL); // a tap brings the sleeve back
 	player_sheet_attach_drag(ntp_lyr, false);
 	lv_obj_set_hidden(ntp_lyr, true);
+	ntp_lyr_strip = lv_obj_create(ntp_root);
+	lv_obj_remove_style_all(ntp_lyr_strip);
+	lv_obj_set_pos(ntp_lyr_strip, N(6), lyr_y + lyr_h - N(44));
+	lv_obj_set_size(ntp_lyr_strip, sw - N(12), N(44));
+	lv_obj_set_style_bg_color(ntp_lyr_strip, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(ntp_lyr_strip, LV_OPA_COVER, 0);
+	lv_obj_set_scrollable(ntp_lyr_strip, false);
+	lv_obj_add_event_cb(ntp_lyr_strip, ntp_words_tap_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(ntp_lyr_strip, true);
 	ntp_aa = ntp_button(sw - N(30), lyr_y + lyr_h - N(22), N(44), N(44), NG_AA, ntp_aa_cb);
 	lv_obj_set_hidden(ntp_aa, true);
 	ntp_find = ntp_button(sw - N(74), lyr_y + lyr_h - N(22), N(44), N(44), NG_FIND, ntp_find_cb);
