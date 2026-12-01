@@ -935,13 +935,16 @@ static void tnp_seek_cb(lv_event_t *e) {
 // corner, the way out in the upper left. A pull down, the way out, or a while
 // without a touch takes it away again.
 //
-// The layer is opaque, so while it is up nothing under it is drawn, and it
-// arrives by position alone.
+// The layer is a dark glass: the page shows through it faintly. So that the
+// glass is not blended anew thirty times a second, the lines travelling under
+// it stand still while it is up (tnp_ctl_under), and it arrives by position
+// alone.
 
 #define TNP_CTL_IDLE_MS 8000
 #define TNP_CTL_SLIDE_MS 220
+#define TNP_CTL_GLASS 208 // how much of the page the glass takes away, of 255
 
-static lv_obj_t *tnp_ctl, *tnp_ctl_ring, *tnp_ctl_sign, *tnp_ctl_vol, *tnp_ctl_who, *tnp_ctl_what;
+static lv_obj_t *tnp_ctl, *tnp_ctl_ring, *tnp_ctl_sign, *tnp_ctl_vol, *tnp_ctl_who, *tnp_ctl_what, *tnp_ctl_word;
 static lv_obj_t *tnp_ctl_glyphs[5];
 static lv_timer_t *tnp_ctl_timer;
 static bool tnp_ctl_paused;
@@ -953,9 +956,23 @@ static bool tnp_ctl_up(void) { return tnp_ctl && !lv_obj_is_hidden(tnp_ctl); }
 
 static void tnp_ctl_y_cb(void *var, int32_t v) { lv_obj_set_style_translate_y(var, v, 0); }
 
+// The lines of the page that travel when they are too long stand still under
+// the glass and go on when it is gone. One that is parked for being out of
+// sight (animpark.h) is left to whoever parked it.
+static void tnp_ctl_under(bool still) {
+	for (int i = TP_ARTIST; i <= TP_NEXT2; i++) {
+		lv_obj_t *l = tnp_parts[i].obj;
+		if (!l || tnp_parts[i].kind != TNP_TEXT || i == TP_LEFT || i == TP_ELAPSED || animpark_is_parked(l)) {
+			continue;
+		}
+		lv_label_set_long_mode(l, still ? LV_LABEL_LONG_CLIP : LV_LABEL_LONG_SCROLL_CIRCULAR);
+	}
+}
+
 static void tnp_ctl_gone_cb(lv_anim_t *a) {
 	lv_obj_set_hidden(a->var, true);
 	lv_obj_set_style_translate_y(a->var, 0, 0);
+	tnp_ctl_under(false);
 }
 
 static void tnp_ctl_paint(void) {
@@ -963,9 +980,7 @@ static void tnp_ctl_paint(void) {
 		return;
 	}
 	lv_color_t ink = tnp_ink();
-	// A step off the paper, so the layer reads as a layer on a page that is
-	// itself black or white.
-	lv_obj_set_style_bg_color(tnp_ctl, lv_color_mix(ink, tnp_paper(), 18), 0);
+	lv_obj_set_style_bg_color(tnp_ctl, tnp_paper(), 0);
 	lv_obj_set_style_border_color(tnp_ctl_ring, ink, 0);
 	lv_obj_set_style_image_recolor(tnp_ctl_sign, ink, 0);
 	lv_obj_set_style_image_recolor_opa(tnp_ctl_sign, LV_OPA_COVER, 0);
@@ -1037,6 +1052,7 @@ static void tnp_ctl_close(bool animate) {
 	if (!animate || !motion_enabled()) {
 		lv_obj_set_hidden(tnp_ctl, true);
 		lv_obj_set_style_translate_y(tnp_ctl, 0, 0);
+		tnp_ctl_under(false);
 		return;
 	}
 	lv_anim_t a;
@@ -1058,6 +1074,7 @@ static void tnp_ctl_open(void) {
 	lv_anim_delete(tnp_ctl, tnp_ctl_y_cb);
 	lv_obj_set_hidden(tnp_ctl, false);
 	lv_obj_move_foreground(tnp_ctl);
+	tnp_ctl_under(true);
 	tnp_ctl_level = -1;
 	tnp_ctl_volume();
 	tnp_ctl_sync();
@@ -1187,11 +1204,12 @@ static void tnp_ctl_build(int sw, int sh, const lv_font_t *f_who, const lv_font_
 	lv_obj_remove_style_all(tnp_ctl);
 	lv_obj_set_pos(tnp_ctl, 0, 0);
 	lv_obj_set_size(tnp_ctl, sw, sh);
-	lv_obj_set_style_bg_opa(tnp_ctl, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_opa(tnp_ctl, TNP_CTL_GLASS, 0);
 	lv_obj_set_scrollable(tnp_ctl, false);
 	lv_obj_set_clickable(tnp_ctl, true);
 	tnp_pull_attach(tnp_ctl, true);
 
+	// Across the middle: the track before, play or pause in its ring, the next.
 	int cx = sw / 2, cy = sh / 2 - T(18);
 	int ring = T(136);
 	lv_obj_t *zone = tnp_ctl_zone(cx, cy, ring, ring, TG_PAUSE, &tnp_ctl_sign);
@@ -1201,31 +1219,47 @@ static void tnp_ctl_build(int sw, int sh, const lv_font_t *f_who, const lv_font_
 	tnp_ctl_ring = zone;
 	tnp_ctl_paused = false;
 
-	static const struct {
-		int dx, dy, glyph, dir;
-	} AROUND[4] = {{0, -172, TG_PLUS, 1}, {0, 172, TG_MINUS, -1}, {-124, 0, TG_PREV, 0}, {124, 0, TG_NEXT, 1}};
+	// Above it how loud, in large figures, with louder beside them; below it
+	// quieter, over the word for what the two change.
+	int vol_x = T(226), up_y = T(150), down_y = cy + T(168);
+	static const int GLYPH[4] = {TG_PLUS, TG_MINUS, TG_PREV, TG_NEXT};
+	const int at[4][2] = {{vol_x, up_y}, {vol_x, down_y}, {cx - T(124), cy}, {cx + T(124), cy}};
 	for (int i = 0; i < 4; i++) {
-		zone = tnp_ctl_zone(cx + T(AROUND[i].dx), cy + T(AROUND[i].dy), T(104), T(120), AROUND[i].glyph,
-							&tnp_ctl_glyphs[i]);
+		zone = tnp_ctl_zone(at[i][0], at[i][1], T(104), T(120), GLYPH[i], &tnp_ctl_glyphs[i]);
 		if (i < 2) {
 			// A touch is one step; a finger kept down goes on stepping.
-			lv_obj_add_event_cb(zone, tnp_ctl_volume_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)AROUND[i].dir);
-			lv_obj_add_event_cb(zone, tnp_ctl_volume_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)AROUND[i].dir);
+			intptr_t dir = i == 0 ? 1 : -1;
+			lv_obj_add_event_cb(zone, tnp_ctl_volume_cb, LV_EVENT_SHORT_CLICKED, (void *)dir);
+			lv_obj_add_event_cb(zone, tnp_ctl_volume_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)dir);
 		} else {
-			lv_obj_add_event_cb(zone, tnp_ctl_skip_cb, LV_EVENT_CLICKED, AROUND[i].dir ? zone : NULL);
+			lv_obj_add_event_cb(zone, tnp_ctl_skip_cb, LV_EVENT_CLICKED, i == 3 ? zone : NULL);
 		}
 	}
 
 	zone = tnp_ctl_zone(T(40), T(44), T(80), T(72), TG_CLOSE, &tnp_ctl_glyphs[4]);
 	lv_obj_add_event_cb(zone, tnp_ctl_exit_cb, LV_EVENT_CLICKED, NULL);
 
-	// How loud, where the clock is on the page.
+	int figures = lv_font_get_line_height(&font_ui_72);
 	tnp_ctl_vol = lv_label_create(tnp_ctl);
-	lv_obj_set_style_text_font(tnp_ctl_vol, &font_ui_24, 0);
-	lv_obj_set_style_text_opa(tnp_ctl_vol, LV_OPA_70, 0);
+	lv_obj_set_style_text_font(tnp_ctl_vol, &font_ui_72, 0);
+	lv_obj_set_style_text_align(tnp_ctl_vol, LV_TEXT_ALIGN_RIGHT, 0);
 	lv_obj_set_clickable(tnp_ctl_vol, false);
+	lv_obj_set_pos(tnp_ctl_vol, T(8), up_y - figures / 2);
+	lv_obj_set_size(tnp_ctl_vol, vol_x - T(52) - T(8), figures);
+	lv_label_set_long_mode(tnp_ctl_vol, LV_LABEL_LONG_CLIP);
 	lv_label_set_text(tnp_ctl_vol, "");
-	lv_obj_align(tnp_ctl_vol, LV_ALIGN_TOP_RIGHT, -T(21), T(30));
+
+	char word[64];
+	gridpage_text_case(word, sizeof(word), tr("musicsettings_section_volume"), true);
+	tnp_ctl_word = lv_label_create(tnp_ctl);
+	lv_obj_set_style_text_font(tnp_ctl_word, &font_ui_14, 0);
+	lv_obj_set_style_text_letter_space(tnp_ctl_word, 1, 0);
+	lv_obj_set_style_text_opa(tnp_ctl_word, LV_OPA_70, 0);
+	lv_obj_set_style_text_align(tnp_ctl_word, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_clickable(tnp_ctl_word, false);
+	lv_obj_set_pos(tnp_ctl_word, vol_x - T(90), down_y + T(22));
+	lv_obj_set_width(tnp_ctl_word, T(180));
+	lv_label_set_text(tnp_ctl_word, word);
 
 	int x = T(21);
 	int line = lv_font_get_line_height(f_who);
@@ -1290,7 +1324,7 @@ static void tnp_destroy(void) {
 	if (tnp_ctl) {
 		lv_anim_delete(tnp_ctl, NULL);
 	}
-	tnp_ctl = tnp_ctl_ring = tnp_ctl_sign = tnp_ctl_vol = tnp_ctl_who = tnp_ctl_what = NULL;
+	tnp_ctl = tnp_ctl_ring = tnp_ctl_sign = tnp_ctl_vol = tnp_ctl_who = tnp_ctl_what = tnp_ctl_word = NULL;
 	memset(tnp_ctl_glyphs, 0, sizeof(tnp_ctl_glyphs));
 	lv_obj_delete(tnp_root);
 	tnp_root = NULL;
