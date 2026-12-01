@@ -154,6 +154,7 @@ static void ntp_cover_drop(void);
 static bool ntp_words_showing(void);
 static lv_obj_t *ntp_lyrics_anchor(void);
 static void ntp_lyrics_changed(void);
+static void ntp_words_wanted(void);
 static bool ntp_page_on(void);
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
@@ -2466,6 +2467,8 @@ void player_lyrics_reload(const char *path) {
 	lyrics_request(&state);
 	if (tnp_on()) {
 		tnp_words_wanted(); // the text look shows them on its own page
+	} else if (ntp_page_on()) {
+		ntp_words_wanted(); // and the turntable on its own
 	} else if (!up) {
 		lyrics_commit(true);
 	}
