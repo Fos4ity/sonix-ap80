@@ -327,6 +327,9 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	{"Gramofon", "Turntable player", "Deska pod obalem se to\xC4\x8D\xC3\xAD, kdy\xC5\xBE hraje.",
 	 "A record under the sleeve that spins while it plays.", theme_nothing_dressed, theme_turntable_wanted,
 	 theme_set_turntable},
+	// ...and a cassette in place of the record.
+	{"Kazeta m\xC3\xADsto desky", "Cassette instead of record", "Cívky se točí, pásek se přetáčí.",
+	 "The reels turn, the tape winds across.", theme_nothing_dressed, theme_cassette_wanted, theme_set_cassette},
 };
 #define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
 
