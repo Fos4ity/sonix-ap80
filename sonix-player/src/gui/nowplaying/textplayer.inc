@@ -101,7 +101,9 @@ static lv_obj_t *tnp_bg;
 static lv_obj_t *tnp_art, *tnp_art_note, *tnp_pause;
 static lv_obj_t *tnp_bar_fill, *tnp_seek;
 static lv_obj_t *tnp_lyr, *tnp_lyr_col, *tnp_lyr_note;
-static lv_obj_t *tnp_aa, *tnp_find; // over the words: their size and timing, other words
+static lv_obj_t *tnp_aa, *tnp_find, *tnp_shut; // over the words: size and timing, other words, back to the sleeve
+static int tnp_lyr_before = -1;		// the faint line above the large one
+static int tnp_lyr_end;				// where the last line drawn ends
 static lv_font_t *tnp_f_words;		// the large line's face above the built-in sizes
 static int tnp_f_words_px;
 static bool tnp_words_pending;		// words were sent for from this page: show them when they come
@@ -368,6 +370,7 @@ static void tnp_paint(void) {
 	lv_obj_set_style_bg_color(tnp_root, tnp_paper(), 0);
 	tnp_tool_paint(tnp_aa);
 	tnp_tool_paint(tnp_find);
+	tnp_tool_paint(tnp_shut);
 	for (int i = 0; i < TP_COUNT; i++) {
 		tnp_part_t *p = &tnp_parts[i];
 		if (!p->obj) {
@@ -599,6 +602,7 @@ static void tnp_lyr_opa_cb(void *var, int32_t v) {
 	lv_obj_set_style_text_opa(tnp_lyr_note, (lv_opa_t)(153 * tnp_lyr_alpha / 255), 0);
 	tnp_tool_alpha(tnp_aa, tnp_lyr_alpha);
 	tnp_tool_alpha(tnp_find, tnp_lyr_alpha);
+	tnp_tool_alpha(tnp_shut, tnp_lyr_alpha);
 }
 
 static lv_obj_t *tnp_lyr_row(const char *text, const lv_font_t *font, int y, int max_rows, int opa, int *h_out) {
@@ -683,6 +687,7 @@ static void tnp_lyr_draw(int line, bool slide) {
 		before--;
 	}
 	int small_h = lv_font_get_line_height(small);
+	tnp_lyr_before = before;
 	if (before >= 0) {
 		tnp_lyr_row(lyrics_cur.lines[before].text, small, 0, 1, 115, &h);
 	}
@@ -706,6 +711,7 @@ static void tnp_lyr_draw(int line, bool slide) {
 		tnp_lyr_top[tnp_lyr_n++] = y;
 		y += h + T(5);
 	}
+	tnp_lyr_end = y;
 
 	if (!slide) {
 		return;
@@ -807,6 +813,7 @@ static void tnp_words_set(bool on, bool animate) {
 	lv_obj_set_clickable(tnp_seek, !on);
 	lv_obj_set_hidden(tnp_lyr, !on);
 	lv_obj_set_hidden(tnp_aa, !on);
+	lv_obj_set_hidden(tnp_shut, !on);
 	lv_obj_set_hidden(tnp_find, !on || !lyrics_available());
 	if (on) {
 		if (ms) {
@@ -816,6 +823,7 @@ static void tnp_words_set(bool on, bool animate) {
 		lv_obj_move_foreground(tnp_lyr);
 		lv_obj_move_foreground(tnp_aa);
 		lv_obj_move_foreground(tnp_find);
+		lv_obj_move_foreground(tnp_shut);
 		if (ms) {
 			tnp_run(tnp_lyr, tnp_lyr_opa_cb, 0, 255, ms, ms, lv_anim_path_linear);
 		} else {
@@ -932,11 +940,44 @@ static void tnp_find_cb(lv_event_t *e) {
 	}
 }
 
+static void tnp_shut_cb(lv_event_t *e) {
+	(void)e;
+	if (!player_sheet_drag_active()) {
+		tnp_words_set(false, true);
+	}
+}
+
+// A tap on a line of timed words goes to where it is sung, as on the usual
+// player's words; a tap on the line being sung, or on words without times,
+// goes back to the sleeve.
 static void tnp_words_tap_cb(lv_event_t *e) {
 	(void)e;
 	lv_indev_t *indev = lv_indev_active();
 	if (player_sheet_drag_active() || (indev && lv_indev_get_scroll_obj(indev))) {
 		return;
+	}
+	if (indev && lyrics_loaded && lyrics_cur.synced && tnp_lyr_n > 0) {
+		lv_point_t p;
+		lv_indev_get_point(indev, &p);
+		lv_area_t col;
+		lv_obj_get_coords(tnp_lyr_col, &col);
+		int y = p.y - col.y1;
+		// The first row kept is the large line while one is being sung.
+		int first = tnp_lyr_line >= 0 ? 1 : 0;
+		if (tnp_lyr_line >= 0 && y < tnp_lyr_top[0]) {
+			if (tnp_lyr_before >= 0 && lyrics_seek_to_line(tnp_lyr_before)) {
+				return;
+			}
+		} else if (y < tnp_lyr_end) {
+			for (int i = tnp_lyr_n - 1; i >= first; i--) {
+				if (y >= tnp_lyr_top[i]) {
+					if (lyrics_seek_to_line(tnp_lyr_idx[i])) {
+						return;
+					}
+					break;
+				}
+			}
+		}
 	}
 	tnp_words_set(false, true);
 }
@@ -1465,7 +1506,7 @@ static void tnp_destroy(void) {
 	fonts_preview_close(tnp_f_words);
 	tnp_f_artist = tnp_f_album = tnp_f_title = tnp_f_words = NULL;
 	tnp_f_words_px = 0;
-	tnp_aa = tnp_find = NULL;
+	tnp_aa = tnp_find = tnp_shut = NULL;
 	tnp_words_pending = false;
 	tnp_words = false;
 	tnp_have_bg = false;
@@ -1650,6 +1691,7 @@ static void tnp_build(void) {
 	lv_label_set_text(tnp_lyr_note, "");
 	// Over the words, under the clock: their size and timing, and other words.
 	int tool = T(44);
+	tnp_shut = tnp_tool_make(sw - x - 3 * tool - 2 * T(12), T(52), tool, TG_CLOSE, NULL, tnp_shut_cb);
 	tnp_aa = tnp_tool_make(sw - x - 2 * tool - T(12), T(52), tool, -1, "Aa", tnp_aa_cb);
 	tnp_find = tnp_tool_make(sw - x - tool, T(52), tool, TG_SEARCH, NULL, tnp_find_cb);
 	tnp_lyr_opa_cb(tnp_lyr, 255);
