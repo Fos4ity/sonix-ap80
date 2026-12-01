@@ -1753,7 +1753,8 @@ static int lyrics_offset_ms;
 static int lyrics_text_size = -1; // index into lyrics_fonts(); read on first use
 #define LYRICS_SIZES 4
 static const lv_font_t *lyrics_font(void) {
-	static const lv_font_t *const fonts[LYRICS_SIZES] = {&font_ui_22, &font_ui_26, &font_ui_28, &font_ui_32};
+	// Even steps, each one plain to see: 26 to 28 read as "nothing happened".
+	static const lv_font_t *const fonts[LYRICS_SIZES] = {&font_ui_20, &font_ui_24, &font_ui_28, &font_ui_32};
 	if (lyrics_text_size < 0) {
 		lyrics_text_size = (int)config_get_int("lyrics", "text_size", 1);
 	}
