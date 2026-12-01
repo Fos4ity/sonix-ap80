@@ -52,7 +52,25 @@ enum {
 	TP_COUNT
 };
 
-enum { TG_BACK, TG_MIC, TG_MORE, TG_SHUFFLE, TG_REPEAT, TG_REPEAT1, TG_HEART, TG_HEART_ON, TG_PAUSE, TG_NOTE, TG_COUNT };
+enum {
+	TG_BACK,
+	TG_MIC,
+	TG_MORE,
+	TG_SHUFFLE,
+	TG_REPEAT,
+	TG_REPEAT1,
+	TG_HEART,
+	TG_HEART_ON,
+	TG_PAUSE,
+	TG_NOTE,
+	TG_PLAY,
+	TG_PLUS,
+	TG_MINUS,
+	TG_PREV,
+	TG_NEXT,
+	TG_CLOSE,
+	TG_COUNT
+};
 
 static const struct {
 	const char *file, *instead;
@@ -68,6 +86,12 @@ static const struct {
 	[TG_HEART_ON] = {"heart-filled", "heart", 24},
 	[TG_PAUSE] = {"pause", NULL, 72},
 	[TG_NOTE] = {"music-note", NULL, 72},
+	[TG_PLAY] = {"play", NULL, 72},
+	[TG_PLUS] = {"plus", NULL, 72},
+	[TG_MINUS] = {"minus", NULL, 72},
+	[TG_PREV] = {"skip-back", NULL, 56},
+	[TG_NEXT] = {"skip-forward", NULL, 56},
+	[TG_CLOSE] = {"x", "close", 24},
 };
 
 static lv_obj_t *tnp_root;
@@ -97,6 +121,12 @@ static unsigned tnp_lyr_gen = ~0u;
 static int tnp_lyr_idx[TNP_LYR_ROWS], tnp_lyr_top[TNP_LYR_ROWS], tnp_lyr_n;
 
 static int T(int v) { return v * tnp_scale / 360; }
+
+static void tnp_ctl_paint(void);
+static void tnp_ctl_sync(void);
+static void tnp_ctl_status(bool paused);
+static void tnp_ctl_volume(void);
+static void tnp_ctl_close(bool animate);
 
 static bool tnp_on(void) { return tnp_root != NULL; }
 
@@ -290,6 +320,7 @@ static void tnp_paint(void) {
 	}
 	lv_obj_set_style_text_color(tnp_lyr, ink, 0);
 	lv_obj_set_style_text_color(tnp_lyr_note, ink, 0);
+	tnp_ctl_paint();
 }
 
 static void tnp_title_of(const char *path, char *out, size_t cap) {
@@ -349,6 +380,7 @@ static void tnp_sync_texts(void) {
 	tnp_say(TP_ALBUM, up);
 	tnp_say(TP_TITLE, lv_label_get_text(song_title_label));
 	tnp_sync_next();
+	tnp_ctl_sync();
 }
 
 static void tnp_sync_buttons(void) {
@@ -417,6 +449,8 @@ static void tnp_status(audio_status_t status) {
 		return;
 	}
 	bool paused = status == AUDIO_STATUS_PAUSED && !live_mode;
+	tnp_ctl_status(status != AUDIO_STATUS_PLAYING);
+	tnp_ctl_volume();
 	if (paused == !lv_obj_is_hidden(tnp_pause)) {
 		return;
 	}
@@ -892,6 +926,329 @@ static void tnp_seek_cb(lv_event_t *e) {
 
 // --- Building and taking down ------------------------------------------------
 
+// --- The controls ------------------------------------------------------------
+//
+// A pull up from the bottom of the page puts a plain dark layer over it with
+// the few things a hand wants without looking: louder at the top, quieter at
+// the bottom, the track before on the left, the next on the right, and play or
+// pause in a ring in the middle. Who is playing what is in its lower left
+// corner, the way out in the upper left. A pull down, the way out, or a while
+// without a touch takes it away again.
+//
+// The layer is opaque, so while it is up nothing under it is drawn, and it
+// arrives by position alone.
+
+#define TNP_CTL_IDLE_MS 8000
+#define TNP_CTL_SLIDE_MS 220
+
+static lv_obj_t *tnp_ctl, *tnp_ctl_ring, *tnp_ctl_sign, *tnp_ctl_vol, *tnp_ctl_who, *tnp_ctl_what;
+static lv_obj_t *tnp_ctl_glyphs[5];
+static lv_timer_t *tnp_ctl_timer;
+static bool tnp_ctl_paused;
+static int tnp_ctl_level = -1;
+static lv_point_t tnp_pull_from;
+static bool tnp_pull_armed;
+
+static bool tnp_ctl_up(void) { return tnp_ctl && !lv_obj_is_hidden(tnp_ctl); }
+
+static void tnp_ctl_y_cb(void *var, int32_t v) { lv_obj_set_style_translate_y(var, v, 0); }
+
+static void tnp_ctl_gone_cb(lv_anim_t *a) {
+	lv_obj_set_hidden(a->var, true);
+	lv_obj_set_style_translate_y(a->var, 0, 0);
+}
+
+static void tnp_ctl_paint(void) {
+	if (!tnp_ctl) {
+		return;
+	}
+	lv_color_t ink = tnp_ink();
+	// A step off the paper, so the layer reads as a layer on a page that is
+	// itself black or white.
+	lv_obj_set_style_bg_color(tnp_ctl, lv_color_mix(ink, tnp_paper(), 18), 0);
+	lv_obj_set_style_border_color(tnp_ctl_ring, ink, 0);
+	lv_obj_set_style_image_recolor(tnp_ctl_sign, ink, 0);
+	lv_obj_set_style_image_recolor_opa(tnp_ctl_sign, LV_OPA_COVER, 0);
+	for (size_t i = 0; i < sizeof(tnp_ctl_glyphs) / sizeof(tnp_ctl_glyphs[0]); i++) {
+		if (tnp_ctl_glyphs[i]) {
+			lv_obj_set_style_image_recolor(tnp_ctl_glyphs[i], ink, 0);
+			lv_obj_set_style_image_recolor_opa(tnp_ctl_glyphs[i], LV_OPA_COVER, 0);
+		}
+	}
+	lv_obj_set_style_text_color(tnp_ctl, ink, 0);
+}
+
+static void tnp_ctl_status(bool paused) {
+	if (!tnp_ctl || paused == tnp_ctl_paused) {
+		return;
+	}
+	tnp_ctl_paused = paused;
+	const lv_image_dsc_t *sign = tnp_glyphs[paused ? TG_PLAY : TG_PAUSE];
+	if (sign) {
+		lv_image_set_src(tnp_ctl_sign, sign);
+	}
+}
+
+static void tnp_ctl_volume(void) {
+	if (!tnp_ctl_up()) {
+		return;
+	}
+	int level = device_state_get_volume_percent();
+	if (level != tnp_ctl_level) {
+		tnp_ctl_level = level;
+		lv_label_set_text_fmt(tnp_ctl_vol, "%d", level);
+	}
+}
+
+static void tnp_ctl_sync(void) {
+	if (!tnp_ctl_up()) {
+		return;
+	}
+	const char *who = lv_label_get_text(tnp_parts[TP_ARTIST].obj);
+	const char *what = lv_label_get_text(tnp_parts[TP_TITLE].obj);
+	if (strcmp(lv_label_get_text(tnp_ctl_who), who) != 0) {
+		lv_label_set_text(tnp_ctl_who, who);
+	}
+	if (strcmp(lv_label_get_text(tnp_ctl_what), what) != 0) {
+		lv_label_set_text(tnp_ctl_what, what);
+	}
+}
+
+static void tnp_ctl_idle_cb(lv_timer_t *t) {
+	(void)t;
+	tnp_ctl_close(true);
+}
+
+static void tnp_ctl_touched(void) {
+	if (tnp_ctl_timer) {
+		lv_timer_reset(tnp_ctl_timer);
+	}
+}
+
+static void tnp_ctl_close(bool animate) {
+	if (tnp_ctl_timer) {
+		lv_timer_delete(tnp_ctl_timer);
+		tnp_ctl_timer = NULL;
+	}
+	if (!tnp_ctl_up()) {
+		return;
+	}
+	lv_anim_delete(tnp_ctl, tnp_ctl_y_cb);
+	if (!animate || !motion_enabled()) {
+		lv_obj_set_hidden(tnp_ctl, true);
+		lv_obj_set_style_translate_y(tnp_ctl, 0, 0);
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, tnp_ctl);
+	lv_anim_set_exec_cb(&a, tnp_ctl_y_cb);
+	lv_anim_set_values(&a, lv_obj_get_style_translate_y(tnp_ctl, 0), lv_obj_get_height(tnp_ctl));
+	lv_anim_set_duration(&a, TNP_CTL_SLIDE_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+	lv_anim_set_completed_cb(&a, tnp_ctl_gone_cb);
+	lv_anim_start(&a);
+}
+
+static void tnp_ctl_open(void) {
+	if (!tnp_ctl || tnp_leaving) {
+		return;
+	}
+	bool was_up = tnp_ctl_up();
+	lv_anim_delete(tnp_ctl, tnp_ctl_y_cb);
+	lv_obj_set_hidden(tnp_ctl, false);
+	lv_obj_move_foreground(tnp_ctl);
+	tnp_ctl_level = -1;
+	tnp_ctl_volume();
+	tnp_ctl_sync();
+	if (!tnp_ctl_timer) {
+		tnp_ctl_timer = lv_timer_create(tnp_ctl_idle_cb, TNP_CTL_IDLE_MS, NULL);
+	}
+	tnp_ctl_touched();
+	if (was_up || !motion_enabled()) {
+		lv_obj_set_style_translate_y(tnp_ctl, 0, 0);
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, tnp_ctl);
+	lv_anim_set_exec_cb(&a, tnp_ctl_y_cb);
+	lv_anim_set_values(&a, lv_obj_get_height(tnp_ctl), 0);
+	lv_anim_set_duration(&a, TNP_CTL_SLIDE_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_early_apply(&a, true);
+	lv_anim_start(&a);
+}
+
+// A finger that starts in the lower part of the page and goes up opens the
+// layer; on the layer, one that goes down closes it. Mostly sideways is the
+// sheet's own gesture and is left to it.
+static void tnp_pull_cb(lv_event_t *e) {
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev || !tnp_root) {
+		return;
+	}
+	lv_point_t at;
+	lv_indev_get_point(indev, &at);
+	bool closing = lv_event_get_user_data(e) != NULL;
+	if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+		int sh = (int)lv_obj_get_height(tnp_root);
+		tnp_pull_from = at;
+		tnp_pull_armed = closing || at.y >= sh - T(170);
+		if (closing) {
+			tnp_ctl_touched();
+		}
+		return;
+	}
+	if (!tnp_pull_armed || player_sheet_drag_active()) {
+		return;
+	}
+	int dx = at.x - tnp_pull_from.x, dy = at.y - tnp_pull_from.y;
+	int far = closing ? dy : -dy;
+	if (far < T(56) || far < 2 * LV_ABS(dx)) {
+		return;
+	}
+	tnp_pull_armed = false;
+	lv_indev_wait_release(indev); // the finger has done its work: no click follows
+	if (closing) {
+		tnp_ctl_close(true);
+	} else {
+		tnp_ctl_open();
+	}
+}
+
+static void tnp_pull_attach(lv_obj_t *obj, bool closing) {
+	lv_obj_add_event_cb(obj, tnp_pull_cb, LV_EVENT_PRESSED, closing ? obj : NULL);
+	lv_obj_add_event_cb(obj, tnp_pull_cb, LV_EVENT_PRESSING, closing ? obj : NULL);
+}
+
+static void tnp_ctl_volume_cb(lv_event_t *e) {
+	int dir = (int)(intptr_t)lv_event_get_user_data(e);
+	int step = (int)config_get_int("other", "volume_step", 1);
+	device_state_change_volume_percent(dir * LV_MAX(step, 1));
+	topbar_refresh_volume(device_state_get_volume_percent());
+	tnp_ctl_volume();
+	tnp_ctl_touched();
+}
+
+static void tnp_ctl_play_cb(lv_event_t *e) {
+	tnp_ctl_touched();
+	play_btn_event_cb(e);
+}
+
+static void tnp_ctl_skip_cb(lv_event_t *e) {
+	tnp_ctl_touched();
+	if (lv_event_get_user_data(e)) {
+		player_screen_next();
+	} else {
+		player_screen_prev();
+	}
+}
+
+static void tnp_ctl_exit_cb(lv_event_t *e) {
+	(void)e;
+	tnp_ctl_close(true);
+}
+
+// The glyph under the finger steps back while it is held.
+static void tnp_ctl_feel_cb(lv_event_t *e) {
+	lv_obj_t *img = lv_event_get_user_data(e);
+	bool down = lv_event_get_code(e) == LV_EVENT_PRESSED;
+	lv_obj_set_style_image_opa(img, down ? LV_OPA_50 : LV_OPA_COVER, 0);
+}
+
+// A place for a finger on the layer, w by h around (cx, cy), with a glyph in
+// its middle.
+static lv_obj_t *tnp_ctl_zone(int cx, int cy, int w, int h, int glyph, lv_obj_t **glyph_out) {
+	lv_obj_t *zone = lv_obj_create(tnp_ctl);
+	lv_obj_remove_style_all(zone);
+	lv_obj_set_pos(zone, cx - w / 2, cy - h / 2);
+	lv_obj_set_size(zone, w, h);
+	lv_obj_set_scrollable(zone, false);
+	lv_obj_set_clickable(zone, true);
+	lv_obj_set_event_bubble(zone, true); // a pull down may start anywhere
+	lv_obj_t *img = lv_image_create(zone);
+	lv_obj_set_clickable(img, false);
+	if (tnp_glyphs[glyph]) {
+		lv_image_set_src(img, tnp_glyphs[glyph]);
+	}
+	lv_obj_center(img);
+	lv_obj_add_event_cb(zone, tnp_ctl_feel_cb, LV_EVENT_PRESSED, img);
+	lv_obj_add_event_cb(zone, tnp_ctl_feel_cb, LV_EVENT_RELEASED, img);
+	lv_obj_add_event_cb(zone, tnp_ctl_feel_cb, LV_EVENT_PRESS_LOST, img);
+	if (glyph_out) {
+		*glyph_out = img;
+	}
+	return zone;
+}
+
+static void tnp_ctl_build(int sw, int sh, const lv_font_t *f_who, const lv_font_t *f_what) {
+	tnp_ctl = lv_obj_create(tnp_root);
+	lv_obj_remove_style_all(tnp_ctl);
+	lv_obj_set_pos(tnp_ctl, 0, 0);
+	lv_obj_set_size(tnp_ctl, sw, sh);
+	lv_obj_set_style_bg_opa(tnp_ctl, LV_OPA_COVER, 0);
+	lv_obj_set_scrollable(tnp_ctl, false);
+	lv_obj_set_clickable(tnp_ctl, true);
+	tnp_pull_attach(tnp_ctl, true);
+
+	int cx = sw / 2, cy = sh / 2 - T(18);
+	int ring = T(136);
+	lv_obj_t *zone = tnp_ctl_zone(cx, cy, ring, ring, TG_PAUSE, &tnp_ctl_sign);
+	lv_obj_set_style_radius(zone, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_width(zone, T(4), 0);
+	lv_obj_add_event_cb(zone, tnp_ctl_play_cb, LV_EVENT_CLICKED, NULL);
+	tnp_ctl_ring = zone;
+	tnp_ctl_paused = false;
+
+	static const struct {
+		int dx, dy, glyph, dir;
+	} AROUND[4] = {{0, -172, TG_PLUS, 1}, {0, 172, TG_MINUS, -1}, {-124, 0, TG_PREV, 0}, {124, 0, TG_NEXT, 1}};
+	for (int i = 0; i < 4; i++) {
+		zone = tnp_ctl_zone(cx + T(AROUND[i].dx), cy + T(AROUND[i].dy), T(104), T(120), AROUND[i].glyph,
+							&tnp_ctl_glyphs[i]);
+		if (i < 2) {
+			// A touch is one step; a finger kept down goes on stepping.
+			lv_obj_add_event_cb(zone, tnp_ctl_volume_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)AROUND[i].dir);
+			lv_obj_add_event_cb(zone, tnp_ctl_volume_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)AROUND[i].dir);
+		} else {
+			lv_obj_add_event_cb(zone, tnp_ctl_skip_cb, LV_EVENT_CLICKED, AROUND[i].dir ? zone : NULL);
+		}
+	}
+
+	zone = tnp_ctl_zone(T(40), T(44), T(80), T(72), TG_CLOSE, &tnp_ctl_glyphs[4]);
+	lv_obj_add_event_cb(zone, tnp_ctl_exit_cb, LV_EVENT_CLICKED, NULL);
+
+	// How loud, where the clock is on the page.
+	tnp_ctl_vol = lv_label_create(tnp_ctl);
+	lv_obj_set_style_text_font(tnp_ctl_vol, &font_ui_24, 0);
+	lv_obj_set_style_text_opa(tnp_ctl_vol, LV_OPA_70, 0);
+	lv_obj_set_clickable(tnp_ctl_vol, false);
+	lv_label_set_text(tnp_ctl_vol, "");
+	lv_obj_align(tnp_ctl_vol, LV_ALIGN_TOP_RIGHT, -T(21), T(30));
+
+	int x = T(21);
+	int line = lv_font_get_line_height(f_who);
+	tnp_ctl_who = lv_label_create(tnp_ctl);
+	scrolltext_auto(tnp_ctl_who);
+	lv_obj_set_pos(tnp_ctl_who, x, sh - T(22) - 2 * line + T(6));
+	lv_obj_set_size(tnp_ctl_who, sw - x, line);
+	lv_obj_set_style_text_font(tnp_ctl_who, f_who, 0);
+	lv_obj_set_clickable(tnp_ctl_who, false);
+	lv_label_set_text(tnp_ctl_who, "");
+	tnp_ctl_what = lv_label_create(tnp_ctl);
+	scrolltext_auto(tnp_ctl_what);
+	lv_obj_set_pos(tnp_ctl_what, x, sh - T(22) - line);
+	lv_obj_set_size(tnp_ctl_what, sw - x, lv_font_get_line_height(f_what));
+	lv_obj_set_style_text_font(tnp_ctl_what, f_what, 0);
+	lv_obj_set_style_text_opa(tnp_ctl_what, LV_OPA_80, 0);
+	lv_obj_set_clickable(tnp_ctl_what, false);
+	lv_label_set_text(tnp_ctl_what, "");
+
+	lv_obj_set_hidden(tnp_ctl, true);
+	tnp_ctl_paint();
+}
+
 static void tnp_chevron(bool hide) {
 	if (hide != tnp_hid_chevron) {
 		tnp_hid_chevron = hide;
@@ -908,6 +1265,7 @@ static void tnp_closed(void) {
 	tnp_leaving = false;
 	tnp_seeking = false;
 	tnp_chevron(false);
+	tnp_ctl_close(false);
 	if (tnp_root) {
 		tnp_parts_rest();
 		lv_anim_delete(tnp_lyr, tnp_lyr_opa_cb);
@@ -927,6 +1285,13 @@ static void tnp_destroy(void) {
 	tnp_parts_still();
 	lv_anim_delete(tnp_lyr_col, NULL);
 	lv_anim_delete(tnp_lyr, NULL);
+	// The layer's labels wear the faces closed below: it goes with the page.
+	tnp_ctl_close(false);
+	if (tnp_ctl) {
+		lv_anim_delete(tnp_ctl, NULL);
+	}
+	tnp_ctl = tnp_ctl_ring = tnp_ctl_sign = tnp_ctl_vol = tnp_ctl_who = tnp_ctl_what = NULL;
+	memset(tnp_ctl_glyphs, 0, sizeof(tnp_ctl_glyphs));
 	lv_obj_delete(tnp_root);
 	tnp_root = NULL;
 	memset(tnp_parts, 0, sizeof(tnp_parts));
@@ -1120,6 +1485,17 @@ static void tnp_build(void) {
 	lv_obj_set_pos(tnp_lyr_note, 0, T(24));
 	lv_label_set_text(tnp_lyr_note, "");
 	tnp_lyr_opa_cb(tnp_lyr, 255);
+
+	// The pull up from the bottom of the page that brings the controls.
+	tnp_pull_attach(tnp_root, false);
+	tnp_pull_attach(tnp_lyr, false);
+	for (int i = 0; i < 3; i++) {
+		tnp_pull_attach(tnp_parts[TP_RING0 + i].obj, false);
+	}
+	for (int i = 0; i < TNP_NEXT; i++) {
+		tnp_pull_attach(tnp_parts[TP_NEXT0 + i].obj, false);
+	}
+	tnp_ctl_build(sw, sh, f_artist, f_album);
 
 	// When each thing arrives after the page opens (see tnp_enter).
 	static const int16_t WHEN[TP_COUNT][2] = {
