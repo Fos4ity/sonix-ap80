@@ -179,6 +179,10 @@ int theme_nothing_player(void);
 void theme_set_nothing_player(int style);
 bool theme_turntable(void); // the record or the cassette is showing
 bool theme_cassette_wanted(void);
+// The Nothing skin's control centre drawn in dots; _wanted is the stored choice.
+bool theme_dot_panel_wanted(void);
+bool theme_dot_panel(void);
+void theme_set_dot_panel(bool on);
 // The icon pack changed: the shape a skin gives may have come or gone.
 void theme_look_changed(void);
 void theme_set_card_radius(int px);

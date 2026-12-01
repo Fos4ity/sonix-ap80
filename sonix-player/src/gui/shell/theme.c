@@ -1022,6 +1022,30 @@ bool theme_turntable(void) {
 
 bool theme_cassette_wanted(void) { return theme_nothing_player() == THEME_NOTHING_CASSETTE; }
 
+// The Nothing skin's control centre in dots ([ui] nothing_dot_panel): glyphs
+// as dot matrices, the title in the dot face, the brightness bar as a row of
+// dots. A switch of its own on the skin's options page.
+static int dot_panel = -1;
+
+bool theme_dot_panel_wanted(void) {
+	if (dot_panel < 0) {
+		dot_panel = config_get_bool("ui", "nothing_dot_panel", false) ? 1 : 0;
+	}
+	return dot_panel == 1;
+}
+
+bool theme_dot_panel(void) { return theme_nothing_dressed() && theme_dot_panel_wanted(); }
+
+void theme_set_dot_panel(bool on) {
+	if (theme_dot_panel_wanted() == on) {
+		return;
+	}
+	dot_panel = on ? 1 : 0;
+	config_set_bool("ui", "nothing_dot_panel", on);
+	config_save();
+	theme_look_changed();
+}
+
 void theme_flat_row(lv_obj_t *row) {
 	if (!row) {
 		return;
