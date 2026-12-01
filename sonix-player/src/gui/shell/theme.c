@@ -982,6 +982,18 @@ bool theme_turntable_wanted(void) {
 
 bool theme_turntable(void) { return theme_nothing_dressed() && theme_turntable_wanted() && !theme_text_menu(); }
 
+// The turntable's cassette: a tape in place of the record ([ui] nothing_cassette).
+bool theme_cassette_wanted(void) { return config_get_bool("ui", "nothing_cassette", false); }
+
+void theme_set_cassette(bool on) {
+	if (theme_cassette_wanted() == on) {
+		return;
+	}
+	config_set_bool("ui", "nothing_cassette", on);
+	config_save();
+	theme_look_changed();
+}
+
 void theme_set_turntable(bool on) {
 	if (theme_turntable_wanted() == on) {
 		return;
