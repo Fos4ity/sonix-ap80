@@ -2015,21 +2015,31 @@ static void lyrics_repaint_lit(void) { lyrics_paint_line(lyrics_lit, true); }
 // finger has scrolled the words, the column comes back to it a few seconds
 // after the finger stops -- or, with the music paused, once it plays again:
 // until then the words stay where the finger left them.
+// A line was tapped and the jump to it is still on its way: until the player
+// reports a position near that line, the one it reports is from before the
+// jump, and following it would send the words back there and then forward
+// again. Every page that shows the words asks this before it follows.
+static bool lyrics_jump_pending(double seconds) {
+	if (lyrics_tap_ms < 0) {
+		return false;
+	}
+	int32_t ms = (int32_t)(seconds * 1000.0);
+	if ((int32_t)(lv_tick_get() - lyrics_tap_until) < 0 && LV_ABS(ms - lyrics_tap_ms) > 1500) {
+		return true;
+	}
+	lyrics_tap_ms = -1;
+	return false;
+}
+
 static void lyrics_follow(double seconds) {
+	if (lyrics_jump_pending(seconds)) {
+		return;
+	}
 	tnp_lyrics_follow(seconds);
 	if (!lyrics_on_screen() || !lyrics_view || !lyrics_cur.synced || lyrics_cur.count == 0) {
 		return;
 	}
 	int32_t ms = (int32_t)(seconds * 1000.0);
-	if (lyrics_tap_ms >= 0) {
-		// Until the player reports a position near the tapped line, the one
-		// it reports is from before the jump: following it would send the
-		// column back there and then forward again.
-		if ((int32_t)(lv_tick_get() - lyrics_tap_until) < 0 && LV_ABS(ms - lyrics_tap_ms) > 1500) {
-			return;
-		}
-		lyrics_tap_ms = -1;
-	}
 	int line = lyrics_line_at(&lyrics_cur, ms + lyrics_offset_ms);
 	if (line != lyrics_lit) {
 		lyrics_paint_line(lyrics_lit, false);
@@ -2765,6 +2775,30 @@ static void lyrics_drag_cb(lv_event_t *e) {
 }
 
 // A tap on a timed line plays from where it is sung.
+// A tap on line `index` of timed words, on whichever page shows them: the
+// music goes to where that line is sung, and the words follow from there.
+// False when there is nowhere to go (untimed words, a line without a time).
+static bool lyrics_seek_to_line(int index) {
+	if (!lyrics_cur.synced || index < 0 || index >= lyrics_cur.count) {
+		return false;
+	}
+	int32_t ms = lyrics_cur.lines[index].ms;
+	if (ms < 0) {
+		return false;
+	}
+	// Where the line is heard, with the track's correction taken off.
+	ms = ms - lyrics_offset_ms < 0 ? 0 : ms - lyrics_offset_ms;
+	device_state_seek((double)ms / 1000.0);
+	// Back to following at once: the finger chose this line.
+	lyrics_user_until = 0;
+	lyrics_centred = false;
+	lyrics_tap_ms = -1;
+	lyrics_follow((double)ms / 1000.0);
+	lyrics_tap_ms = ms;
+	lyrics_tap_until = lv_tick_get() + LYRICS_TAP_WAIT_MS;
+	return true;
+}
+
 static void lyrics_tap_cb(lv_event_t *e) {
 	(void)e;
 	if (lyrics_swiped || !lyrics_cur.synced || !lyrics_view) {
@@ -2782,19 +2816,7 @@ static void lyrics_tap_cb(lv_event_t *e) {
 		lv_obj_get_coords(lv_obj_get_child(lyrics_view, i), &area);
 		// The gap between two lines belongs to the one above it.
 		if (p.y >= area.y1 && p.y <= area.y2 + LYRICS_LINE_GAP) {
-			int32_t ms = lyrics_cur.lines[i].ms;
-			if (ms < 0) {
-				return;
-			}
-			// Where the line is heard, with the track's correction taken off.
-			ms = ms - lyrics_offset_ms < 0 ? 0 : ms - lyrics_offset_ms;
-			device_state_seek((double)ms / 1000.0);
-			// Back to following at once: the finger chose this line.
-			lyrics_user_until = 0;
-			lyrics_centred = false;
-			lyrics_follow((double)ms / 1000.0);
-			lyrics_tap_ms = ms;
-			lyrics_tap_until = lv_tick_get() + LYRICS_TAP_WAIT_MS;
+			lyrics_seek_to_line((int)i);
 			return;
 		}
 	}
