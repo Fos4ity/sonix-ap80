@@ -406,7 +406,9 @@ static void whole_toggle_cb(lv_event_t *e) {
 	config_set_int("ui", "whole_skin", on ? 1 : 0);
 	config_save();
 	if (on) {
+		theme_batch_begin();
 		apply_whole_skin();
+		theme_batch_end();
 		toast_success(appearance_czech() ? "Cel\xC3\xBD skin: barvy, p\xC3\xADsmo a ikony" : "Whole skin: colours, font and icons");
 	}
 	refresh_font_row();
@@ -638,8 +640,10 @@ static void theme_step_cb(lv_event_t *e) {
 		return;
 	}
 	bool had_tint = theme_dynamic_tint();
+	theme_batch_begin(); // colours, font and icons: one repaint for the three
 	lookpicker_theme_step((int)(intptr_t)lv_event_get_user_data(e));
 	theme_picked();
+	theme_batch_end();
 	if (had_tint && !theme_dynamic_tint()) {
 		toast_success(appearance_czech() ? "Dynamický odstín vypnut" : "Dynamic tint turned off");
 	}

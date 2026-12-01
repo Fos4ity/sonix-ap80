@@ -88,6 +88,10 @@ bool fonts_set_large_text(bool large);
 // font when it was built and has to work it out again.
 void fonts_register_change(void (*cb)(void));
 
+// A page is about to be shown: if the faces changed while it was out of
+// sight, its labels are measured again now (see fonts.c).
+void fonts_notify_screen_shown(lv_obj_t *screen);
+
 // The language file whose interface draws CJK letters from japanese.otf.
 #define FONTS_JAPANESE_LANGUAGE "Japanese"
 

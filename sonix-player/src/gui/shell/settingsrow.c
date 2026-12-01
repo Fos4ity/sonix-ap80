@@ -290,7 +290,9 @@ static void head_place(int i, lv_obj_t *screen) {
 static void head_dress(lv_obj_t *head) {
 	const theme_palette_t *p = theme();
 	lv_obj_set_style_text_font(head, &font_ui_72, 0);
-	lv_obj_set_style_text_color(head, lv_color_mix(p->text_primary, p->screen_bg, 96), 0);
+	// A shade of the page behind the words on it; on a light page it takes
+	// more of the ink to read as writing and not as a watermark.
+	lv_obj_set_style_text_color(head, lv_color_mix(p->text_primary, p->screen_bg, p->dark ? 96 : 136), 0);
 }
 
 void settingsrow_big_heading_for(lv_obj_t *head, lv_obj_t *title, lv_obj_t *screen) {

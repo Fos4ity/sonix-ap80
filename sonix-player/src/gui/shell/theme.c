@@ -1384,7 +1384,24 @@ void theme_notify_screen_shown(lv_obj_t *screen) {
 // which catch what cannot be expressed as a shared style -- an icon recoloured
 // at runtime, the blurred artwork behind the controls. Those run for every
 // page, on screen or not, and cost about as much as one frame in total.
+static int batch_depth;
+static bool batch_dirty;
+
+bool theme_batch_open(void) { return batch_depth > 0; }
+
+void theme_batch_touch(void) {
+	if (batch_depth > 0) {
+		batch_dirty = true;
+	}
+}
+
+void theme_batch_begin(void) { batch_depth++; }
+
 static void refresh_all(void) {
+	if (batch_depth > 0) {
+		batch_dirty = true; // once, when the batch closes
+		return;
+	}
 	palette_generation++;
 
 	lv_obj_t *screen = lv_screen_active();
@@ -1396,6 +1413,13 @@ static void refresh_all(void) {
 
 	for (int i = 0; i < refresh_cb_count; i++) {
 		refresh_cbs[i]();
+	}
+}
+
+void theme_batch_end(void) {
+	if (batch_depth > 0 && --batch_depth == 0 && batch_dirty) {
+		batch_dirty = false;
+		refresh_all();
 	}
 }
 

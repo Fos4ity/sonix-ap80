@@ -100,6 +100,9 @@ static void finish_cb(void *unused) {
 		veil = NULL;
 	}
 	free_previews();
+	// A theme that is a whole skin goes on in three steps, the last two in
+	// done_cb: one repaint for all of them.
+	theme_batch_begin();
 	if (have_pending) {
 		have_pending = false;
 		if (kind == PICK_THEMES) {
@@ -115,6 +118,7 @@ static void finish_cb(void *unused) {
 	if (done_cb) {
 		done_cb();
 	}
+	theme_batch_end();
 }
 
 static void close_cb(lv_event_t *e) {

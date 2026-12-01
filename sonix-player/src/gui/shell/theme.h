@@ -160,6 +160,16 @@ void theme_set_card_surface(theme_card_surface_t surface);
 
 int theme_get_card_radius(void); // 0, 6, 12 (default), 20
 
+// A change of the look made of several steps -- a whole skin is colours, then
+// a font, then an icon pack -- repaints the pages once, when the last
+// theme_batch_end() closes it, instead of once per step. theme_batch_touch()
+// asks for that repaint from code that has put its own off because a batch
+// is open (theme_batch_open()).
+void theme_batch_begin(void);
+void theme_batch_end(void);
+bool theme_batch_open(void);
+void theme_batch_touch(void);
+
 // A whole skin's shape (keys "tiles = flat" and "corners = square" in its
 // .theme file), honoured while the icon pack of the skin's name is on.
 bool theme_skin_dressed(void);

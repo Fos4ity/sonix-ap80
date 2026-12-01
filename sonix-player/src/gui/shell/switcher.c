@@ -6,6 +6,7 @@
 
 #include "src/gui/library/browser.h"
 #include "src/gui/nowplaying/coverflow.h"
+#include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/animpark.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
@@ -539,6 +540,7 @@ static void load_screen(lv_obj_t *target_screen, int dir) {
 	// it was last walked for; this is where it catches up, one page at a time
 	// instead of all of them at the moment of the change.
 	theme_notify_screen_shown(target_screen);
+	fonts_notify_screen_shown(target_screen); // and the faces, likewise
 
 	bool changed = lv_screen_active() != target_screen;
 	lv_screen_load(target_screen);
