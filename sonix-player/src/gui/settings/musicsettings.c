@@ -15,6 +15,7 @@
 #include "src/gui/audio/eqpage.h"
 #include "src/gui/audio/msebsettings.h"
 #include "src/gui/audio/peqpage.h"
+#include "src/gui/audio/tubepage.h"
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/settings/artistexceptions.h"
 #include "src/gui/settings/lastfmsettings.h"
@@ -32,6 +33,7 @@
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/audio/eq.h"
 #include "src/system/audio/pbe.h"
+#include "src/system/audio/tubesim.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/decode/decode.h"
 #include "src/system/audio/replaygain.h"
@@ -1345,11 +1347,13 @@ void musicsettings_set_mseb_enabled(bool enabled) {
 // that can be switched off, not a selection of them: a green chevron on MSEB
 // and a grey one on an enabled fade is not a nuance, it is a lie.
 static lv_obj_t *eq_row, *peq_row, *mseb_row, *soundfield_row, *crossfeed_row, *fade_row, *balance_row, *vlimit_row;
+static lv_obj_t *tube_row;
 
 static void refresh_active_chevrons(void) {
 	settingsrow_chevron_active(eq_row, eq_get_enabled());
 	settingsrow_chevron_active(peq_row, peq_get_enabled());
 	settingsrow_chevron_active(mseb_row, mseb_get_enabled());
+	settingsrow_chevron_active(tube_row, tubesim_get_mode() != TUBESIM_OFF);
 	settingsrow_chevron_active(soundfield_row, soundfield_get_enabled());
 	settingsrow_chevron_active(crossfeed_row, crossfeed_get_enabled());
 	settingsrow_chevron_active(fade_row, musicsettings_fade_enabled());
@@ -2181,6 +2185,7 @@ static void bit_perfect_paint(void) {
 	bp_dim(eq_row, on);
 	bp_dim(peq_row, on);
 	bp_dim(mseb_row, on);
+	bp_dim(tube_row, on);
 	bp_dim(soundfield_row, on);
 	bp_dim(crossfeed_row, on);
 	bp_dim(balance_row, on);
@@ -2335,6 +2340,9 @@ void musicsettings_init(gui_config_t *cfg) {
 	settingsrow_add(container, "Rockbox DSP", NULL, switch_screen_cb, rbbass_screen);
 
 	settingsrow_heading(container, "musicsettings_section_effects");
+	tubepage_init(cfg);
+	tube_row = settingsrow_add(container, "tube_title", NULL, switch_screen_cb, tubepage_screen());
+
 	build_soundfield_page(cfg);
 	soundfield_row = settingsrow_add(container, "musicsettings_soundfield", NULL, switch_screen_cb, soundfield_screen);
 

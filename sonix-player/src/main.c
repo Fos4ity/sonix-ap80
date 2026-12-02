@@ -46,6 +46,7 @@
 #include "src/system/device/led.h"
 #include "src/system/audio/eq.h"
 #include "src/system/audio/pbe.h"
+#include "src/system/audio/tubesim.h"
 #include "src/gui/shell/iconpack.h"
 #include "src/system/audio/headset.h"
 #include "src/system/input/keymap.h"
@@ -2383,6 +2384,7 @@ int main(int argc, char **argv) {
 	// The equalizer's bands and switch, before any playback can start.
 	eq_init();
 	pbe_init();
+	tubesim_init();
 	// Gapless playback, before anything can start: the engine reads this at
 	// the end of every track.
 	audio_set_gapless(config_get_int("audio", "gapless", 0) != 0);
