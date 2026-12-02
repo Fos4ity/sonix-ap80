@@ -50,7 +50,8 @@ void tubesim_set_hiss(int percent); // 0 = none
 int tubesim_get_hiss(void);
 void tubesim_set_hum(int percent); // 0 = none
 int tubesim_get_hum(void);
-// Back to the default values for drive, tone, hiss and hum.
+// The default sound: Tube on a 12AX7 with the default drive and tone, no hiss
+// and no hum.
 void tubesim_reset(void);
 
 // Level of the processed signal over the last block, 0..1, smoothed: for the
