@@ -325,10 +325,10 @@ static void set_progress(int done, int total) {
 	pthread_mutex_unlock(&lock);
 }
 
-// "sonix-zaloha-1.1", or "-2", "-3"... when that folder is already there.
+// "sonix-backup-1.1", or "-2", "-3"... when that folder is already there.
 static void pick_backup_name(void) {
 	char base[96];
-	snprintf(base, sizeof(base), "sonix-zaloha-%s", sonixpkg_version());
+	snprintf(base, sizeof(base), "sonix-backup-%s", sonixpkg_version());
 	snprintf(backup_name, sizeof(backup_name), "%s", base);
 	for (int i = 2; i < 100; i++) {
 		char path[700];
@@ -420,7 +420,7 @@ pkg_result_t sonixpkg_install(const char *zip_path) {
 	FILE *list = NULL;
 	if (changed_count > 0) {
 		pick_backup_name();
-		snprintf(path, sizeof(path), "%s/%s/zmeny.txt", root, backup_name);
+		snprintf(path, sizeof(path), "%s/%s/changes.txt", root, backup_name);
 		if (make_parents(path)) {
 			list = fopen(path, "w");
 		}

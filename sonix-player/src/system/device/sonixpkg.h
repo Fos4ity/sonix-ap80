@@ -19,7 +19,7 @@
 //      "<name>.new". A failure here removes those .new files and leaves the
 //      card exactly as it was.
 //   2. then each old file is MOVED (not deleted) into
-//      "<card>/sonix-zaloha-<old version>/", keeping its path, and its .new
+//      "<card>/sonix-backup-<old version>/", keeping its path, and its .new
 //      takes its place. A list of what changed goes into that folder.
 //
 // Files that are not in the package -- the settings (device_config.ini), the

@@ -101,9 +101,9 @@ You can also look yourself in *Settings > System > Update Sonix*, and switch the
 automatic look off there. An update downloads the SD card package, checks its
 SHA-256 against the one GitHub publishes, and replaces only the files in `sonix/`
 and `sonix.sh` that changed. The old copies are moved, not deleted, into a folder
-`sonix-zaloha-<old version>` on the card (*zaloha* is Czech for backup; the list of
-moved files is `zmeny.txt`, *changes*), so you can put
-any of them back. Your settings, sign-ins and anything else of yours in `sonix/`
+`sonix-backup-<old version>` on the card, with the list of moved files in
+`changes.txt`, so you can put any of them back. (Up to 2.0 the folder was called
+`sonix-zaloha-<old version>` and the list `zmeny.txt`.) Your settings, sign-ins and anything else of yours in `sonix/`
 are left alone. Then restart the player. The boot menu (the `.upt` firmware) is
 never updated this way: that stays a manual step in HiBy OS.
 
