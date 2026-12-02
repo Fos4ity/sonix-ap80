@@ -36,6 +36,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef HOST_BUILD
+#include <time.h>
+#endif
 
 #define MAXCH 2
 #define PASS 512
@@ -242,9 +245,19 @@ void tubesim_init(void) {
 void tubesim_set_mode(int m) {
 	mode = clampi(m, 0, TUBESIM_MODES - 1);
 	config_set_int("sound", "tube_mode", mode);
+	if (mode != TUBESIM_OFF) config_set_int("sound", "tube_last", mode);
 	settings_version++;
 }
 int tubesim_get_mode(void) { return mode; }
+
+void tubesim_toggle(void) {
+	if (mode != TUBESIM_OFF) {
+		tubesim_set_mode(TUBESIM_OFF);
+	} else {
+		int last = (int)config_get_int("sound", "tube_last", TUBESIM_TUBE);
+		tubesim_set_mode(last == TUBESIM_BRIGHT ? TUBESIM_BRIGHT : TUBESIM_TUBE);
+	}
+}
 void tubesim_set_drive(int v) { drive = clampi(v, 0, 100); config_set_int("sound", "tube_drive", drive); settings_version++; }
 int tubesim_get_drive(void) { return drive; }
 void tubesim_set_tone(int v) { tone = clampi(v, 0, 100); config_set_int("sound", "tube_tone", tone); settings_version++; }
@@ -286,6 +299,13 @@ float tubesim_level(void) {
 #ifdef HOST_BUILD
 	// Simulator: no sound card, so a fixed level can be asked for.
 	const char *fake = getenv("SONIX_TEST_TUBE_LEVEL");
+	if (fake && strcmp(fake, "anim") == 0) {
+		// A beat-like envelope, for recording the page.
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		double t = ts.tv_sec + ts.tv_nsec * 1e-9, beat = fmod(t * 2.0, 1.0);
+		return (float)(0.25 + 0.6 * exp(-beat * 5.0) * (0.7 + 0.3 * sin(t * 0.9)));
+	}
 	if (fake) return (float)atof(fake);
 #endif
 	return level_now;

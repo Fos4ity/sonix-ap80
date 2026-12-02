@@ -128,9 +128,16 @@ static void paint_segments(int lit) {
 	}
 }
 
+static void refresh(void);
+
 static void glow_tick(lv_timer_t *t) {
 	(void)t;
 	int mode = tubesim_get_mode();
+	if (t && mode != shown_mode) {
+		// Switched from the control centre while the page is open.
+		refresh();
+		return;
+	}
 	float lvl = tubesim_level();
 	int glow = 0, lit = 0;
 	if (mode != TUBESIM_OFF) {
