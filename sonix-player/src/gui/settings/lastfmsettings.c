@@ -12,6 +12,7 @@
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/system/core/lang.h"
+#include "src/system/device/power.h"
 #include "src/system/lastfm/lastfm.h"
 #include "src/system/net/wifi.h"
 
@@ -47,6 +48,11 @@ static lv_obj_t *login_retry;
 static unsigned seen_login_serial;
 static unsigned seen_auth_serial;
 static bool waiting_for_login;
+static bool qr_showing;
+
+static void sync_qr_screen_hold(void) {
+	power_hold_screen_for_view(qr_showing && lv_screen_active() == login_screen);
+}
 
 lv_obj_t *lastfmsettings_screen(void) { return page_screen; }
 
@@ -143,6 +149,7 @@ static void set_visible(lv_obj_t *obj, bool visible) { lv_obj_set_hidden(obj, !v
 // cannot fit it, so a login flow never ends as a dead end.
 static void show_auth_url(const char *url) {
 	bool qr_ok = url && url[0] && lv_qrcode_update(login_qr, url, (uint32_t)strlen(url)) == LV_RESULT_OK;
+	qr_showing = qr_ok;
 	set_visible(login_qr, qr_ok);
 	set_visible(login_url, !qr_ok);
 	if (qr_ok) {
@@ -152,6 +159,7 @@ static void show_auth_url(const char *url) {
 	}
 	lv_label_set_text(login_message, url && url[0] ? tr("lastfm_auth_note") : tr("lastfm_no_reply"));
 	set_visible(login_done, url && url[0]);
+	sync_qr_screen_hold();
 }
 
 static void update_countdown(int seconds) {
@@ -593,6 +601,16 @@ static void retry_cb(lv_event_t *e) {
 	lastfm_begin_login();
 }
 
+static void login_screen_loaded_cb(lv_event_t *e) {
+	(void)e;
+	sync_qr_screen_hold();
+}
+
+static void login_unloaded_cb(lv_event_t *e) {
+	(void)e;
+	power_hold_screen_for_view(false);
+}
+
 static void build_login(gui_config_t *cfg) {
 	login_screen = lv_obj_create(NULL);
 	lv_obj_add_style(login_screen, &theme_style_screen, 0);
@@ -667,6 +685,8 @@ static void build_login(gui_config_t *cfg) {
 	set_visible(login_url, false);
 	set_visible(login_retry, false);
 
+	lv_obj_add_event_cb(login_screen, login_screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(login_screen, login_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_attach_back_gesture(login_screen);
 }
 
@@ -679,6 +699,8 @@ static void login_finished(const lastfm_status_t *st) {
 
 	switch (st->login_result) {
 	case LASTFM_LOGIN_OK:
+		qr_showing = false;
+		sync_qr_screen_hold();
 		if (lv_screen_active() == login_screen) {
 			back_btn_cb(NULL);
 		}
@@ -689,9 +711,11 @@ static void login_finished(const lastfm_status_t *st) {
 		break;
 	case LASTFM_LOGIN_EXPIRED:
 		lv_label_set_text(login_message, tr("lastfm_auth_expired"));
+		qr_showing = false;
 		set_visible(login_qr, false);
 		set_visible(login_url, false);
 		set_visible(login_retry, true);
+		sync_qr_screen_hold();
 		break;
 	case LASTFM_LOGIN_NOT_AUTHORIZED:
 		lv_label_set_text(login_message, tr("lastfm_auth_not_authorized"));
