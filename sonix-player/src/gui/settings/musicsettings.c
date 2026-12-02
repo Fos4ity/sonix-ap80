@@ -489,7 +489,7 @@ static void build_soundfield_page(gui_config_t *cfg) {
 // controls, ported from Rockbox's DSP. The engine is in src/system/audio/pbe.c.
 // ---------------------------------------------------------------------------
 
-static lv_obj_t *rbbass_screen;
+lv_obj_t *rbbass_screen; // exported for SONIX_TEST_SCREEN=page:rbbass
 static lv_obj_t *pbe_switch, *pbe_card, *pbe_value, *pbe_slider;
 static lv_obj_t *pbe_precut_value, *pbe_precut_slider, *pbe_precut_card;
 static lv_obj_t *tone_bass_value, *tone_bass_slider, *tone_treble_value, *tone_treble_slider;
@@ -603,6 +603,27 @@ static void tone_treble_cb(lv_event_t *e) {
 	rbbass_labels();
 }
 
+static void rbdsp_reset_action(void *user) {
+	(void)user;
+	rbdsp_reset();
+	config_save();
+	pbe_last_strength = 25;
+	lv_slider_set_value(pbe_slider, pbe_last_strength / PBE_STEP, LV_ANIM_OFF);
+	lv_slider_set_value(pbe_precut_slider, pbe_get_precut() - PBE_PRECUT_MIN, LV_ANIM_OFF);
+	lv_slider_set_value(tone_bass_slider, tone_get_bass() - TONE_MIN, LV_ANIM_OFF);
+	lv_slider_set_value(tone_treble_slider, tone_get_treble() - TONE_MIN, LV_ANIM_OFF);
+	lv_slider_set_value(sr_bal_slider, surround_get_balance(), LV_ANIM_OFF);
+	lv_slider_set_value(sr_fx1_slider, (surround_get_fx1() - 600) / 200, LV_ANIM_OFF);
+	lv_slider_set_value(sr_fx2_slider, (surround_get_fx2() - 40) / 40, LV_ANIM_OFF);
+	lv_slider_set_value(sr_mix_slider, surround_get_mix() / 5, LV_ANIM_OFF);
+	rbbass_refresh();
+}
+
+static void rbdsp_reset_cb(lv_event_t *e) {
+	(void)e;
+	confirm_show("rb_reset_confirm", "rb_reset_note", "reset", rbdsp_reset_action, NULL);
+}
+
 static void build_rbbass_page(gui_config_t *cfg) {
 	rbbass_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(rbbass_screen, cfg, "Rockbox DSP");
@@ -682,6 +703,8 @@ static void build_rbbass_page(gui_config_t *cfg) {
 							"bass sounds fuller, with Rockbox's own EQ curve on top. Lower the precut if it clips. "
 							"Haas surround widens the stage by delaying bands of one side; AFR softens 3 and 8 kHz "
 							"for long listening. Same order and values as Rockbox.");
+
+	settingsrow_action(container, "sound_reset_defaults", rbdsp_reset_cb, NULL);
 
 	rbbass_refresh();
 	switcher_attach_back_gesture(rbbass_screen);

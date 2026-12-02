@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -261,7 +262,6 @@ static void refresh(void) {
 	lv_obj_set_hidden(noise_heading, !on);
 	lv_obj_set_hidden(hiss_card, !on);
 	lv_obj_set_hidden(hum_card, !on);
-	lv_obj_set_hidden(reset_button, !on);
 	lv_slider_set_value(drive_slider, tubesim_get_drive() / STEP, LV_ANIM_OFF);
 	lv_slider_set_value(tone_slider, tubesim_get_tone() / STEP, LV_ANIM_OFF);
 	lv_slider_set_value(hiss_slider, tubesim_get_hiss() / STEP, LV_ANIM_OFF);
@@ -285,11 +285,16 @@ static void tone_cb(lv_event_t *e) { (void)e; tubesim_set_tone(STEP * (int)lv_sl
 static void hiss_cb(lv_event_t *e) { (void)e; tubesim_set_hiss(STEP * (int)lv_slider_get_value(hiss_slider)); labels(); }
 static void hum_cb(lv_event_t *e) { (void)e; tubesim_set_hum(STEP * (int)lv_slider_get_value(hum_slider)); labels(); }
 
-static void reset_cb(lv_event_t *e) {
-	(void)e;
+static void reset_action(void *user) {
+	(void)user;
 	tubesim_reset();
 	config_save();
 	refresh();
+}
+
+static void reset_cb(lv_event_t *e) {
+	(void)e;
+	confirm_show("tube_reset_confirm", "tube_reset_note", "reset", reset_action, NULL);
 }
 
 static void loaded_cb(lv_event_t *e) {
@@ -367,6 +372,8 @@ void tubepage_init(gui_config_t *cfg) {
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(note, &font_ui_22, 0);
 	lv_label_set_text(note, tr("tube_note"));
+
+	settingsrow_action(container, "sound_reset_defaults", reset_cb, NULL);
 
 	glow_timer = lv_timer_create(glow_tick, 50, NULL);
 	lv_timer_pause(glow_timer);

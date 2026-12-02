@@ -289,6 +289,8 @@ const char *tubesim_valve_alias(int v) {
 }
 
 void tubesim_reset(void) {
+	tubesim_set_mode(TUBESIM_TUBE);
+	tubesim_set_valve(0);
 	tubesim_set_drive(DEF_DRIVE);
 	tubesim_set_tone(DEF_TONE);
 	tubesim_set_hiss(0);
