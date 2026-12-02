@@ -29,6 +29,15 @@ enum {
 
 void tubesim_init(void);
 
+// Which valve the Tube mode models (Koren's published constants): 0 12AX7 /
+// ECC83, 1 12AT7 / ECC81, 2 12AU7 / ECC82, 3 6DJ8 / ECC88 / 6922. Saved as
+// [sound] tube_valve. Changing it solves the valve's curve (a few ms).
+#define TUBESIM_VALVES 4
+void tubesim_set_valve(int v);
+int tubesim_get_valve(void);
+const char *tubesim_valve_name(int v);
+const char *tubesim_valve_alias(int v);
+
 void tubesim_set_mode(int mode);
 int tubesim_get_mode(void);
 void tubesim_set_drive(int percent); // harmonics / saturation
