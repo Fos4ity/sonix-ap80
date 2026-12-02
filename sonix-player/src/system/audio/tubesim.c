@@ -46,7 +46,9 @@
 #define PASS 512
 #define NFILT 3
 
-#define DEF_DRIVE 30
+#ifndef DEF_DRIVE
+#define DEF_DRIVE 50
+#endif
 #define DEF_TONE 60
 
 typedef struct {
@@ -61,7 +63,7 @@ static int built_version, built_rate, built_mode = -1;
 static bq_t filt[NFILT];
 static int nfilt;
 static float precut = 1.0f;
-static float bright_g = 1.0f, bright_inv = 1.0f;		 // Bright: gain into the soft clipper and back out
+static float bright_w;					 // Bright: share of the soft clipper in the output
 static float dc_r, dc_x[MAXCH], dc_y[MAXCH]; // DC blocker after the even curve
 static float hiss_amp, hiss_lp, hiss_z[MAXCH];
 static float hum_amp, hum_c = 1.0f, hum_s, hum_cw, hum_sw;
@@ -92,10 +94,17 @@ static const valve_t valves[TUBESIM_VALVES] = {
 #define T_RGI 2000.0  // grid-cathode resistance while the grid conducts (Koren's RGI)
 #define T_RSRC 10000.0 // what drives the grid
 #define TAB_N 1024
-// Drive 100 % swings the grid this many times its bias either way at full
-// scale: well past 0 V into grid current on the way up and into cut-off on
-// the way down, so the top of the slider really overdrives the stage.
-#define DRIVE_SPAN 2.5
+// Drive 100 % swings the grid this share of its bias either way at full
+// scale. Kept low on purpose: past it the bass starts to modulate the treble
+// (intermodulation), which on mastered music sounds harsh long before the
+// harmonics alone would. At 100 % a full-scale 60 Hz + 7 kHz pair still stays
+// under about 6 % SMPTE intermodulation.
+#ifndef DRIVE_SPAN
+#define DRIVE_SPAN 0.3
+#endif
+#ifndef BRIGHT_SPAN
+#define BRIGHT_SPAN 0.5
+#endif
 
 typedef struct {
 	float v[TAB_N + 1]; // plate volts against the grid volts the music asks for
@@ -163,14 +172,15 @@ static void build_table(int which) {
 	vtab_live = slot;
 }
 
-// Bright's curve: a symmetric soft clipper (a rational tanh), so only odd
-// harmonics, and the loudest peaks pressed down. Unity gain for small signals.
+// Bright's curve: a share of a symmetric soft clipper (a rational tanh)
+// blended into the dry signal, so only odd harmonics, growing with the share,
+// and the loudest peaks pressed down a little. Unity gain for small signals.
 static inline float bright_curve(float x) {
-	float u = x * bright_g;
+	float u = x;
 	if (u > 3.0f) u = 3.0f;
 	if (u < -3.0f) u = -3.0f;
 	float u2 = u * u;
-	return u * (27.0f + u2) / (27.0f + 9.0f * u2) * bright_inv;
+	return x + bright_w * (u * (27.0f + u2) / (27.0f + 9.0f * u2) - x);
 }
 
 static inline float triode(float x) {
@@ -382,10 +392,10 @@ static void rebuild(int rate) {
 	nfilt = 0;
 	if (mode == TUBESIM_TUBE) {
 		// Fuller mid-bass and lower mids, a softer top.
-		peak(&filt[nfilt++], 120, 0.7, 6.0 * a, fs);
-		peak(&filt[nfilt++], 450, 0.9, 3.0 * a, fs);
+		peak(&filt[nfilt++], 120, 0.7, 4.0 * a, fs);
+		peak(&filt[nfilt++], 450, 0.9, 2.0 * a, fs);
 		shelf(&filt[nfilt++], true, 5000, -6.0 * a, fs);
-		precut = (float)pow(10.0, (-2.5 * a) / 20.0);
+		precut = (float)pow(10.0, (-4.0 * a) / 20.0);
 		// Drive sets how far the music swings the grid around its bias.
 		if (vtab_live < 0) build_table(valve);
 		vt = &vtab[vtab_live];
@@ -397,12 +407,11 @@ static void rebuild(int rate) {
 		xf_k = (float)(0.6 * d);
 	} else if (mode == TUBESIM_BRIGHT) {
 		// A little low punch, presence for the vocals, more air.
-		shelf(&filt[nfilt++], false, 100, 4.0 * a, fs);
-		peak(&filt[nfilt++], 3000, 0.8, 5.0 * a, fs);
-		shelf(&filt[nfilt++], true, 6000, 7.0 * a, fs);
-		precut = (float)pow(10.0, (-3.0 * a) / 20.0);
-		bright_g = (float)(1.0 + 5.0 * d);
-		bright_inv = 1.0f / bright_g;
+		shelf(&filt[nfilt++], false, 100, 2.0 * a, fs);
+		peak(&filt[nfilt++], 3000, 0.8, 4.0 * a, fs);
+		shelf(&filt[nfilt++], true, 6000, 5.0 * a, fs);
+		precut = (float)pow(10.0, (-5.5 * a) / 20.0);
+		bright_w = (float)(BRIGHT_SPAN * d);
 	}
 	dc_r = (float)(1.0 - 2 * M_PI * 8.0 / fs); // 8 Hz
 	hiss_amp = noise_amp(hiss, -100.0f);
@@ -465,7 +474,7 @@ static void run(int n, int ch) {
 	for (int c = 0; c < ch; c++) {
 		float px = dc_x[c], py = dc_y[c];
 		bool tube = mode == TUBESIM_TUBE && swing > 0.0f;
-		bool shaped = tube || (mode == TUBESIM_BRIGHT && bright_g > 1.0f);
+		bool shaped = tube || (mode == TUBESIM_BRIGHT && bright_w > 0.0f);
 		float phi = xf_phi[c], xa = xf_a, xk = xf_k;
 		for (int i = 0; i < n; i++) {
 			float x = buf[i * ch + c], y;
@@ -481,7 +490,7 @@ static void run(int n, int ch) {
 				py = o;
 				y = o;
 			}
-			y = knee(y, tube ? 0.95f : 0.85f); // a safety net: the triode already rounds its own peaks
+			y = knee(y, 0.95f); // a safety net: the triode already rounds its own peaks
 			float m = y < 0 ? -y : y;
 			if (m > peakv) peakv = m;
 			buf[i * ch + c] = y;
