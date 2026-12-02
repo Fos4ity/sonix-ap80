@@ -28,6 +28,8 @@ static lv_timer_t *glow_timer;
 static int shown_glow = -1, shown_segs = -1, shown_mode = -1;
 
 static lv_obj_t *mode_pill[TUBESIM_MODES];
+static lv_obj_t *valve_card, *valve_pill[TUBESIM_VALVES];
+static lv_obj_t *kicker;
 static lv_obj_t *drive_card, *drive_value, *drive_slider;
 static lv_obj_t *tone_card, *tone_value, *tone_slider;
 static lv_obj_t *noise_heading, *hiss_card, *hiss_value, *hiss_slider, *hum_card, *hum_value, *hum_slider;
@@ -179,7 +181,7 @@ static lv_obj_t *build_hero(lv_obj_t *container) {
 	lv_obj_set_clickable(side, false);
 	lv_obj_set_scrollable(side, false);
 
-	lv_obj_t *kicker = lv_label_create(side);
+	kicker = lv_label_create(side);
 	lv_obj_set_style_text_font(kicker, &font_ui_18, 0);
 	lv_obj_set_style_text_color(kicker, lv_color_hex(PLATE_TEXT_DIM), 0);
 	lv_obj_set_style_text_letter_space(kicker, 2, 0);
@@ -236,6 +238,14 @@ static void refresh(void) {
 	int mode = tubesim_get_mode();
 	bool on = mode != TUBESIM_OFF;
 	for (int i = 0; i < TUBESIM_MODES; i++) settingsrow_pill_active(mode_pill[i], i == mode);
+	int v = tubesim_get_valve();
+	for (int i = 0; i < TUBESIM_VALVES; i++) settingsrow_pill_active(valve_pill[i], i == v);
+	lv_obj_set_hidden(valve_card, mode != TUBESIM_TUBE);
+	if (mode == TUBESIM_TUBE) {
+		lv_label_set_text_fmt(kicker, "%s  %s", tubesim_valve_name(v), tubesim_valve_alias(v));
+	} else {
+		lv_label_set_text(kicker, tr("tube_kicker"));
+	}
 	lv_label_set_text(mode_title, tr(mode_tags[mode]));
 	lv_label_set_text(mode_sub, tr(mode_subs[mode]));
 	lv_label_set_text(settingsrow_name_label(tone_card), tr(mode == TUBESIM_BRIGHT ? "tube_tone_bright" : "tube_tone_warm"));
@@ -255,6 +265,11 @@ static void refresh(void) {
 
 static void mode_cb(lv_event_t *e) {
 	tubesim_set_mode((int)(intptr_t)lv_event_get_user_data(e));
+	refresh();
+}
+
+static void valve_cb(lv_event_t *e) {
+	tubesim_set_valve((int)(intptr_t)lv_event_get_user_data(e));
 	refresh();
 }
 
@@ -286,6 +301,8 @@ static void theme_changed(void) {
 	if (tube_screen) {
 		int mode = tubesim_get_mode();
 		for (int i = 0; i < TUBESIM_MODES; i++) settingsrow_pill_active(mode_pill[i], i == mode);
+		int v = tubesim_get_valve();
+		for (int i = 0; i < TUBESIM_VALVES; i++) settingsrow_pill_active(valve_pill[i], i == v);
 	}
 }
 
@@ -317,6 +334,17 @@ void tubepage_init(gui_config_t *cfg) {
 		mode_pill[i] = settingsrow_pill(pills, mode_tags[i], i, mode_cb);
 		lv_obj_set_style_pad_hor(mode_pill[i], 4, 0);
 		lv_obj_set_flex_grow(mode_pill[i], 1);
+	}
+
+	// Which valve the Tube mode models: names are type numbers, the same in
+	// every language.
+	lv_obj_t *vpills;
+	valve_card = settingsrow_pills(container, "tube_valve", &vpills);
+	for (int i = 0; i < TUBESIM_VALVES; i++) {
+		valve_pill[i] = settingsrow_pill_text(vpills, tubesim_valve_name(i), i, valve_cb);
+		lv_obj_set_style_pad_hor(valve_pill[i], 4, 0);
+		lv_obj_set_style_text_font(lv_obj_get_child(valve_pill[i], 0), &font_ui_20, 0);
+		lv_obj_set_flex_grow(valve_pill[i], 1);
 	}
 
 	drive_card = settingsrow_slider(container, "tube_drive", STEPS, &drive_value, &drive_slider, drive_cb);
