@@ -151,14 +151,8 @@ void menustylepage_init(gui_config_t *cfg) {
 	if (theme_get_mono_grid_icons()) {
 		lv_obj_add_state(mono_icons_toggle, LV_STATE_CHECKED);
 	}
-	const char *language = lang_current();
-	bool czech = language && strncmp(language, "\xC4\x8C" "e", 3) == 0; // "Čeština"
 	mono_icons_note = lv_label_create(container);
-	lv_label_set_text(mono_icons_note,
-					  czech ? "Vestav\xC4\x9Bn\xC3\xA9 ikony jsou barevn\xC3\xA9 obr\xC3\xA1zky a jednobarevn\xC4\x9B "
-							  "nakreslit nejdou. Vyber jinou sadu ikon ve Vzhledu."
-							: "The built-in icons are shaded pictures and cannot be drawn in one colour. "
-							  "Choose another icon pack in Appearance.");
+	lv_label_set_text(mono_icons_note, tr("mono_icons_builtin_note"));
 	lv_label_set_long_mode(mono_icons_note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(mono_icons_note, lv_pct(100));
 	lv_obj_add_style(mono_icons_note, &theme_style_text_dim, 0);

@@ -132,18 +132,10 @@ static void refresh_async(void *unused) {
 }
 
 
-// The page in Czech? Its two lines of help are not in the language files.
-static bool page_czech(void) {
-	const char *language = lang_current();
-	return language && strncmp(language, "\xC4\x8C" "e", 3) == 0; // "Čeština"
-}
-
 // One line over the lists saying what a double tap and the grip do.
 static void make_hint(lv_obj_t *parent) {
 	lv_obj_t *hint = lv_label_create(parent);
-	lv_label_set_text(hint, page_czech() ? "Dvoj\xC3\xADm \xC5\xA5uknut\xC3\xADm \xC5\x99\xC3\xA1" "dek p\xC5\x99" "esune\xC5\xA1 mezi seznamy, "
-										   "ta\xC5\xBE" "en\xC3\xADm za te\xC4\x8Dky zm\xC4\x9Bn\xC3\xAD\xC5\xA1 po\xC5\x99" "ad\xC3\xAD."
-										 : "Double-tap a row to move it to the other list, drag it by the dots to reorder.");
+	lv_label_set_text(hint, tr("cc_rows_hint"));
 	lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(hint, lv_pct(100));
 	lv_obj_add_style(hint, &theme_style_text_dim, 0);
@@ -334,8 +326,7 @@ static void row_tapped_cb(lv_event_t *e) {
 		if (i < in_n) {
 			quickpanel_move_hidden(row_button[i], 0);
 		} else if (in_n >= QP_SLOT_COUNT) {
-			toast_plain(page_czech() ? "Panel je pln\xC3\xBD, nejd\xC5\x99\xC3\xADv n\xC4\x9B" "co odeber."
-									 : "The panel is full, take something out first.");
+			toast_plain("cc_panel_full");
 		} else {
 			quickpanel_move_in_use(row_button[i], in_n);
 		}

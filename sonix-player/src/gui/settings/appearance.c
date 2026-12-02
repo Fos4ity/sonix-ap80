@@ -38,11 +38,6 @@ static lv_obj_t *sat_val_label;
 static lv_obj_t *text_size_pill[2]; // normal / large
 // The accent's hue spread over the backgrounds and cards. theme_set_dynamic_tint
 // repaints the interface itself, including this page.
-static bool appearance_czech(void) {
-	const char *l = lang_current();
-	return l && strncmp(l, "\xC4\x8C" "e", 3) == 0; // "Čeština"
-}
-
 static void sync_tint_toggle(void) {
 	if (!tint_toggle) return;
 	if (theme_dynamic_tint()) {
@@ -71,7 +66,7 @@ static void dynamic_tint_cb(lv_event_t *e) {
 	bool on = lv_obj_has_state(tint_toggle, LV_STATE_CHECKED);
 	bool had_skin = theme_get_skin() >= 0;
 	theme_set_dynamic_tint(on); // switches a Compas skin off
-	if (on && had_skin) toast_success(appearance_czech() ? "Skin vypnut" : "Skin turned off");
+	if (on && had_skin) toast_success("look_skin_turned_off");
 	refresh_theme_row();
 	refresh_nothing_toggle();
 }
@@ -97,7 +92,7 @@ static void font_next_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) {
 		return;
 	}
-	lookpicker_fonts(appearance_czech() ? "P\xC3\xADsmo" : "Font", font_picked);
+	lookpicker_fonts(tr("look_font"), font_picked);
 }
 
 // Settings -> Appearance -> Icons: a tap steps through the built-in icons and
@@ -121,7 +116,7 @@ static void iconpack_next_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) {
 		return;
 	}
-	lookpicker_icons(appearance_czech() ? "Ikony" : "Icons", iconpack_picked);
+	lookpicker_icons(tr("look_icons"), iconpack_picked);
 }
 
 static void refresh_text_size_pills(void) {
@@ -312,8 +307,7 @@ static void refresh_nothing_toggle(void) {
 // right under "Whole skin", and only there while the skin now on has it. A skin
 // with a feature of its own adds a line to SKIN_EXTRAS; nothing else changes.
 typedef struct {
-	const char *name_cz, *name_en;
-	const char *note_cz, *note_en;
+	const char *name, *note; // language keys
 	bool (*offered)(void);	// the skin now on has it (and Whole skin is on)
 	bool (*get)(void);		// the stored choice
 	void (*set)(bool on);
@@ -321,12 +315,9 @@ typedef struct {
 
 static const skin_extra_t SKIN_EXTRAS[] = {
 	// Mosaic: its pages as large words and plain lines instead of tiles and cards.
-	{"Textov\xC3\xBD vzhled", "Text look", "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet.",
-	 "Words instead of tiles, lines without cards.", theme_flat_tiles, theme_text_menu_wanted, theme_set_text_menu},
+	{"skin_text_look", "skin_text_look_note", theme_flat_tiles, theme_text_menu_wanted, theme_set_text_menu},
 	// Not a Thing: the control centre (swipe down from the top) in dots.
-	{"Te\xC4\x8Dkov\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Dotted control centre",
-	 "Ikony, n\xC3\xA1zev a jas z te\xC4\x8D" "ek.", "Icons, title and brightness made of dots.",
-	 theme_nothing_dressed, theme_dot_panel_wanted, theme_set_dot_panel},
+	{"skin_dotted_cc", "skin_dotted_cc_note", theme_nothing_dressed, theme_dot_panel_wanted, theme_set_dot_panel},
 };
 #define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
 
@@ -399,7 +390,7 @@ static void whole_toggle_cb(lv_event_t *e) {
 		// Nothing to switch here: the stored choice stays for the themes that
 		// do have a whole look.
 		lv_obj_remove_state(whole_toggle, LV_STATE_CHECKED);
-		toast_plain(appearance_czech() ? "Tento motiv m\xC3\xA1 jen barvy" : "This theme has colours only");
+		toast_plain("look_theme_colours_only");
 		return;
 	}
 	bool on = lv_obj_has_state(whole_toggle, LV_STATE_CHECKED);
@@ -409,7 +400,7 @@ static void whole_toggle_cb(lv_event_t *e) {
 		theme_batch_begin();
 		apply_whole_skin();
 		theme_batch_end();
-		toast_success(appearance_czech() ? "Cel\xC3\xBD skin: barvy, p\xC3\xADsmo a ikony" : "Whole skin: colours, font and icons");
+		toast_success("look_whole_skin_on");
 	}
 	refresh_font_row();
 	refresh_iconpack_row();
@@ -436,17 +427,16 @@ static lv_obj_t *splash_toggle;
 
 // The one shown when they do not take turns, in splash.c's order.
 static void refresh_splash_row(void) {
-	static const char *const cs[] = {"Dlaždice", "Deska", "Minimal", "SonixOS"};
-	static const char *const en[] = {"Tile", "Record", "Minimal", "SonixOS"};
+	static const char *const names[] = {"splash_tile", "splash_record", "splash_minimal", "SonixOS"};
 	int s = (int)config_get_int("ui", "splash_style", 0);
 	if (s < 0 || s >= SPLASH_STYLES) {
 		s = 0;
 	}
 	bool random = config_get_bool("ui", "splash_random", true);
 	if (random) {
-		lv_label_set_text(splash_value, appearance_czech() ? "Náhodně" : "Random");
+		lv_label_set_text(splash_value, tr("splash_random"));
 	} else {
-		lv_label_set_text(splash_value, (appearance_czech() ? cs : en)[s]);
+		lv_label_set_text(splash_value, tr(names[s]));
 	}
 	if (random) {
 		lv_obj_add_state(splash_toggle, LV_STATE_CHECKED);
@@ -645,7 +635,7 @@ static void theme_step_cb(lv_event_t *e) {
 	theme_picked();
 	theme_batch_end();
 	if (had_tint && !theme_dynamic_tint()) {
-		toast_success(appearance_czech() ? "Dynamický odstín vypnut" : "Dynamic tint turned off");
+		toast_success("look_dynamic_tint_off");
 	}
 }
 
@@ -725,10 +715,9 @@ static lv_obj_t *add_note(lv_obj_t *container, const char *text) {
 // are built, and last the wallpaper and what shows while the player starts.
 void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(appearance_screen, cfg, "appearance");
-	bool cz = appearance_czech();
 
 	// ---- Theme and colours -------------------------------------------------
-	settingsrow_heading(container, cz ? "Motiv a barvy" : "Theme and colours");
+	settingsrow_heading(container, "look_theme_and_colours");
 
 	// One row for the whole palette: Sonix dark and light, the colour themes
 	// (from SonixOS HUE) and the Compas skins from <resource>/themes.
@@ -746,32 +735,31 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(theme_value, &font_ui_24, 0);
 	make_step_button(theme_row, &icon_chevron_right, 1);
 	refresh_theme_row();
-	settingsrow_add(container, cz ? "Výběr motivu" : "Theme selector", NULL, theme_open_cb, NULL);
+	settingsrow_add(container, "look_theme_selector", NULL, theme_open_cb, NULL);
 
 	// One switch for the whole look: with it on, a theme brings its font and
 	// icons along (Nothing its own, Sonix the built-in ones).
-	settingsrow_toggle(container, cz ? "Cel\xC3\xBD skin" : "Whole skin", &whole_toggle, whole_toggle_cb);
+	settingsrow_toggle(container, "look_whole_skin", &whole_toggle, whole_toggle_cb);
 	// ...and under it one row to a page of its own with what the skin now on
 	// can do beyond that (the switches out of the way, on their page).
 	skinopts_screen = lv_obj_create(NULL);
-	lv_obj_t *opts = settingsrow_page(skinopts_screen, cfg, cz ? "Mo\xC5\xBEnosti skinu" : "Skin options");
+	lv_obj_t *opts = settingsrow_page(skinopts_screen, cfg, "look_skin_options");
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
-		extra_card[i] = settingsrow_toggle(opts, cz ? SKIN_EXTRAS[i].name_cz : SKIN_EXTRAS[i].name_en, &extra_toggle[i], skin_extra_cb);
-		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
+		extra_card[i] = settingsrow_toggle(opts, SKIN_EXTRAS[i].name, &extra_toggle[i], skin_extra_cb);
+		const char *note = SKIN_EXTRAS[i].note ? tr(SKIN_EXTRAS[i].note) : NULL;
 		extra_note[i] = note && note[0] ? add_note(opts, note) : NULL;
 	}
 	lv_obj_t *np_pills;
-	nplayer_card = settingsrow_pills(opts, cz ? "P\xC5\x99" "ehr\xC3\xA1va\xC4\x8D" : "Player", &np_pills);
-	nplayer_pill[0] = settingsrow_pill_text(np_pills, cz ? "Z\xC3\xA1kladn\xC3\xAD" : "Basic", THEME_NOTHING_BASIC, nplayer_cb);
-	nplayer_pill[1] = settingsrow_pill_text(np_pills, cz ? "Gramofon" : "Turntable", THEME_NOTHING_RECORD, nplayer_cb);
-	nplayer_pill[2] = settingsrow_pill_text(np_pills, cz ? "Kazeta" : "Cassette", THEME_NOTHING_CASSETTE, nplayer_cb);
+	nplayer_card = settingsrow_pills(opts, "skin_player", &np_pills);
+	nplayer_pill[0] = settingsrow_pill_text(np_pills, tr("skin_player_basic"), THEME_NOTHING_BASIC, nplayer_cb);
+	nplayer_pill[1] = settingsrow_pill_text(np_pills, tr("skin_player_turntable"), THEME_NOTHING_RECORD, nplayer_cb);
+	nplayer_pill[2] = settingsrow_pill_text(np_pills, tr("skin_player_cassette"), THEME_NOTHING_CASSETTE, nplayer_cb);
 	theme_register_refresh(nplayer_refresh);
 	switcher_attach_back_gesture(skinopts_screen);
-	skinopts_row = settingsrow_add(container, cz ? "Mo\xC5\xBEnosti cel\xC3\xA9ho skinu" : "Whole skin options", NULL,
+	skinopts_row = settingsrow_add(container, "look_whole_skin_options", NULL,
 								   switch_screen_cb, skinopts_screen);
 	refresh_nothing_toggle();
-	add_note(container, cz ? "Motiv zm\xC4\x9Bn\xC3\xAD i p\xC3\xADsmo a ikony, ne jen barvy."
-						   : "A theme also changes the font and icons, not just the colours.");
+	add_note(container, tr("look_whole_skin_note"));
 
 	// The accent colour, as a row of coloured circles, and any colour at all
 	// under it: hue and saturation (from SonixOS HUE).
@@ -781,9 +769,9 @@ void appearance_init(gui_config_t *cfg) {
 	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
 		btn_accent[i] = make_accent_circle(accent_row, i);
 	}
-	hue_slider = make_hs_slider(accent_card, cz ? "Vlastní odstín" : "Custom hue", 0, 359, &hue_val_label,
+	hue_slider = make_hs_slider(accent_card, tr("look_custom_hue"), 0, 359, &hue_val_label,
 								hue_slider_cb);
-	sat_slider = make_hs_slider(accent_card, cz ? "Vlastní sytost" : "Custom saturation", 0, 100, &sat_val_label,
+	sat_slider = make_hs_slider(accent_card, tr("look_custom_saturation"), 0, 100, &sat_val_label,
 								sat_slider_cb);
 
 	// Straight under the accent, because it is what the tint is made from: the
@@ -792,14 +780,14 @@ void appearance_init(gui_config_t *cfg) {
 	sync_tint_toggle();
 	char tint_text[400];
 	snprintf(tint_text, sizeof(tint_text), "%s %s", tr("appearance_dynamic_tint_note"),
-			 cz ? "Nejde spolu se skinem." : "Not together with a skin.");
+			 tr("look_not_with_skin"));
 	add_note(container, tint_text);
 
 	// ---- Font and icons ----------------------------------------------------
-	settingsrow_heading(container, cz ? "Písmo a ikony" : "Font and icons");
-	settingsrow_add(container, cz ? "P\xC3\xADsmo" : "Font", &font_value, font_next_cb, NULL);
+	settingsrow_heading(container, "look_font_and_icons");
+	settingsrow_add(container, "look_font", &font_value, font_next_cb, NULL);
 	refresh_font_row();
-	settingsrow_add(container, cz ? "Ikony" : "Icons", &iconpack_value, iconpack_next_cb, NULL);
+	settingsrow_add(container, "look_icons", &iconpack_value, iconpack_next_cb, NULL);
 	refresh_iconpack_row();
 	// How big the small text on every page is: the secondary lines, notes,
 	// clocks and counters. See fonts.c for which sizes grow and by how much.
@@ -814,32 +802,27 @@ void appearance_init(gui_config_t *cfg) {
 	// How the player and the menus are built. The status bar's settings (where
 	// the clock sits, the battery number, the bar over the artwork) and the
 	// rounded corners live on the second page and nowhere else.
-	settingsrow_heading(container, cz ? "Rozhraní" : "Interface");
+	settingsrow_heading(container, "look_interface");
 	settingsrow_add(container, "Player style", NULL, switch_screen_cb, playerstylepage_screen);
 	settingsrow_add(container, "Menu & bar style", NULL, switch_screen_cb, menustylepage_screen);
-	add_note(container, cz ? "Karty, stavový řádek, poloha hodin, procenta baterie a zaoblené rohy."
-						   : "Cards, the status bar, clock position, battery percentage and rounded corners.");
-	settingsrow_toggle(container, cz ? "Plynul\xC3\xA9 animace" : "Smooth animations", &motion_toggle,
-					   motion_toggle_cb);
+	add_note(container, tr("look_interface_note"));
+	settingsrow_toggle(container, "look_smooth_animations", &motion_toggle, motion_toggle_cb);
 	if (motion_enabled()) {
 		lv_obj_add_state(motion_toggle, LV_STATE_CHECKED);
 	}
-	add_note(container, cz ? "Plynul\xC3\xA9 p\xC5\x99" "echody str\xC3\xA1nek a pohyb obalu."
-						   : "Smooth page transitions and cover motion.");
-	settingsrow_toggle(container, cz ? "Po\xC4\x8D\xC3\xADtadlo FPS" : "FPS counter", &fps_toggle, fps_toggle_cb);
+	add_note(container, tr("look_smooth_animations_note"));
+	settingsrow_toggle(container, "look_fps_counter", &fps_toggle, fps_toggle_cb);
 	if (fpsmeter_enabled()) {
 		lv_obj_add_state(fps_toggle, LV_STATE_CHECKED);
 	}
-	add_note(container, cz ? "Sn\xC3\xADmky za sekundu, vlevo dole."
-						   : "Frames per second, bottom left.");
+	add_note(container, tr("look_fps_counter_note"));
 
 	// ---- Wallpaper and start -----------------------------------------------
-	settingsrow_heading(container, cz ? "Tapeta a spuštění" : "Wallpaper and start");
+	settingsrow_heading(container, "look_wallpaper_and_start");
 	settingsrow_add(container, "Menu wallpaper", NULL, switch_screen_cb, wallpaperpage_screen);
 	// The start screen: one of the three, or a different one each start.
-	settingsrow_add(container, cz ? "Úvodní obrazovka" : "Start screen", &splash_value, splash_next_cb, NULL);
-	settingsrow_toggle(container, cz ? "Střídat úvodní obrazovky" : "Rotate start screens", &splash_toggle,
-					   splash_toggle_cb);
+	settingsrow_add(container, "look_start_screen", &splash_value, splash_next_cb, NULL);
+	settingsrow_toggle(container, "look_rotate_start_screens", &splash_toggle, splash_toggle_cb);
 	refresh_splash_row();
 	// The picture shown while the player boots, which follows the theme and
 	// the accent unless one of the user's own is chosen.

@@ -88,11 +88,6 @@ static void ntp_lyr_draw(int line);
 static bool ntp_tap_ok(void);
 static lv_font_t *ntp_font(const char *face, bool bold, int px);
 
-static bool ntp_czech(void) {
-	const char *l = lang_current();
-	return l && strncmp(l, "\xC4\x8C" "e", 3) == 0; // "Čeština"
-}
-
 static int N(int v) { return v * ntp_scale / 360; }
 
 // The artist's red: the skin's accent lifted a little towards white, so that
@@ -385,7 +380,7 @@ static void ntp_sync_texts(void) {
 	char top[300];
 	const char *album = state.live ? "" : state.metadata.album;
 	if (album[0]) {
-		snprintf(top, sizeof(top), "%s %s", ntp_czech() ? "Hraje" : "Playing", album);
+		snprintf(top, sizeof(top), "%s %s", tr("turntable_playing"), album);
 	} else {
 		top[0] = 0;
 	}

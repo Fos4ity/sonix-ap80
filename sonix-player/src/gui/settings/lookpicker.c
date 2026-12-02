@@ -39,19 +39,15 @@ static bool row_is_skin[MAX_ROWS];
 static int row_index[MAX_ROWS];
 static int pending_row;
 
-static bool picker_czech(void) {
-	const char *l = lang_current();
-	return l && strncmp(l, "\xC4\x8C" "e", 3) == 0; // "Čeština"
-}
 
 // Sonix's two own palettes get plain names; the rest keep theirs.
 static const char *preset_label(int index) {
 	const theme_palette_t *p = theme_preset_palette(index);
 	if (index == 0) {
-		return picker_czech() ? "Sonix tmav\xC3\xBD" : "Sonix dark";
+		return tr("look_sonix_dark");
 	}
 	if (!p->dark && strcmp(theme_preset_name(index), "Light") == 0) {
-		return picker_czech() ? "Sonix sv\xC4\x9Btl\xC3\xBD" : "Sonix light";
+		return tr("look_sonix_light");
 	}
 	return theme_preset_name(index);
 }
@@ -326,11 +322,9 @@ static lv_obj_t *fill_themes(lv_obj_t *list) {
 	row_count = theme_order(row_is_skin, row_index, section, MAX_ROWS);
 	for (int i = 0; i < row_count; i++) {
 		if (i == 0 || section[i] != section[i - 1]) {
-			static const char *const cs[] = {"Cel\xC3\xBD skin", "Barevn\xC3\xA9 motivy",
-											 "Skiny, jen barvy"};
-			static const char *const en[] = {"Whole skin", "Colour themes",
-											 "Skins, colours only"};
-			add_section(list, (picker_czech() ? cs : en)[section[i]]);
+			static const char *const names[] = {"look_whole_skin", "look_colour_themes",
+												"look_skins_colours_only"};
+			add_section(list, tr(names[section[i]]));
 		}
 		row_name[i][0] = 0;
 		bool cur = row_is_skin[i] ? skin == row_index[i] : skin < 0 && preset == row_index[i];
