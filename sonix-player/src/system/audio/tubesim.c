@@ -22,6 +22,8 @@
  *   saturation adds odd harmonics that grow towards the lowest notes and
  *   with level (after J. Paiva, J. Pakarinen et al., "Real-time audio
  *   transformer emulation for virtual tube amplifiers", EURASIP JASP 2011).
+ * - Bright drives a symmetric soft clipper (odd harmonics only, the peaks
+ *   pressed down), through the same twice-the-rate filters.
  * - The stage is normalised to unity small-signal gain, so switching it on
  *   does not simply make the music louder.
  *
@@ -44,7 +46,7 @@
 #define PASS 512
 #define NFILT 3
 
-#define DEF_DRIVE 25
+#define DEF_DRIVE 30
 #define DEF_TONE 60
 
 typedef struct {
@@ -59,7 +61,7 @@ static int built_version, built_rate, built_mode = -1;
 static bq_t filt[NFILT];
 static int nfilt;
 static float precut = 1.0f;
-static float k2, k3;					 // Bright's transfer curve: x + k2 x^2 + k3 x^3
+static float bright_g = 1.0f, bright_inv = 1.0f;		 // Bright: gain into the soft clipper and back out
 static float dc_r, dc_x[MAXCH], dc_y[MAXCH]; // DC blocker after the even curve
 static float hiss_amp, hiss_lp, hiss_z[MAXCH];
 static float hum_amp, hum_c = 1.0f, hum_s, hum_cw, hum_sw;
@@ -90,6 +92,10 @@ static const valve_t valves[TUBESIM_VALVES] = {
 #define T_RGI 2000.0  // grid-cathode resistance while the grid conducts (Koren's RGI)
 #define T_RSRC 10000.0 // what drives the grid
 #define TAB_N 1024
+// Drive 100 % swings the grid this many times its bias either way at full
+// scale: well past 0 V into grid current on the way up and into cut-off on
+// the way down, so the top of the slider really overdrives the stage.
+#define DRIVE_SPAN 2.5
 
 typedef struct {
 	float v[TAB_N + 1]; // plate volts against the grid volts the music asks for
@@ -147,14 +153,24 @@ static void build_table(int which) {
 		bias = 0.5 * (lo + hi);
 	}
 	o->bias = (float)bias;
-	// Room for 1.6 x full scale either side at drive 100 %.
-	o->lo = (float)(2.6 * bias);
-	o->hi = (float)(-0.6 * bias);
+	// Room for the full swing at drive 100 % either side, and a margin.
+	o->lo = (float)((1.0 + 1.1 * DRIVE_SPAN) * bias);
+	o->hi = (float)(-1.1 * DRIVE_SPAN * bias);
 	for (int i = 0; i <= TAB_N; i++) o->v[i] = (float)plate_volts(t, grid_volts(o->lo + (o->hi - o->lo) * i / TAB_N));
 	o->q = (float)plate_volts(t, bias);
 	const double h = fabs(bias) * 0.005;
 	o->gain = (float)((plate_volts(t, bias - h) - plate_volts(t, bias + h)) / (2 * h));
 	vtab_live = slot;
+}
+
+// Bright's curve: a symmetric soft clipper (a rational tanh), so only odd
+// harmonics, and the loudest peaks pressed down. Unity gain for small signals.
+static inline float bright_curve(float x) {
+	float u = x * bright_g;
+	if (u > 3.0f) u = 3.0f;
+	if (u < -3.0f) u = -3.0f;
+	float u2 = u * u;
+	return u * (27.0f + u2) / (27.0f + 9.0f * u2) * bright_inv;
 }
 
 static inline float triode(float x) {
@@ -217,14 +233,16 @@ static inline float dot_rev(const float *newest_first_base, int pos) {
 	return acc;
 }
 
-// One input sample through the triode at twice the rate.
-static inline float triode_os(int c, float x) {
+static inline float shape(float x, bool tube) { return tube ? triode(x) : bright_curve(x); }
+
+// One input sample through the curve at twice the rate.
+static inline float shape_os(int c, float x, bool tube) {
 	int p = os_pos[c];
 	ring_push(os_x[c], p, x);
 	float ve = 2.0f * dot_rev(os_x[c], p);
 	float vo = os_x[c][p + HB_HALF - HB_DELAY];
-	ring_push(os_we[c], p, triode(ve));
-	ring_push(os_wo[c], p, triode(vo));
+	ring_push(os_we[c], p, shape(ve, tube));
+	ring_push(os_wo[c], p, shape(vo, tube));
 	float y = dot_rev(os_we[c], p) + 0.5f * os_wo[c][p + HB_HALF - (HB_DELAY + 1)];
 	os_pos[c] = p + 1 == HB_HALF ? 0 : p + 1;
 	return y;
@@ -364,15 +382,14 @@ static void rebuild(int rate) {
 	nfilt = 0;
 	if (mode == TUBESIM_TUBE) {
 		// Fuller mid-bass and lower mids, a softer top.
-		peak(&filt[nfilt++], 120, 0.7, 3.0 * a, fs);
-		peak(&filt[nfilt++], 450, 0.9, 1.5 * a, fs);
-		shelf(&filt[nfilt++], true, 5000, -3.0 * a, fs);
-		precut = (float)pow(10.0, (-2.0 * a) / 20.0);
+		peak(&filt[nfilt++], 120, 0.7, 6.0 * a, fs);
+		peak(&filt[nfilt++], 450, 0.9, 3.0 * a, fs);
+		shelf(&filt[nfilt++], true, 5000, -6.0 * a, fs);
+		precut = (float)pow(10.0, (-2.5 * a) / 20.0);
 		// Drive sets how far the music swings the grid around its bias.
-		// Drive 100 % swings the grid from its bias up to 0 V at full scale.
 		if (vtab_live < 0) build_table(valve);
 		vt = &vtab[vtab_live];
-		swing = (float)(-vt->bias * d);
+		swing = (float)(-vt->bias * DRIVE_SPAN * d);
 		tri_norm = swing > 0 ? 1.0f / (vt->gain * swing) : 0.0f;
 		// Transformer: flux from a leaky integrator at 20 Hz; its cubic
 		// magnetising current grows with level and towards the bass.
@@ -380,12 +397,12 @@ static void rebuild(int rate) {
 		xf_k = (float)(0.6 * d);
 	} else if (mode == TUBESIM_BRIGHT) {
 		// A little low punch, presence for the vocals, more air.
-		shelf(&filt[nfilt++], false, 90, 1.5 * a, fs);
-		peak(&filt[nfilt++], 2800, 1.0, 2.0 * a, fs);
-		shelf(&filt[nfilt++], true, 8000, 2.5 * a, fs);
-		precut = (float)pow(10.0, (-2.5 * a) / 20.0);
-		k2 = 0.0f;
-		k3 = (float)(-0.15 * d);
+		shelf(&filt[nfilt++], false, 100, 4.0 * a, fs);
+		peak(&filt[nfilt++], 3000, 0.8, 5.0 * a, fs);
+		shelf(&filt[nfilt++], true, 6000, 7.0 * a, fs);
+		precut = (float)pow(10.0, (-3.0 * a) / 20.0);
+		bright_g = (float)(1.0 + 5.0 * d);
+		bright_inv = 1.0f / bright_g;
 	}
 	dc_r = (float)(1.0 - 2 * M_PI * 8.0 / fs); // 8 Hz
 	hiss_amp = noise_amp(hiss, -100.0f);
@@ -444,20 +461,18 @@ static void run(int n, int ch) {
 	for (int i = 0; i < n * ch; i++) buf[i] *= pc;
 	for (int k = 0; k < nfilt; k++) biquad(&filt[k], n, ch);
 
-	float c2 = k2, c3 = k3, r = dc_r, peakv = 0.0f;
+	float r = dc_r, peakv = 0.0f;
 	for (int c = 0; c < ch; c++) {
 		float px = dc_x[c], py = dc_y[c];
 		bool tube = mode == TUBESIM_TUBE && swing > 0.0f;
+		bool shaped = tube || (mode == TUBESIM_BRIGHT && bright_g > 1.0f);
 		float phi = xf_phi[c], xa = xf_a, xk = xf_k;
 		for (int i = 0; i < n; i++) {
 			float x = buf[i * ch + c], y;
+			y = shaped ? shape_os(c, x, tube) : x;
 			if (tube) {
-				y = triode_os(c, x);
 				phi = xa * phi + (1.0f - xa) * y;
 				y -= xk * phi * phi * phi;
-			} else {
-				float e = x * x;
-				y = x + c2 * e + c3 * x * e;
 			}
 			if (tube) {
 				// The even term shifts the average with the loudness: take it out.
