@@ -39,6 +39,8 @@ const char *tubesim_valve_name(int v);
 const char *tubesim_valve_alias(int v);
 
 void tubesim_set_mode(int mode);
+// Off, or back on in the voicing used last (Tube the first time).
+void tubesim_toggle(void);
 int tubesim_get_mode(void);
 void tubesim_set_drive(int percent); // harmonics / saturation
 int tubesim_get_drive(void);
