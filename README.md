@@ -304,6 +304,11 @@ New in 2.0.1:
 - **Rockbox DSP: Restore default settings** at the bottom of the page puts
   every slider back where it started.
 
+New in 2.0.2:
+
+- **Fix**: the control centre showed an extra button for an unfinished
+  feature, which pushed the other buttons out of their places.
+
 ## How it works
 
 ```
