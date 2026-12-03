@@ -1157,6 +1157,24 @@ static void order_load(void) {
 			hidden[hidden_n++] = line[i];
 		}
 	}
+
+	// Sound character is not offered in this build (tubesim.h): its button
+	// leaves the grid -- its place stays empty rather than moving the others --
+	// and the list of unused ones.
+	if (!TUBESIM_AVAILABLE) {
+		for (int i = 0; i < QP_SLOT_COUNT; i++) {
+			if (slots[i] == QP_BTN_TUBE) {
+				slots[i] = QP_BTN_NONE;
+			}
+		}
+		int kept = 0;
+		for (int i = 0; i < hidden_n; i++) {
+			if (hidden[i] != QP_BTN_TUBE) {
+				hidden[kept++] = hidden[i];
+			}
+		}
+		hidden_n = kept;
+	}
 }
 
 // Writes `count` names from `items` under `key`, "-" for an empty place.

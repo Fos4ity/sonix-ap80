@@ -263,6 +263,9 @@ void tubesim_init(void) {
 	build_halfband();
 	build_table(valve);
 	mode = clampi((int)config_get_int("sound", "tube_mode", TUBESIM_OFF), 0, TUBESIM_MODES - 1);
+	if (!TUBESIM_AVAILABLE) {
+		mode = TUBESIM_OFF; // not offered in this build: see tubesim.h
+	}
 	drive = clampi((int)config_get_int("sound", "tube_drive", DEF_DRIVE), 0, 100);
 	tone = clampi((int)config_get_int("sound", "tube_tone", DEF_TONE), 0, 100);
 	hiss = clampi((int)config_get_int("sound", "tube_hiss", 0), 0, 100);
@@ -271,6 +274,9 @@ void tubesim_init(void) {
 }
 
 void tubesim_set_mode(int m) {
+	if (!TUBESIM_AVAILABLE) {
+		return;
+	}
 	mode = clampi(m, 0, TUBESIM_MODES - 1);
 	config_set_int("sound", "tube_mode", mode);
 	if (mode != TUBESIM_OFF) config_set_int("sound", "tube_last", mode);

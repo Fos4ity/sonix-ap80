@@ -1417,10 +1417,13 @@ static lv_obj_t *keep_articles_switch;
 static lv_obj_t *detect_changes_switch;
 static lv_obj_t *nowplaying_screen;
 static lv_obj_t *allow_delete_switch;
-static lv_obj_t *library_screen;
+lv_obj_t *musiclibrary_screen; // exported for SONIX_TEST_SCREEN=page:musiclibrary
 static lv_obj_t *album_view_switch;
 static lv_obj_t *album_head_switch;
-static lv_obj_t *album_grid_switch, *album_grid_pills;
+// Off / Albums / Artists / Both: one choice, so one row of pills.
+#define GRID_VIEW_PILLS 4
+static lv_obj_t *grid_view_pill[GRID_VIEW_PILLS];
+static lv_obj_t *grid_columns_card;
 // Under the switch: 2, 3 or 4 tiles to a line.
 #define GRID_COLUMN_PILLS 3
 static lv_obj_t *grid_column_pill[GRID_COLUMN_PILLS];
@@ -1675,25 +1678,30 @@ static void album_head_cb(lv_event_t *e) {
 	medialist_set_album_head(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+// The pills in order: Off, Albums, Artists, Both -- their user data is the
+// MEDIALIST_GRID_* value.
+static const int GRID_VIEW_VALUES[GRID_VIEW_PILLS] = {0, MEDIALIST_GRID_ALBUMS, MEDIALIST_GRID_ARTISTS,
+													  MEDIALIST_GRID_BOTH};
+
 static void album_grid_refresh(void) {
-	if (!album_grid_switch) {
+	if (!grid_columns_card) {
 		return;
 	}
-	if (medialist_album_grid()) {
-		lv_obj_add_state(album_grid_switch, LV_STATE_CHECKED);
-		lv_obj_set_hidden(album_grid_pills, false);
-	} else {
-		lv_obj_remove_state(album_grid_switch, LV_STATE_CHECKED);
-		lv_obj_set_hidden(album_grid_pills, true);
+	int view = medialist_grid_view();
+	for (int i = 0; i < GRID_VIEW_PILLS; i++) {
+		settingsrow_pill_active(grid_view_pill[i], view == GRID_VIEW_VALUES[i]);
 	}
+	lv_obj_set_hidden(grid_columns_card, view == 0);
 	for (int i = 0; i < GRID_COLUMN_PILLS; i++) {
 		settingsrow_pill_active(grid_column_pill[i], medialist_grid_columns() == i + 2);
 	}
 }
 
-static void album_grid_cb(lv_event_t *e) {
-	(void)e;
-	medialist_set_album_grid(lv_obj_has_state(album_grid_switch, LV_STATE_CHECKED));
+static void grid_view_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	medialist_set_grid_view((int)(intptr_t)lv_event_get_user_data(e));
 	album_grid_refresh();
 }
 
@@ -1809,9 +1817,9 @@ static void allow_delete_cb(lv_event_t *e) {
 }
 
 static void build_library_page(gui_config_t *cfg) {
-	library_screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(library_screen, cfg, "musicsettings_library");
-	settingsrow_title_corner_slots(settingsrow_page_title(library_screen), cfg, 0);
+	musiclibrary_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(musiclibrary_screen, cfg, "musicsettings_library");
+	settingsrow_title_corner_slots(settingsrow_page_title(musiclibrary_screen), cfg, 0);
 
 	// Which tiles the Music page shows, and in what order.
 	musictiles_init(cfg);
@@ -1846,11 +1854,20 @@ static void build_library_page(gui_config_t *cfg) {
 
 	// How the lists of albums are laid out: a row each, or a grid of covers two,
 	// three or four to a line. The pills are numbers, the same in every language.
-	settingsrow_toggle_pills(container, "musicsettings_album_grid", album_grid_cb, &album_grid_switch, &album_grid_pills);
-	for (int i = 0; i < GRID_COLUMN_PILLS; i++) {
-		char columns[4];
-		snprintf(columns, sizeof(columns), "%d", i + 2);
-		grid_column_pill[i] = settingsrow_pill_text(album_grid_pills, columns, i + 2, grid_columns_cb);
+	{
+		static const char *const GRID_VIEW_TEXT[GRID_VIEW_PILLS] = {"musicsettings_grid_off", "albums", "artists",
+																	"musicsettings_grid_both"};
+		lv_obj_t *pills;
+		settingsrow_pills(container, "musicsettings_album_grid", &pills);
+		for (int i = 0; i < GRID_VIEW_PILLS; i++) {
+			grid_view_pill[i] = settingsrow_pill(pills, GRID_VIEW_TEXT[i], GRID_VIEW_VALUES[i], grid_view_cb);
+		}
+		grid_columns_card = settingsrow_pills(container, "musicsettings_grid_columns", &pills);
+		for (int i = 0; i < GRID_COLUMN_PILLS; i++) {
+			char columns[4];
+			snprintf(columns, sizeof(columns), "%d", i + 2);
+			grid_column_pill[i] = settingsrow_pill_text(pills, columns, i + 2, grid_columns_cb);
+		}
 	}
 	option_note(container, "musicsettings_album_grid_note");
 	album_grid_refresh();
@@ -1900,7 +1917,7 @@ static void build_library_page(gui_config_t *cfg) {
 		lv_obj_add_state(card_playlists_switch, LV_STATE_CHECKED);
 	}
 
-	switcher_attach_back_gesture(library_screen);
+	switcher_attach_back_gesture(musiclibrary_screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -2309,7 +2326,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	settingsrow_add(container, "musicsettings_scan_options", NULL, switch_screen_cb, scan_screen);
 
 	build_library_page(cfg);
-	settingsrow_add(container, "musicsettings_library", NULL, switch_screen_cb, library_screen);
+	settingsrow_add(container, "musicsettings_library", NULL, switch_screen_cb, musiclibrary_screen);
 
 	build_nowplaying_page(cfg);
 	settingsrow_add(container, "musicsettings_now_playing", NULL, switch_screen_cb, nowplaying_screen);
@@ -2365,6 +2382,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	settingsrow_heading(container, "musicsettings_section_effects");
 	tubepage_init(cfg);
 	tube_row = settingsrow_add(container, "tube_title", NULL, switch_screen_cb, tubepage_screen());
+	lv_obj_set_hidden(tube_row, !TUBESIM_AVAILABLE); // not offered yet: see tubesim.h
 
 	build_soundfield_page(cfg);
 	soundfield_row = settingsrow_add(container, "musicsettings_soundfield", NULL, switch_screen_cb, soundfield_screen);

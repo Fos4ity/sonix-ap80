@@ -27,6 +27,12 @@ enum {
 	TUBESIM_MODES
 };
 
+// Whether "Sound character" is offered at all. 0 while the voicings are
+// still being tuned: the row in Music, the control-centre button and the
+// processing itself are all gone, whatever the settings file says, so a card
+// that had it on plays clean. The settings stay in the file for later.
+#define TUBESIM_AVAILABLE 0
+
 void tubesim_init(void);
 
 // Which valve the Tube mode models (Koren's published constants): 0 12AX7 /
