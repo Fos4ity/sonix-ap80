@@ -2414,10 +2414,14 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(energy_saver_btn, energy_saver_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(energy_saver_btn, open_page_cb, LV_EVENT_LONG_PRESSED, powersettings_screen);
 
-	// Sound character: tap on/off, hold for its page.
-	tube_btn = make_circle_button(row, &icon_tube_sound_quick);
-	lv_obj_add_event_cb(tube_btn, tube_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(tube_btn, open_page_cb, LV_EVENT_LONG_PRESSED, tubepage_screen());
+	// Sound character: tap on/off, hold for its page. Not created at all while
+	// the effect is not offered (tubesim.h): order_load() keeps its button out
+	// of both lists, so order_apply() would never hide a widget made for it.
+	if (TUBESIM_AVAILABLE) {
+		tube_btn = make_circle_button(row, &icon_tube_sound_quick);
+		lv_obj_add_event_cb(tube_btn, tube_clicked_cb, LV_EVENT_CLICKED, NULL);
+		lv_obj_add_event_cb(tube_btn, open_page_cb, LV_EVENT_LONG_PRESSED, tubepage_screen());
+	}
 
 	gapless_btn = make_circle_button(row, &icon_gapless_off_quick);
 	lv_obj_add_event_cb(gapless_btn, gapless_clicked_cb, LV_EVENT_CLICKED, NULL);
