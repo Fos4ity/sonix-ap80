@@ -2158,6 +2158,10 @@ static void test_screen_cb(lv_timer_t *t) {
 	if (getenv("SONIX_TEST_PRESET")) {
 		theme_set_preset(atoi(getenv("SONIX_TEST_PRESET")));
 	}
+	// SONIX_TEST_SCAN=<folder> indexes that folder first, as Scan would.
+	if (getenv("SONIX_TEST_SCAN")) {
+		library_scan_start(getenv("SONIX_TEST_SCAN"));
+	}
 	// SONIX_TEST_SCREEN=page:<name> opens any screen exported as <name>_screen
 	// (looked up in the program itself, so new pages need no hook here).
 	if (which && strncmp(which, "page:", 5) == 0) {
