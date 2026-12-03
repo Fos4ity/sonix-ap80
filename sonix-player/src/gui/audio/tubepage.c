@@ -26,10 +26,12 @@ static lv_obj_t *halo[HALOS], *filament, *glass;
 static lv_obj_t *seg[SEGMENTS];
 static lv_obj_t *mode_title, *mode_sub;
 static lv_timer_t *glow_timer;
-static int shown_glow = -1, shown_segs = -1, shown_mode = -1;
+static int shown_glow = -1, shown_segs = -1, shown_mode = -1, shown_valve = -1;
 
 static lv_obj_t *mode_pill[TUBESIM_MODES];
-static lv_obj_t *valve_card, *valve_pill[TUBESIM_VALVES];
+static lv_obj_t *hero_valve, *dots_row, *dot[TUBESIM_VALVES];
+static lv_point_t swipe_start;
+static bool swipe_down;
 static lv_obj_t *kicker;
 static lv_obj_t *drive_card, *drive_value, *drive_slider;
 static lv_obj_t *tone_card, *tone_value, *tone_slider;
@@ -48,6 +50,7 @@ static const char *const mode_subs[TUBESIM_MODES] = {"tube_sub_off", "tube_sub_t
 #define PLATE_TEXT_DIM 0xb8a99a
 #define GLOW_TUBE 0xff8c2e
 #define GLOW_BRIGHT 0x7fd8ff
+#define GLOW_TUBE2 0xffc04a
 #define FILAMENT_COLD 0x3a2a20
 #define SEG_OFF 0x3a3029
 
@@ -95,7 +98,11 @@ static void draw_valve(lv_obj_t *parent) {
 	for (int i = 0; i < 4; i++) shape(parent, 31 + i * 15, 177, 4, 14, 2, 0xb0a890, LV_OPA_COVER);
 }
 
-static uint32_t glow_color(int mode) { return mode == TUBESIM_BRIGHT ? GLOW_BRIGHT : GLOW_TUBE; }
+// Each Tube voicing burns in its own shade, so a swipe shows at a glance.
+static uint32_t glow_color(int mode) {
+	if (mode == TUBESIM_BRIGHT) return GLOW_BRIGHT;
+	return tubesim_get_valve() == 1 ? GLOW_TUBE2 : GLOW_TUBE;
+}
 
 static uint32_t seg_color(int i) {
 	if (i >= SEGMENTS - 1) return 0xff3b30;
@@ -104,7 +111,8 @@ static uint32_t seg_color(int i) {
 }
 
 static void paint_glow(int mode, int glow) {
-	if (glow == shown_glow && mode == shown_mode) return;
+	if (glow == shown_glow && mode == shown_mode && tubesim_get_valve() == shown_valve) return;
+	shown_valve = tubesim_get_valve();
 	shown_glow = glow;
 	lv_color_t c = lv_color_hex(glow_color(mode));
 	static const int halo_share[HALOS] = {30, 55, 90};
@@ -157,20 +165,28 @@ static void glow_tick(lv_timer_t *t) {
 	paint_segments(lit);
 }
 
+static void swipe_cb(lv_event_t *e);
+
 static lv_obj_t *build_hero(lv_obj_t *container) {
 	lv_obj_t *card = lv_obj_create(container);
 	lv_obj_remove_style_all(card);
-	lv_obj_set_size(card, lv_pct(100), 216);
+	lv_obj_set_size(card, lv_pct(100), 236);
 	lv_obj_set_style_radius(card, 22, 0);
 	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
 	lv_obj_set_style_bg_color(card, lv_color_hex(PLATE_BG_GRAD), 0);
 	lv_obj_set_style_bg_grad_color(card, lv_color_hex(PLATE_BG), 0);
 	lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
 	lv_obj_set_style_clip_corner(card, true, 0);
-	lv_obj_set_clickable(card, false);
+	// Clickable so that a sideways swipe on the plate changes the valve and
+	// does not reach the page's swipe-back.
+	lv_obj_set_clickable(card, true);
 	lv_obj_set_scrollable(card, false);
+	lv_obj_add_event_cb(card, swipe_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(card, swipe_cb, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(card, swipe_cb, LV_EVENT_PRESS_LOST, NULL);
 
 	lv_obj_t *valve = lv_obj_create(card);
+	hero_valve = valve;
 	lv_obj_remove_style_all(valve);
 	lv_obj_set_size(valve, 110, 192);
 	lv_obj_align(valve, LV_ALIGN_LEFT_MID, 8, 0);
@@ -223,6 +239,24 @@ static lv_obj_t *build_hero(lv_obj_t *container) {
 		lv_obj_set_style_bg_color(seg[i], lv_color_hex(SEG_OFF), 0);
 		lv_obj_set_clickable(seg[i], false);
 	}
+	// One dot per voicing under the meter, the current one lit: the plate
+	// can be swiped sideways to change it.
+	dots_row = lv_obj_create(side);
+	lv_obj_remove_style_all(dots_row);
+	lv_obj_set_size(dots_row, lv_pct(100), 10);
+	lv_obj_set_flex_flow(dots_row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(dots_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(dots_row, 10, 0);
+	lv_obj_set_clickable(dots_row, false);
+	lv_obj_set_scrollable(dots_row, false);
+	for (int i = 0; i < TUBESIM_VALVES; i++) {
+		dot[i] = lv_obj_create(dots_row);
+		lv_obj_remove_style_all(dot[i]);
+		lv_obj_set_size(dot[i], 10, 10);
+		lv_obj_set_style_radius(dot[i], LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_opa(dot[i], LV_OPA_COVER, 0);
+		lv_obj_set_clickable(dot[i], false);
+	}
 	return card;
 }
 
@@ -247,8 +281,10 @@ static void refresh(void) {
 	bool on = mode != TUBESIM_OFF;
 	for (int i = 0; i < TUBESIM_MODES; i++) settingsrow_pill_active(mode_pill[i], i == mode);
 	int v = tubesim_get_valve();
-	for (int i = 0; i < TUBESIM_VALVES; i++) settingsrow_pill_active(valve_pill[i], i == v);
-	lv_obj_set_hidden(valve_card, mode != TUBESIM_TUBE);
+	for (int i = 0; i < TUBESIM_VALVES; i++) {
+		lv_obj_set_style_bg_color(dot[i], lv_color_hex(i == v ? glow_color(TUBESIM_TUBE) : SEG_OFF), 0);
+	}
+	lv_obj_set_hidden(dots_row, mode != TUBESIM_TUBE);
 	if (mode == TUBESIM_TUBE) {
 		lv_label_set_text_fmt(kicker, "%s  %s", tubesim_valve_name(v), tubesim_valve_alias(v));
 	} else {
@@ -257,7 +293,7 @@ static void refresh(void) {
 	lv_label_set_text(mode_title, tr(mode_tags[mode]));
 	lv_label_set_text(mode_sub, tr(mode_subs[mode]));
 	lv_label_set_text(settingsrow_name_label(tone_card), tr(mode == TUBESIM_BRIGHT ? "tube_tone_bright" : "tube_tone_warm"));
-	lv_obj_set_hidden(drive_card, !on);
+	lv_obj_set_hidden(drive_card, mode != TUBESIM_TUBE); // Bright adds no harmonics
 	lv_obj_set_hidden(tone_card, !on);
 	lv_obj_set_hidden(noise_heading, !on);
 	lv_obj_set_hidden(hiss_card, !on);
@@ -275,9 +311,43 @@ static void mode_cb(lv_event_t *e) {
 	refresh();
 }
 
-static void valve_cb(lv_event_t *e) {
-	tubesim_set_valve((int)(intptr_t)lv_event_get_user_data(e));
+static void slide_exec(void *obj, int32_t v) {
+	lv_obj_set_style_translate_x(obj, v, 0);
+	int32_t a = v < 0 ? -v : v;
+	lv_obj_set_style_opa(obj, (lv_opa_t)(255 - (a * 255 / 80 > 255 ? 255 : a * 255 / 80)), 0);
+}
+
+// A sideways swipe on the plate, in Tube: the next or the previous voicing,
+// the valve sliding in from the side it came from.
+static void swipe_cb(lv_event_t *e) {
+	lv_event_code_t code = lv_event_get_code(e);
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) return;
+	if (code == LV_EVENT_PRESSED) {
+		lv_indev_get_point(indev, &swipe_start);
+		swipe_down = true;
+		back_gesture_blocked(true);
+		return;
+	}
+	back_gesture_blocked(false);
+	if (!swipe_down) return;
+	swipe_down = false;
+	if (code != LV_EVENT_RELEASED || tubesim_get_mode() != TUBESIM_TUBE) return;
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	int dx = p.x - swipe_start.x, dy = p.y - swipe_start.y;
+	if (LV_ABS(dx) < 40 || LV_ABS(dx) < 2 * LV_ABS(dy)) return;
+	int step = dx < 0 ? 1 : -1;
+	tubesim_set_valve((tubesim_get_valve() + step + TUBESIM_VALVES) % TUBESIM_VALVES);
 	refresh();
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, hero_valve);
+	lv_anim_set_exec_cb(&a, slide_exec);
+	lv_anim_set_values(&a, step > 0 ? 80 : -80, 0);
+	lv_anim_set_duration(&a, 220);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_start(&a);
 }
 
 static void drive_cb(lv_event_t *e) { (void)e; tubesim_set_drive(STEP * (int)lv_slider_get_value(drive_slider)); labels(); }
@@ -313,8 +383,6 @@ static void theme_changed(void) {
 	if (tube_screen) {
 		int mode = tubesim_get_mode();
 		for (int i = 0; i < TUBESIM_MODES; i++) settingsrow_pill_active(mode_pill[i], i == mode);
-		int v = tubesim_get_valve();
-		for (int i = 0; i < TUBESIM_VALVES; i++) settingsrow_pill_active(valve_pill[i], i == v);
 	}
 }
 
@@ -346,17 +414,6 @@ void tubepage_init(gui_config_t *cfg) {
 		mode_pill[i] = settingsrow_pill(pills, mode_tags[i], i, mode_cb);
 		lv_obj_set_style_pad_hor(mode_pill[i], 4, 0);
 		lv_obj_set_flex_grow(mode_pill[i], 1);
-	}
-
-	// Which valve the Tube mode models: names are type numbers, the same in
-	// every language.
-	lv_obj_t *vpills;
-	valve_card = settingsrow_pills(container, "tube_valve", &vpills);
-	for (int i = 0; i < TUBESIM_VALVES; i++) {
-		valve_pill[i] = settingsrow_pill_text(vpills, tubesim_valve_name(i), i, valve_cb);
-		lv_obj_set_style_pad_hor(valve_pill[i], 4, 0);
-		lv_obj_set_style_text_font(lv_obj_get_child(valve_pill[i], 0), &font_ui_20, 0);
-		lv_obj_set_flex_grow(valve_pill[i], 1);
 	}
 
 	drive_card = settingsrow_slider(container, "tube_drive", STEPS, &drive_value, &drive_slider, drive_cb);

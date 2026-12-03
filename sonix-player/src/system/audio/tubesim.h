@@ -8,11 +8,10 @@
 // with an optional analog noise floor underneath.
 //
 // Tube:   a warm tilt (mid-bass and lower mids up, the top softened) and a
-//         gentle asymmetric transfer curve that adds mostly second-order
-//         harmonics and rounds off the loudest peaks, as a single-ended valve
-//         stage does.
-// Bright: a lively tilt (presence and air up, a little punch low down) with a
-//         symmetric soft curve that compresses the peaks slightly.
+//         valve voicing (see tubesim_set_valve) that adds mostly second-order
+//         harmonics, at hi-fi amplifier levels, on a level-calibrated signal.
+// Bright: a lively tilt (presence and air up, a little punch low down), a
+//         frequency curve only.
 // Noise:  hiss (soft, slightly dark white noise, independent per channel) and
 //         mains hum (50 Hz with its 100 and 150 Hz harmonics, same in both
 //         channels), each with its own level. Only heard while music plays.
@@ -31,14 +30,14 @@ enum {
 // still being tuned: the row in Music, the control-centre button and the
 // processing itself are all gone, whatever the settings file says, so a card
 // that had it on plays clean. The settings stay in the file for later.
-#define TUBESIM_AVAILABLE 0
+#define TUBESIM_AVAILABLE 1
 
 void tubesim_init(void);
 
-// Which valve the Tube mode models (Koren's published constants): 0 12AX7 /
-// ECC83, 1 12AT7 / ECC81, 2 12AU7 / ECC82, 3 6DJ8 / ECC88 / 6922. Saved as
-// [sound] tube_valve. Changing it solves the valve's curve (a few ms).
-#define TUBESIM_VALVES 4
+// Which voicing the Tube mode uses: 0 Hi-fi SET (a 12AU7 triode model set
+// by measurements of single-ended hi-fi amplifiers), 1 Airwindows Tube2. Saved
+// as [sound] tube_voice.
+#define TUBESIM_VALVES 2
 void tubesim_set_valve(int v);
 int tubesim_get_valve(void);
 const char *tubesim_valve_name(int v);
@@ -56,7 +55,7 @@ void tubesim_set_hiss(int percent); // 0 = none
 int tubesim_get_hiss(void);
 void tubesim_set_hum(int percent); // 0 = none
 int tubesim_get_hum(void);
-// The default sound: Tube on a 12AX7 with the default drive and tone, no hiss
+// The default sound: Tube, Hi-fi SET voicing, with the default drive and tone, no hiss
 // and no hum.
 void tubesim_reset(void);
 
