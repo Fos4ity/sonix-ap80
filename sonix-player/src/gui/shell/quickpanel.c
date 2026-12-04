@@ -3193,10 +3193,23 @@ static void pod_build(gui_config_t *cfg) {
 
 	// --- Row 3: Extra configured controls (shown only when >8 buttons enabled) ---
 	int extra_h = scr_h - y - 34;
+	// A panel too narrow for four of these across (360 px) would show three,
+	// and half of the row under them. There they are sized for two whole rows
+	// in the room that is left, as many across as then fit: every button the
+	// panel can hold is in sight without scrolling.
+	int extra_cols = 4;
+	if (4 * pod_extra_btn_sz + 3 * 8 > inner_w && extra_h >= 2 * 40 + 10) {
+		pod_extra_btn_sz = (extra_h - 10) / 2;
+		extra_cols = (inner_w + 8) / (pod_extra_btn_sz + 8);
+		if (extra_cols < 4) {
+			extra_cols = 4;
+			pod_extra_btn_sz = (inner_w - 3 * 8) / 4;
+		}
+	}
 	if (extra_h < pod_extra_btn_sz) {
 		extra_h = pod_extra_btn_sz;
 	}
-	int extra_col_gap = (inner_w - 4 * pod_extra_btn_sz) / 3;
+	int extra_col_gap = (inner_w - extra_cols * pod_extra_btn_sz) / (extra_cols - 1);
 	if (extra_col_gap < 8) {
 		extra_col_gap = 8;
 	}
@@ -3205,7 +3218,7 @@ static void pod_build(gui_config_t *cfg) {
 	lv_obj_set_size(pod_extra_row, inner_w, extra_h);
 	lv_obj_set_pos(pod_extra_row, pad_h, y);
 	lv_obj_set_style_pad_column(pod_extra_row, extra_col_gap, 0);
-	lv_obj_set_style_pad_row(pod_extra_row, 12, 0);
+	lv_obj_set_style_pad_row(pod_extra_row, extra_cols > 4 ? 10 : 12, 0);
 	lv_obj_set_flex_flow(pod_extra_row, LV_FLEX_FLOW_ROW_WRAP);
 	lv_obj_set_flex_align(pod_extra_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 	lv_obj_set_scroll_dir(pod_extra_row, LV_DIR_VER);
