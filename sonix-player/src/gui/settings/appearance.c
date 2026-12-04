@@ -341,6 +341,10 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	{"Sklen\xC4\x9Bn\xC3\xBD p\xC5\x99" "ehr\xC3\xA1va\xC4\x8D", "Glass player",
 	 "Pr\xC5\xAFhledn\xC3\xA1 karta p\xC5\x99" "es rozmazan\xC3\xBD obal.", "A frosted card over the blurred cover.",
 	 theme_glass_dressed, theme_glass_player_wanted, theme_set_glass_player},
+	// Glass: the tiled pages as frosted tiles on a soft field of colour.
+	{"Sklen\xC4\x9Bn\xC3\xA9 menu", "Glass menu",
+	 "Pr\xC5\xAFhledn\xC3\xA9 dla\xC5\xBE" "dice na barevn\xC3\xA9m pozad\xC3\xAD.", "Frosted tiles on a field of colour.",
+	 theme_glass_dressed, theme_glass_menu_wanted, theme_set_glass_menu},
 	// Glass: the control centre (swipe down from the top) in frosted cards.
 	{"Sklen\xC4\x9Bn\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Glass control centre",
 	 "Sklen\xC4\x9Bn\xC3\xA9 karty a svisl\xC3\xA9 posuvn\xC3\xADky jasu a hlasitosti.",

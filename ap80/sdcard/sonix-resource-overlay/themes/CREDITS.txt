@@ -11,7 +11,9 @@ Mosaic.theme, Mosaic-Light.theme
 
 Glass.theme, Glass-Light.theme
     Made for this AP80 port: our own colours. With "Whole skin" on, the skin
-    brings the glass Now Playing page and the glass control centre.
+    brings the glass menu, the glass Now Playing page and the glass control
+    centre, and the icon pack "Glass" (the Lucide thin set, see its licence
+    file in the icons folder).
 
 All other .theme files
     From Compas player, https://github.com/Starnished66/compas-player
