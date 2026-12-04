@@ -316,6 +316,15 @@ New in 2.0.3:
   restarted. It happened when the player missed the moment a seek button on
   a headphone cable remote was let go.
 
+New in 2.0.4:
+
+- **Fix**: the previous and next buttons were the wrong way round. The
+  button by the LED is now next (hold to fast-forward) and the one under the
+  volume wheel is previous (hold to rewind). If you had already swapped them
+  yourself in *Settings > Buttons*, your setting is kept as it is.
+- **Easier screenshots**: hold previous + next together. Volume up + power
+  still works too. Screenshots must be turned on in *Settings > Buttons*.
+
 ## How it works
 
 ```
