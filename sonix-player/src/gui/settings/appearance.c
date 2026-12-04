@@ -155,8 +155,8 @@ static void text_size_cb(lv_event_t *e) {
 #define NOTHING_SKIN "Nothing"
 #define NOTHING_SKIN_LIGHT "Nothing Light"
 #define NOTHING_FONT "Nothing Dot"
-// Glass has no font or icon pack to bring: its whole look is the glass Now
-// Playing page and control centre, over Sonix's own font and icons.
+// Glass brings the icon pack of its name and no font: the rest of its whole
+// look is the glass menu, Now Playing page and control centre.
 #define GLASS_SKIN "Glass"
 #define GLASS_SKIN_LIGHT "Glass Light"
 
@@ -434,8 +434,8 @@ static void whole_toggle_cb(lv_event_t *e) {
 		theme_batch_end();
 		toast_success(appearance_czech() ? "Cel\xC3\xBD skin: barvy, p\xC3\xADsmo a ikony" : "Whole skin: colours, font and icons");
 	}
-	// Glass brings no font or icon pack, so nothing above repaints for it: its
-	// glass pages come and go on this switch alone.
+	// Switched off, nothing above repaints, so the glass pages of the Glass
+	// skins are put on and taken off here.
 	int idx = theme_get_skin();
 	if (idx >= 0 && skin_name_is_glass(theme_skin_name(idx))) {
 		theme_look_changed();
