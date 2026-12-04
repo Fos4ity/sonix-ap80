@@ -12,7 +12,6 @@
 #include "src/gui/settings/menustylepage.h"
 #include "src/gui/settings/playerstylepage.h"
 #include "src/gui/settings/wallpaperpage.h"
-#include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/iconpack.h"
 #include "src/gui/shell/motion.h"
@@ -37,7 +36,6 @@ static lv_obj_t *hue_val_label;
 static lv_obj_t *sat_slider;
 static lv_obj_t *sat_val_label;
 static lv_obj_t *text_size_pill[2]; // normal / large
-static lv_obj_t *cc_style_pill[2];  // classic / glass
 // The accent's hue spread over the backgrounds and cards. theme_set_dynamic_tint
 // repaints the interface itself, including this page.
 static bool appearance_czech(void) {
@@ -157,6 +155,15 @@ static void text_size_cb(lv_event_t *e) {
 #define NOTHING_SKIN "Nothing"
 #define NOTHING_SKIN_LIGHT "Nothing Light"
 #define NOTHING_FONT "Nothing Dot"
+// Glass has no font or icon pack to bring: its whole look is the glass Now
+// Playing page and control centre, over Sonix's own font and icons.
+#define GLASS_SKIN "Glass"
+#define GLASS_SKIN_LIGHT "Glass Light"
+
+static bool skin_name_is_glass(const char *skin) {
+	return strcmp(skin, GLASS_SKIN) == 0 || strcmp(skin, GLASS_SKIN_LIGHT) == 0;
+}
+
 static lv_obj_t *whole_toggle;
 
 // Until the switch has been touched it reads as on for a player that already
@@ -166,7 +173,7 @@ static bool whole_skin_on(void) {
 	const char *skin = idx >= 0 ? theme_skin_name(idx) : "";
 	bool nothing = strcmp(skin, NOTHING_SKIN) == 0 || strcmp(skin, NOTHING_SKIN_LIGHT) == 0;
 	bool dressed = nothing && strcmp(fonts_get_custom(), NOTHING_FONT) == 0 && strcmp(iconpack_current(), skin) == 0;
-	return config_get_int("ui", "whole_skin", dressed ? 1 : 0) != 0;
+	return config_get_int("ui", "whole_skin", dressed || skin_name_is_glass(skin) ? 1 : 0) != 0;
 }
 
 static bool have_iconpack(const char *name) {
@@ -238,6 +245,7 @@ void appearance_skins_whole_look(bool *flags, int n) {
 		size_t len = strlen(base), k = strlen(" Light");
 		if (len > k && strcmp(base + len - k, " Light") == 0) base[len - k] = '\0';
 		bool on = (strcmp(skin, NOTHING_SKIN) == 0 || strcmp(skin, NOTHING_SKIN_LIGHT) == 0) && nothing_font;
+		on = on || skin_name_is_glass(skin);
 		for (int i = 0; i < np && !on; i++) on = strcmp(packs[i], skin) == 0 || strcmp(packs[i], base) == 0;
 		for (int i = 0; i < nf && !on; i++) on = strcmp(fonts[i], skin) == 0 || strcmp(fonts[i], base) == 0;
 		flags[s] = on;
@@ -256,7 +264,7 @@ static bool theme_has_whole_look(void) {
 	char pack[64], font[64];
 	skin_asset(skin, have_iconpack, pack, sizeof(pack));
 	skin_asset(skin, have_font, font, sizeof(font));
-	return pack[0] || font[0] || (nothing && have_font(NOTHING_FONT));
+	return pack[0] || font[0] || (nothing && have_font(NOTHING_FONT)) || skin_name_is_glass(skin);
 }
 
 // The font and the icons that belong to the theme now on. Copies of the names:
@@ -329,6 +337,15 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	{"Te\xC4\x8Dkov\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Dotted control centre",
 	 "Ikony, n\xC3\xA1zev a jas z te\xC4\x8D" "ek.", "Icons, title and brightness made of dots.",
 	 theme_nothing_dressed, theme_dot_panel_wanted, theme_set_dot_panel},
+	// Glass: the Now Playing page as a frosted card over the blurred sleeve.
+	{"Sklen\xC4\x9Bn\xC3\xBD p\xC5\x99" "ehr\xC3\xA1va\xC4\x8D", "Glass player",
+	 "Pr\xC5\xAFhledn\xC3\xA1 karta p\xC5\x99" "es rozmazan\xC3\xBD obal.", "A frosted card over the blurred cover.",
+	 theme_glass_dressed, theme_glass_player_wanted, theme_set_glass_player},
+	// Glass: the control centre (swipe down from the top) in frosted cards.
+	{"Sklen\xC4\x9Bn\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Glass control centre",
+	 "Sklen\xC4\x9Bn\xC3\xA9 karty a svisl\xC3\xA9 posuvn\xC3\xADky jasu a hlasitosti.",
+	 "Frosted cards and tall brightness and volume sliders.", theme_glass_dressed, theme_glass_panel_wanted,
+	 theme_set_glass_panel},
 };
 #define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
 
@@ -412,6 +429,12 @@ static void whole_toggle_cb(lv_event_t *e) {
 		apply_whole_skin();
 		theme_batch_end();
 		toast_success(appearance_czech() ? "Cel\xC3\xBD skin: barvy, p\xC3\xADsmo a ikony" : "Whole skin: colours, font and icons");
+	}
+	// Glass brings no font or icon pack, so nothing above repaints for it: its
+	// glass pages come and go on this switch alone.
+	int idx = theme_get_skin();
+	if (idx >= 0 && skin_name_is_glass(theme_skin_name(idx))) {
+		theme_look_changed();
 	}
 	refresh_font_row();
 	refresh_iconpack_row();
@@ -722,24 +745,6 @@ static lv_obj_t *add_note(lv_obj_t *container, const char *text) {
 	return note;
 }
 
-// Which control centre comes down: the classic sheet or the glass one.
-static void refresh_cc_style_pills(void) {
-	if (!cc_style_pill[0]) {
-		return;
-	}
-	bool pod = quickpanel_pod_style();
-	settingsrow_pill_active(cc_style_pill[0], !pod);
-	settingsrow_pill_active(cc_style_pill[1], pod);
-}
-
-static void cc_style_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
-		return;
-	}
-	quickpanel_set_pod_style((intptr_t)lv_event_get_user_data(e) != 0);
-	refresh_cc_style_pills();
-}
-
 // Four groups, each under its heading, in the order one sets a look up: the
 // theme and its colours, the letters and pictures, how the player and the menus
 // are built, and last the wallpaper and what shows while the player starts.
@@ -839,11 +844,6 @@ void appearance_init(gui_config_t *cfg) {
 	settingsrow_add(container, "Menu & bar style", NULL, switch_screen_cb, menustylepage_screen);
 	add_note(container, cz ? "Karty, stavový řádek, poloha hodin, procenta baterie a zaoblené rohy."
 						   : "Cards, the status bar, clock position, battery percentage and rounded corners.");
-	lv_obj_t *cc_style_pills;
-	settingsrow_pills(container, "appearance_cc_style", &cc_style_pills);
-	cc_style_pill[0] = settingsrow_pill(cc_style_pills, "appearance_cc_classic", 0, cc_style_cb);
-	cc_style_pill[1] = settingsrow_pill(cc_style_pills, "appearance_cc_pod", 1, cc_style_cb);
-	refresh_cc_style_pills();
 	settingsrow_toggle(container, cz ? "Plynul\xC3\xA9 animace" : "Smooth animations", &motion_toggle,
 					   motion_toggle_cb);
 	if (motion_enabled()) {
@@ -875,5 +875,4 @@ void appearance_init(gui_config_t *cfg) {
 	theme_register_refresh(refresh_theme_widgets);
 	theme_register_refresh(refresh_text_size_pills);
 	theme_register_refresh(refresh_accent_buttons);
-	theme_register_refresh(refresh_cc_style_pills);
 }

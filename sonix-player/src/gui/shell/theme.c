@@ -964,6 +964,62 @@ void theme_set_text_menu(bool on) {
 	theme_look_changed();
 }
 
+// The Glass skin: frosted cards over the blurred sleeve. It has no icon pack
+// or font of its own, so it is worn whole on the Whole skin switch alone
+// ([ui] whole_skin, on until the switch has been touched). Its two parts each
+// have a switch on the skin's options page: the Now Playing page ([ui]
+// glass_player) and the control centre ([ui] glass_panel), both on at first.
+static bool skin_is_glass(void) {
+	if (skin_index < 0 || skin_index >= skin_count) {
+		return false;
+	}
+	const char *name = skins[skin_index].name;
+	return strcmp(name, "Glass") == 0 || strcmp(name, "Glass Light") == 0;
+}
+
+bool theme_glass_dressed(void) { return skin_is_glass() && config_get_int("ui", "whole_skin", 1) != 0; }
+
+static int glass_player = -1;
+static int glass_panel = -1;
+
+bool theme_glass_player_wanted(void) {
+	if (glass_player < 0) {
+		glass_player = config_get_bool("ui", "glass_player", true) ? 1 : 0;
+	}
+	return glass_player == 1;
+}
+
+bool theme_glass_panel_wanted(void) {
+	if (glass_panel < 0) {
+		glass_panel = config_get_bool("ui", "glass_panel", true) ? 1 : 0;
+	}
+	return glass_panel == 1;
+}
+
+bool theme_glass_player(void) { return theme_glass_dressed() && theme_glass_player_wanted(); }
+
+bool theme_glass_panel(void) { return theme_glass_dressed() && theme_glass_panel_wanted(); }
+
+void theme_set_glass_player(bool on) {
+	if (theme_glass_player_wanted() == on) {
+		return;
+	}
+	glass_player = on ? 1 : 0;
+	config_set_bool("ui", "glass_player", on);
+	config_save();
+	theme_look_changed();
+}
+
+void theme_set_glass_panel(bool on) {
+	if (theme_glass_panel_wanted() == on) {
+		return;
+	}
+	glass_panel = on ? 1 : 0;
+	config_set_bool("ui", "glass_panel", on);
+	config_save();
+	theme_look_changed();
+}
+
 // The Nothing skin's player: one choice of three ([ui] nothing_player),
 // offered while the Nothing skin (or Nothing Light) is worn whole. 0 is the
 // usual Now Playing in the skin's colours, 1 the record under the sleeve, 2
