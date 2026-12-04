@@ -1390,8 +1390,10 @@ static bool key_lock_gesture_armed(void) { return key_lock_when_off && !power_sc
 static bool keys_locked(void) { return key_lock_when_off && key_lock_engaged && !power_screen_is_on(); }
 
 // ---------------------------------------------------------------------------
-// Key combinations: volume up + power (screenshot), volume down + power (key
-// lock, see above)
+// Key combinations: volume up + power or previous + next (screenshot), volume
+// down + power (key lock, see above). Previous + next is there for the players
+// whose volume is a wheel: a turn cannot be held, so the first one needs power
+// held through a turn of it.
 //
 // The state lives out here under a lock because the keys can arrive on
 // different input nodes, and each node has its own thread: the one seeing the
@@ -1406,9 +1408,14 @@ static pthread_mutex_t combo_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool combo_up_held;
 static bool combo_down_held;
 static bool combo_power_held;
+static bool combo_next_held;
+static bool combo_prev_held;
 static bool combo_fired;
 
-static bool combo_key(int code) { return code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN || code == KEY_POWER; }
+static bool combo_key(int code) {
+	return code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN || code == KEY_POWER || code == KEY_NEXTSONG ||
+		   code == KEY_PREVIOUSSONG;
+}
 
 static bool combo_active(void) {
 	pthread_mutex_lock(&combo_lock);
@@ -1436,8 +1443,16 @@ static bool combo_press(int code) {
 		combo_up_held = true;
 	} else if (code == KEY_VOLUMEDOWN) {
 		combo_down_held = true;
+	} else if (code == KEY_NEXTSONG) {
+		combo_next_held = true;
+	} else if (code == KEY_PREVIOUSSONG) {
+		combo_prev_held = true;
 	} else {
 		combo_power_held = true;
+	}
+	if (combo_next_held && combo_prev_held && !combo_fired && screenshot) {
+		combo_fired = true;
+		fire_screenshot = true;
 	}
 	if (combo_power_held && !combo_fired) {
 		if (combo_up_held && screenshot) {
@@ -1452,7 +1467,7 @@ static bool combo_press(int code) {
 	pthread_mutex_unlock(&combo_lock);
 
 	if (fire_screenshot) {
-		printf("input: volume up + power -> screenshot\n");
+		printf("input: %s -> screenshot\n", combo_power_held ? "volume up + power" : "previous + next");
 		screenshot_request();
 	}
 	if (fire_lock) {
@@ -1473,13 +1488,17 @@ static bool combo_release(int code) {
 		combo_up_held = false;
 	} else if (code == KEY_VOLUMEDOWN) {
 		combo_down_held = false;
+	} else if (code == KEY_NEXTSONG) {
+		combo_next_held = false;
+	} else if (code == KEY_PREVIOUSSONG) {
+		combo_prev_held = false;
 	} else {
 		combo_power_held = false;
 	}
 	bool consumed = combo_fired;
 	// Rearm only with all of them back up: releasing one and pressing it again
 	// must not fire the combination by itself.
-	if (!combo_up_held && !combo_down_held && !combo_power_held) {
+	if (!combo_up_held && !combo_down_held && !combo_power_held && !combo_next_held && !combo_prev_held) {
 		combo_fired = false;
 	}
 	pthread_mutex_unlock(&combo_lock);
@@ -1494,7 +1513,7 @@ static bool combo_release(int code) {
 // clicks -- and remapping it along with the side buttons would change two
 // things while meaning to change one (see keymap.h).
 //
-// On the R3 Pro II the two media keys arrive SWAPPED: the kernel reports
+// On the R3 Pro II and the AP80 Pro Max the two media keys arrive SWAPPED: the kernel reports
 // NEXTSONG for the UPPER one and PREVIOUSSONG for the lower. The stock firmware
 // compensates the same way, and there are years of muscle memory built on it.
 // The R1 has no previous key: its one skip key, under play, is a GPIO key that
@@ -2203,9 +2222,16 @@ static void *input_thread_func(void *arg) {
 
 			// A scrub still open from a button whose release never arrived --
 			// another key went down first and took `held` with it -- is closed
-			// here rather than left to freeze the position for good.
+			// here rather than left to freeze the position for good. When this
+			// press completes a combination the first key was part of it, not a
+			// seek, so its scrub is dropped instead of landing.
 			if (seeked) {
-				device_state_scrub_commit();
+				if (combo) {
+					device_state_scrub_cancel();
+				} else {
+					device_state_scrub_commit();
+				}
+				seeked = false;
 			}
 
 			// A first click waiting: this press is its second click, or it
