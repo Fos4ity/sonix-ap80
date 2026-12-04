@@ -496,8 +496,8 @@ static const char *pick_sd_device(const storage_config_t *storage_cfg) {
 }
 
 // Picks the directory to mount on: one that is already a mount point wins,
-// otherwise the first name that exists, otherwise the configured one (created
-// if need be).
+// otherwise the one the card was on before, otherwise the first name that
+// exists, otherwise the configured one (created if need be).
 static const char *pick_sd_root(const storage_config_t *storage_cfg) {
 	size_t count = sizeof(SD_ROOT_CANDIDATES) / sizeof(SD_ROOT_CANDIDATES[0]);
 
@@ -509,6 +509,17 @@ static const char *pick_sd_root(const storage_config_t *storage_cfg) {
 		if (is_mounted(SD_ROOT_CANDIDATES[i])) {
 			return SD_ROOT_CANDIDATES[i];
 		}
+	}
+
+	// A card that is put back while the player runs goes back where it was.
+	// The library, the queue and every cache name their files by that path;
+	// where the candidates are separate directories and not symlinks to one
+	// (/mnt/sd_0 beside /data/mnt/sd_0), the first name that merely exists is
+	// another path for every file, and the whole card is indexed a second time.
+	static char previous_root[PATH_MAX];
+	if (sd_root[0]) {
+		snprintf(previous_root, sizeof(previous_root), "%s", sd_root);
+		return previous_root;
 	}
 
 	if (storage_cfg->mount_point && access(storage_cfg->mount_point, F_OK) == 0) {
