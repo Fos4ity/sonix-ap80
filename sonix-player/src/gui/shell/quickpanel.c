@@ -2595,6 +2595,20 @@ static void pod_refresh_controls(void) {
 		case QP_BTN_SLEEP_PODCAST:
 			on = sleep_timer_armed(SLEEPTIMER_PODCAST);
 			break;
+		case QP_BTN_ROCKBOX:
+			on = rbdsp_enabled();
+			disabled = pure;
+			break;
+		case QP_BTN_BIT_PERFECT:
+			on = pure;
+			break;
+		case QP_BTN_ENERGY_SAVER:
+			on = power_energy_saver();
+			break;
+		case QP_BTN_TUBE:
+			on = tubesim_get_mode() != TUBESIM_OFF;
+			disabled = pure;
+			break;
 		default:
 			break;
 		}
@@ -2936,6 +2950,20 @@ static void pod_create_all_buttons(lv_obj_t *home, int size) {
 
 	lv_obj_add_event_cb(pod_btns[QP_BTN_GAPLESS], gapless_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(pod_btns[QP_BTN_GAPLESS], gapless_page_cb, LV_EVENT_LONG_PRESSED, NULL);
+
+	lv_obj_add_event_cb(pod_btns[QP_BTN_ROCKBOX], rockbox_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(pod_btns[QP_BTN_ROCKBOX], open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_rockbox_screen());
+
+	lv_obj_add_event_cb(pod_btns[QP_BTN_BIT_PERFECT], bit_perfect_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(pod_btns[QP_BTN_BIT_PERFECT], open_page_cb, LV_EVENT_LONG_PRESSED, musicsettings_screen);
+
+	lv_obj_add_event_cb(pod_btns[QP_BTN_ENERGY_SAVER], energy_saver_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(pod_btns[QP_BTN_ENERGY_SAVER], open_page_cb, LV_EVENT_LONG_PRESSED, powersettings_screen);
+
+	if (TUBESIM_AVAILABLE) {
+		lv_obj_add_event_cb(pod_btns[QP_BTN_TUBE], tube_clicked_cb, LV_EVENT_CLICKED, NULL);
+		lv_obj_add_event_cb(pod_btns[QP_BTN_TUBE], open_page_cb, LV_EVENT_LONG_PRESSED, tubepage_screen());
+	}
 }
 
 static void pod_build(gui_config_t *cfg) {
@@ -2953,8 +2981,12 @@ static void pod_build(gui_config_t *cfg) {
 	int conn_pad = compact ? 14 : 16;
 	int conn_gap = 12;
 	pod_conn_btn_sz = (row1_h - 2 * conn_pad - conn_gap) / 2;
-	if (pod_conn_btn_sz > (half_w - 2 * conn_pad - conn_gap) / 2) {
-		pod_conn_btn_sz = (half_w - 2 * conn_pad - conn_gap) / 2;
+	// The card's border takes a pixel on each side of the row: without the
+	// allowance two buttons and their gap are exactly as wide as the card on a
+	// 360 px panel, the second one wraps, and four rows pile up on each other.
+	int conn_fit = (half_w - 2 * conn_pad - conn_gap - 4) / 2;
+	if (pod_conn_btn_sz > conn_fit) {
+		pod_conn_btn_sz = conn_fit;
 	}
 
 	int left_gap = compact ? 12 : 16;

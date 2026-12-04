@@ -3769,7 +3769,9 @@ static void update_layout(const device_state_t *state) {
 	bool alt = false;
 	bool compact = layout_choice == PLAYER_LAYOUT_COMPACT;
 	bool carousel = layout_choice == PLAYER_LAYOUT_CAROUSEL;
-	bool pod = layout_choice == PLAYER_LAYOUT_POD;
+	// A skin that brings a Now Playing page of its own (the text look, the
+	// turntable) covers this one; the glass card stays out from under it.
+	bool pod = layout_choice == PLAYER_LAYOUT_POD && !tnp_on() && !ntp_page_on();
 	bool full_backdrop = studio || pod;
 	podplayer_set_active(pod);
 	back_btn_hidden_in_player(podplayer_is_active());
@@ -4044,7 +4046,7 @@ static void reload_cover(const char *filepath) {
 	lv_obj_invalidate(player_menu);
 
 	if (filepath && filepath[0]) {
-		backdrop_is_studio = layout_studio_now || (layout_choice == PLAYER_LAYOUT_POD);
+		backdrop_is_studio = layout_studio_now || podplayer_is_active();
 		cover_set_backdrop_upright(backdrop_is_studio);
 
 		// The sleeve is asked for at the size the arrangement in force will
@@ -7297,7 +7299,7 @@ void player_init(gui_config_t *cfg) {
 	apply_layout();
 	apply_player_visual_style();
 	podplayer_init(player_screen, cfg);
-	podplayer_set_active(layout_choice == PLAYER_LAYOUT_POD);
+	podplayer_set_active(layout_choice == PLAYER_LAYOUT_POD && !tnp_on() && !ntp_page_on());
 	back_btn_hidden_in_player(podplayer_is_active());
 	if (panel_edge_obj && podplayer_is_active()) {
 		lv_obj_move_foreground(panel_edge_obj);
