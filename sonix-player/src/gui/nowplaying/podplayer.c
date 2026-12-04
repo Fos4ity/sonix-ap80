@@ -600,7 +600,7 @@ static void refresh(bool force) {
 	const char *new_title = "";
 	const char *new_artist = "";
 	if (state.live) {
-		new_title = state.metadata.title[0] ? state.metadata.title : tr("radio_title");
+		new_title = state.metadata.title[0] ? state.metadata.title : tr("radio");
 		new_artist = state.metadata.artist;
 	} else if (state.current_file[0]) {
 		const char *slash = strrchr(state.current_file, '/');
