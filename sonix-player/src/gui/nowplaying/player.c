@@ -4010,6 +4010,7 @@ static void reload_cover(const char *filepath) {
 		cover_release_cb();
 	}
 	podplayer_release_backdrop();
+	quickpanel_release_backdrop();
 
 	// Detach the old pixels before freeing them, so nothing can draw from a
 	// buffer that's already gone. The placeholder covers the gap while the

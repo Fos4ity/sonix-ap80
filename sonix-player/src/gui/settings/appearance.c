@@ -12,6 +12,7 @@
 #include "src/gui/settings/menustylepage.h"
 #include "src/gui/settings/playerstylepage.h"
 #include "src/gui/settings/wallpaperpage.h"
+#include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/iconpack.h"
 #include "src/gui/shell/motion.h"
@@ -36,6 +37,7 @@ static lv_obj_t *hue_val_label;
 static lv_obj_t *sat_slider;
 static lv_obj_t *sat_val_label;
 static lv_obj_t *text_size_pill[2]; // normal / large
+static lv_obj_t *cc_style_pill[2];  // classic / glass
 // The accent's hue spread over the backgrounds and cards. theme_set_dynamic_tint
 // repaints the interface itself, including this page.
 static bool appearance_czech(void) {
@@ -720,6 +722,24 @@ static lv_obj_t *add_note(lv_obj_t *container, const char *text) {
 	return note;
 }
 
+// Which control centre comes down: the classic sheet or the glass one.
+static void refresh_cc_style_pills(void) {
+	if (!cc_style_pill[0]) {
+		return;
+	}
+	bool pod = quickpanel_pod_style();
+	settingsrow_pill_active(cc_style_pill[0], !pod);
+	settingsrow_pill_active(cc_style_pill[1], pod);
+}
+
+static void cc_style_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	quickpanel_set_pod_style((intptr_t)lv_event_get_user_data(e) != 0);
+	refresh_cc_style_pills();
+}
+
 // Four groups, each under its heading, in the order one sets a look up: the
 // theme and its colours, the letters and pictures, how the player and the menus
 // are built, and last the wallpaper and what shows while the player starts.
@@ -819,6 +839,11 @@ void appearance_init(gui_config_t *cfg) {
 	settingsrow_add(container, "Menu & bar style", NULL, switch_screen_cb, menustylepage_screen);
 	add_note(container, cz ? "Karty, stavový řádek, poloha hodin, procenta baterie a zaoblené rohy."
 						   : "Cards, the status bar, clock position, battery percentage and rounded corners.");
+	lv_obj_t *cc_style_pills;
+	settingsrow_pills(container, "appearance_cc_style", &cc_style_pills);
+	cc_style_pill[0] = settingsrow_pill(cc_style_pills, "appearance_cc_classic", 0, cc_style_cb);
+	cc_style_pill[1] = settingsrow_pill(cc_style_pills, "appearance_cc_pod", 1, cc_style_cb);
+	refresh_cc_style_pills();
 	settingsrow_toggle(container, cz ? "Plynul\xC3\xA9 animace" : "Smooth animations", &motion_toggle,
 					   motion_toggle_cb);
 	if (motion_enabled()) {
@@ -850,4 +875,5 @@ void appearance_init(gui_config_t *cfg) {
 	theme_register_refresh(refresh_theme_widgets);
 	theme_register_refresh(refresh_text_size_pills);
 	theme_register_refresh(refresh_accent_buttons);
+	theme_register_refresh(refresh_cc_style_pills);
 }
