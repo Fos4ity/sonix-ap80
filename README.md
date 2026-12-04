@@ -351,6 +351,12 @@ New in 2.0.5:
 - **Glass player with any skin.** *Settings > Music > Player style* has a
   fourth layout, Glass, that works with every theme.
 
+New in 2.0.6:
+
+- **Fix**: on the glass player and the glass control centre, a radio station
+  that sends no track title showed the text "radio_title". It now reads
+  "Radio", in your language.
+
 ## How it works
 
 ```
