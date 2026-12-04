@@ -5030,6 +5030,12 @@ static void update_abs_sync(const device_state_t *state) {
 		return;
 	}
 	audiobookshelf_sync_status_t status = audiobookshelf_sync_status(state->current_file);
+	// A book that is not linked to a server has nothing to report, and the
+	// label would only sit over the artwork for the whole book.
+	if (status == ABS_SYNC_LOCAL) {
+		lv_obj_set_hidden(abs_sync_label, true);
+		return;
+	}
 	static const char *keys[] = {
 		"abs_sync_checking", "abs_sync_local", "abs_sync_setup", "abs_sync_linked",
 		"abs_sync_pending", "abs_sync_offline", "abs_sync_sending", "abs_sync_synced",
