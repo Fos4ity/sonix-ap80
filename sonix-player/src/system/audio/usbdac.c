@@ -400,6 +400,101 @@ static void gadget_teardown(void) {
 	rmdir(UAC_FUNC);
 }
 
+
+// ---------------------------------------------------------------------------
+// Memory for the driver
+// ---------------------------------------------------------------------------
+
+// When the host starts a stream it selects the streaming interface, and the
+// driver allocates its transfer buffers right then, in one physically
+// contiguous piece of 128 pages (order 7, 512 KB). On a 64 MB player that has
+// been running for a while the free memory is there but broken into small
+// pieces, the allocation fails, the stream never starts, and the computer
+// shows a working sound card that plays nothing. The kernel logs it as
+// "page allocation failure: order:7" from afunc_set_alt.
+//
+// So the player keeps such a piece ready while it waits for the host: it
+// drops the page cache (clean file copies, nothing is lost), asks the kernel to
+// compact what is left where the kernel can, and keeps a larger free reserve
+// for as long as DAC mode is on.
+#define DRIVER_BLOCK_ORDER 7
+#define DAC_MIN_FREE_KB 4096
+#define MEMORY_CHECK_MS 2000
+
+static char saved_min_free_kb[32];
+
+// Free blocks of at least 2^order pages, over every zone, from /proc/buddyinfo.
+// -1 when the file cannot be read.
+static int free_blocks_at_least(int order) {
+	FILE *f = fopen("/proc/buddyinfo", "r");
+	if (!f) {
+		return -1;
+	}
+	int total = 0;
+	char line[256];
+	while (fgets(line, sizeof(line), f)) {
+		char *p = strstr(line, "zone");
+		if (!p) {
+			continue;
+		}
+		p += 4;
+		while (*p == ' ') {
+			p++;
+		}
+		while (*p && *p != ' ') { // the zone name
+			p++;
+		}
+		for (int o = 0; *p; o++) {
+			char *end;
+			long n = strtol(p, &end, 10);
+			if (end == p) {
+				break;
+			}
+			if (o >= order) {
+				total += (int)n;
+			}
+			p = end;
+		}
+	}
+	fclose(f);
+	return total;
+}
+
+static void make_room_for_driver(const char *when) {
+	int before = free_blocks_at_least(DRIVER_BLOCK_ORDER);
+	if (before > 1) {
+		return; // enough already; the cache is worth keeping
+	}
+	sync();
+	write_file("/proc/sys/vm/drop_caches", "3");
+	write_file("/proc/sys/vm/compact_memory", "1");
+	int after = free_blocks_at_least(DRIVER_BLOCK_ORDER);
+	printf("usbdac: memory for the stream buffer (%s): %d -> %d free block(s) of %d KB or more\n", when, before,
+		   after, 4 << DRIVER_BLOCK_ORDER);
+}
+
+static void raise_free_reserve(void) {
+	char value[32];
+	if (!read_first_line("/proc/sys/vm/min_free_kbytes", value, sizeof(value))) {
+		return;
+	}
+	if (atoi(value) >= DAC_MIN_FREE_KB) {
+		return;
+	}
+	snprintf(saved_min_free_kb, sizeof(saved_min_free_kb), "%s", value);
+	char want[32];
+	snprintf(want, sizeof(want), "%d", DAC_MIN_FREE_KB);
+	write_noted("/proc/sys/vm/min_free_kbytes", want);
+	printf("usbdac: free memory reserve %s -> %s KB while in DAC mode\n", value, want);
+}
+
+static void restore_free_reserve(void) {
+	if (saved_min_free_kb[0]) {
+		write_file("/proc/sys/vm/min_free_kbytes", saved_min_free_kb);
+		saved_min_free_kb[0] = '\0';
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Charging
 // ---------------------------------------------------------------------------
@@ -466,6 +561,7 @@ static void *audio_main(void *arg) {
 	struct uac_format current = {0};
 
 	int idle_us = 0;
+	int since_memory_check_ms = 0;
 
 	while (running) {
 		int host_state = 0;
@@ -497,6 +593,13 @@ static void *audio_main(void *arg) {
 				printf("usbdac: host stopped; DAC released\n");
 			}
 			idle_us = 0;
+			// Waiting for the host: keep a block ready for the moment it
+			// starts a stream.
+			since_memory_check_ms += IDLE_POLL_US / 1000;
+			if (since_memory_check_ms >= MEMORY_CHECK_MS) {
+				since_memory_check_ms = 0;
+				make_room_for_driver("waiting");
+			}
 			usleep(IDLE_POLL_US);
 			continue;
 		}
@@ -612,7 +715,11 @@ static void *start_main(void *arg) {
 	// land straight on top of this one.
 	usb_set_dac_mode(true);
 
+	raise_free_reserve();
+	make_room_for_driver("start");
+
 	if (!gadget_build()) {
+		restore_free_reserve();
 		usb_set_dac_mode(false);
 		goto failed;
 	}
@@ -624,6 +731,7 @@ static void *start_main(void *arg) {
 		set_error(tr("usbdac_device_missing"));
 		running = false;
 		gadget_teardown();
+		restore_free_reserve();
 		usb_set_dac_mode(false);
 		goto failed;
 	}
@@ -633,6 +741,7 @@ static void *start_main(void *arg) {
 		set_error(tr("usbdac_open_failed"), UAC_NODE, strerror(errno));
 		running = false;
 		gadget_teardown();
+		restore_free_reserve();
 		usb_set_dac_mode(false);
 		goto failed;
 	}
@@ -643,6 +752,7 @@ static void *start_main(void *arg) {
 		close(node_fd);
 		node_fd = -1;
 		gadget_teardown();
+		restore_free_reserve();
 		usb_set_dac_mode(false);
 		goto failed;
 	}
@@ -720,6 +830,7 @@ void usbdac_stop(void) {
 	system_suppress_charging(false);
 
 	gadget_teardown();
+	restore_free_reserve();
 
 	// Give the controller back. usb.c rebuilds and rebinds the mass-storage
 	// gadget itself, so the computer sees the card again instead of nothing.
