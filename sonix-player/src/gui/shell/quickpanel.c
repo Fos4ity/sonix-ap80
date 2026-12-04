@@ -741,6 +741,9 @@ static void panel_prepare(void) {
 	// one) it was created with.
 	theme_apply_slider_knob(brightness_slider);
 
+	// The Glass skin brings its own control centre; any other look the classic
+	// sheet. Asked each time the sheet comes down, so it follows the skin.
+	pod_style = theme_glass_panel();
 	pod_apply_style();
 	if (pod_style && pod_root) {
 		pod_refresh_media();
@@ -3213,24 +3216,6 @@ static void pod_build(gui_config_t *cfg) {
 	pod_create_all_buttons(pod_left_grid, pod_left_btn_sz);
 }
 
-bool quickpanel_pod_style(void) {
-	if (!panel) {
-		return config_get_int("quickpanel", "pod_style", 0) != 0;
-	}
-	return pod_style;
-}
-
-void quickpanel_set_pod_style(bool on) {
-	pod_style = on;
-	config_set_int("quickpanel", "pod_style", on ? 1 : 0);
-	config_save();
-	pod_apply_style();
-	if (panel_open && pod_style) {
-		pod_refresh_media();
-		pod_refresh_controls();
-		pod_refresh_sliders();
-	}
-}
 
 void quickpanel_release_backdrop(void) {
 	pod_shown_backdrop = NULL;
@@ -3793,7 +3778,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	// Pod Control Centre layer, kept ready for instant switching.
 	panel_pad_h = cfg->padding;
 	panel_pad_top = PANEL_PAD_TOP(cfg);
-	pod_style = config_get_int("quickpanel", "pod_style", 0) != 0;
+	pod_style = theme_glass_panel();
 	pod_build(cfg);
 	pod_apply_order();
 	lv_obj_move_foreground(close_btn);

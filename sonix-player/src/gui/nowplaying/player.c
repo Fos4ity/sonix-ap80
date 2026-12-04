@@ -157,6 +157,11 @@ static lv_obj_t *ntp_lyrics_anchor(void);
 static void ntp_lyrics_changed(void);
 static void ntp_words_wanted(void);
 static bool ntp_page_on(void);
+
+// The glass card is up when it is the layout picked on the Player style page,
+// or when the Glass skin is worn with its glass player on. A skin that brings a
+// Now Playing page of its own (the text look, the turntable) covers it.
+static bool glass_page_wanted(void);
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
 static double progress_anchor_secs;
@@ -3759,6 +3764,10 @@ static void apply_layout(void) {
 // on the way in, or the ordinary progress bar is left behind on top of the
 // waveform: the bar's parent, size and transparency are decided here and
 // nowhere else.
+static bool glass_page_wanted(void) {
+	return (layout_choice == PLAYER_LAYOUT_POD || theme_glass_player()) && !tnp_on() && !ntp_page_on();
+}
+
 static void update_layout(const device_state_t *state) {
 	// Studio only wants a picture and a name, and takes whatever is playing:
 	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
@@ -3769,9 +3778,7 @@ static void update_layout(const device_state_t *state) {
 	bool alt = false;
 	bool compact = layout_choice == PLAYER_LAYOUT_COMPACT;
 	bool carousel = layout_choice == PLAYER_LAYOUT_CAROUSEL;
-	// A skin that brings a Now Playing page of its own (the text look, the
-	// turntable) covers this one; the glass card stays out from under it.
-	bool pod = layout_choice == PLAYER_LAYOUT_POD && !tnp_on() && !ntp_page_on();
+	bool pod = glass_page_wanted();
 	bool full_backdrop = studio || pod;
 	podplayer_set_active(pod);
 	back_btn_hidden_in_player(podplayer_is_active());
@@ -4373,6 +4380,13 @@ static void player_refresh_theme(void) {
 	}
 	tnp_ensure(); // the text look's own page, put up or taken down with the look
 	ntp_ensure(); // likewise the Nothing skin's turntable
+
+	// And the Glass skin's card, which update_layout() puts up or takes down.
+	if (podplayer_is_active() != glass_page_wanted()) {
+		device_state_t now;
+		device_state_get(&now);
+		update_layout(&now);
+	}
 }
 
 static void update_qobuz_badge(void);
@@ -7299,7 +7313,7 @@ void player_init(gui_config_t *cfg) {
 	apply_layout();
 	apply_player_visual_style();
 	podplayer_init(player_screen, cfg);
-	podplayer_set_active(layout_choice == PLAYER_LAYOUT_POD && !tnp_on() && !ntp_page_on());
+	podplayer_set_active(glass_page_wanted());
 	back_btn_hidden_in_player(podplayer_is_active());
 	if (panel_edge_obj && podplayer_is_active()) {
 		lv_obj_move_foreground(panel_edge_obj);
