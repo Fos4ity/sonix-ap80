@@ -47,6 +47,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
+- **Check for new music** - pull down on the Music page, or use Settings > Music > Scan options, to run the same check right away. It asks first, adds the new tracks and takes out the deleted ones without scanning again, and says how many changed. The pull can be switched off on the same settings page.
 - **Alternative album view** - the album opens with its big cover on top, with title, artist, genre and year, and the tracks underneath.
 - **Album grid** - Albums, Artists, Album artists and Playlists, and the albums of an artist, a genre or a year, as a grid of covers, two, three or four to a line. An artist shows the cover of one of their albums, a playlist the cover of its first track.
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
