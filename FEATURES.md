@@ -52,7 +52,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Album grid** - Albums, Artists, Album artists and Playlists, and the albums of an artist, a genre or a year, as a grid of covers, two, three or four to a line. An artist shows the cover of one of their albums, a playlist the cover of its first track.
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.
-- **Quality badge** under the title: lossy, CD, Hi-Res or DSD.
+- **Audio quality** under the title, off by default: any of the quality icon, the format in the colour the LED lights for its sample rate, and details: bit depth and sample rate for a lossless file (24/96), the bitrate for a lossy one (320 kbps). Music > Library > Audio quality.
 - **Go to current track** - the lists open on what is playing.
 - **Favourites** and **Most played** - the player counts how many times you listen to every track.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
