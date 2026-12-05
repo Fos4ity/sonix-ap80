@@ -125,6 +125,9 @@ const char *theme_skin_name(int index);
 // none), for a picker's preview. NULL when there is no such skin.
 const theme_palette_t *theme_skin_palette(int index);
 int theme_get_skin(void);
+// Whether the skin in use brings an accent of its own, which then wins over
+// the one chosen on Appearance.
+bool theme_skin_owns_accent(void);
 void theme_set_skin(int index);
 // Menu wallpaper support (480x800 for HiBy R1, rendered at configurable opacity,
 // scale, and X/Y pan offset).

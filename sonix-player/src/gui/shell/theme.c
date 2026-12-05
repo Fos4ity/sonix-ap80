@@ -535,6 +535,10 @@ const char *theme_skin_name(int index) {
 
 int theme_get_skin(void) { return skin_index; }
 
+bool theme_skin_owns_accent(void) {
+	return skin_index >= 0 && skin_index < skin_count && skins[skin_index].has_accent;
+}
+
 const theme_palette_t *theme_skin_palette(int index) {
 	static theme_palette_t preview;
 	if (index < 0 || index >= skin_count) {
