@@ -5668,6 +5668,12 @@ const lyrics_t *player_current_lyrics(void) {
 
 void player_lyrics_search(void) { lyrics_search_start(); }
 
+bool player_playing_local_file(void) {
+	device_state_t state;
+	device_state_get(&state);
+	return playing_local_file(&state);
+}
+
 bool player_cover_tone(uint32_t *tone) {
 	if (!current_cover.pixels) {
 		return false;

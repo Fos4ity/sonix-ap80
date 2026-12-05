@@ -407,6 +407,7 @@ typedef enum {
 	SCAN_FULL,
 	SCAN_UPDATE,
 	SCAN_REORGANIZE,
+	SCAN_RETAG,
 } scan_mode_t;
 static volatile scan_mode_t scan_mode;
 
@@ -6760,6 +6761,85 @@ static void update_run(void) {
 }
 
 // ---------------------------------------------------------------------------
+// Reading chosen files again
+//
+// After their tag corrections changed (tagfix.h): the files are read again as
+// Detect changes reads a changed one, so their rows, names and album keys are
+// filed under the corrected tags.
+// ---------------------------------------------------------------------------
+
+static namelist_t retag_files;
+static bool scan_launch(const char *root, scan_mode_t mode);
+
+static void retag_run(void) {
+	uint32_t started_ms = now_ms();
+	pthread_mutex_lock(&db_lock);
+	bool ready = prepare_statements();
+	if (!ready) {
+		fprintf(stderr, "library: cannot read the files again, the database is not answering\n");
+		scan_db_failed = true;
+	}
+	scan_id_base = count_rows("SELECT MAX(id) FROM MEDIA_TABLE");
+	ready = ready && exec("BEGIN");
+	pthread_mutex_unlock(&db_lock);
+
+	int replaced = 0;
+	if (ready) {
+		replaced = update_index(&retag_files, true);
+		pthread_mutex_lock(&db_lock);
+		exec(scan_db_failed ? "ROLLBACK" : "COMMIT");
+		pthread_mutex_unlock(&db_lock);
+	}
+
+	if (ready && rules.join_albums && !scan_db_failed) {
+		char sql[160];
+		snprintf(sql, sizeof(sql), "SELECT DISTINCT album FROM MEDIA_TABLE WHERE id > %d AND album <> ''", scan_id_base);
+		int count = 0;
+		char **albums = album_names(sql, &count);
+		album_join(albums, count);
+		names_free(albums, count);
+	}
+
+	pthread_mutex_lock(&db_lock);
+	finalize_statements();
+	scan_id_base = 0;
+	if (ready) {
+		if (cue_claimed_rows) {
+			prune_links();
+		}
+		prune_names();
+		links_check();
+		bump_generation(GEN_MEDIA);
+	}
+	cue_claimed_rows = false;
+	if (db) {
+		sqlite3_db_release_memory(db);
+	}
+	pthread_mutex_unlock(&db_lock);
+	namelist_free(&retag_files);
+	printf("library: %d file(s) read again in %u ms%s\n", replaced, now_ms() - started_ms,
+		   scan_db_failed ? " (database error)" : "");
+}
+
+bool library_retag_files(const char *const *paths, int count) {
+	if (!db || scan_running || count <= 0) {
+		return false;
+	}
+	namelist_free(&retag_files);
+	namelist_init(&retag_files);
+	for (int i = 0; i < count; i++) {
+		if (paths[i] && paths[i][0] && !namelist_push(&retag_files, paths[i], count)) {
+			break;
+		}
+	}
+	if (!scan_launch(NULL, SCAN_RETAG)) {
+		namelist_free(&retag_files);
+		return false;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
 // Filing the index again
 //
 // Splitting artists and genres and joining albums are decided from what
@@ -6947,6 +7027,9 @@ static void *scan_thread_func(void *arg) {
 		break;
 	case SCAN_REORGANIZE:
 		break;
+	case SCAN_RETAG:
+		retag_run();
+		break;
 	}
 
 	set_scan_folder("");
@@ -6991,7 +7074,7 @@ static void *scan_thread_func(void *arg) {
 }
 
 static bool scan_launch(const char *root, scan_mode_t mode) {
-	if (!db || scan_running || ((!root || !root[0]) && mode != SCAN_REORGANIZE)) {
+	if (!db || scan_running || ((!root || !root[0]) && mode != SCAN_REORGANIZE && mode != SCAN_RETAG)) {
 		return false;
 	}
 
@@ -7007,7 +7090,7 @@ static bool scan_launch(const char *root, scan_mode_t mode) {
 	scan_stop_asked = false;
 	scan_db_failed = false;
 	scan_running = true;
-	set_scan_folder(mode == SCAN_REORGANIZE ? "" : root);
+	set_scan_folder(mode == SCAN_REORGANIZE || mode == SCAN_RETAG ? "" : root);
 
 	// Off by default: a line per file is a write to the card per file, which
 	// slows the scan and wears the card. It is turned on to catch a death that
