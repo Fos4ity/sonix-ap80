@@ -21,6 +21,7 @@
 #include "src/system/core/config.h"
 #include "src/system/db/sqlite3.h"
 #include "src/system/library/cue.h"
+#include "src/system/library/discname.h"
 #include "src/system/decode/mp4.h"
 #include "src/system/decode/apedec.h"
 #include "src/system/decode/decode.h"
@@ -858,10 +859,49 @@ static void foldcase_sql(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
 	sqlite3_result_text(ctx, folded, -1, SQLITE_TRANSIENT);
 }
 
+// A multi-disc record as the library files it: `album` loses a trailing disc
+// part ("(CD1)", "[Disc 2]", " - CD 3"), and `disc` -- 1 or less when the file
+// has no disc tag beyond the first -- takes the number that part or the disc
+// subfolder the file sits in (CD01, "Disc 2") names.
+static void disc_file(char *album, size_t size, int *disc, const char *path) {
+	char stripped[256];
+	int named = discname_strip(album, stripped, sizeof(stripped));
+	if (named > 0) {
+		snprintf(album, size, "%s", stripped);
+	}
+	if (*disc <= 1) {
+		int from_folder = named > 0 ? 0 : discname_path(path, NULL);
+		if (named > 1 || from_folder > 1 || (*disc == 0 && (named || from_folder))) {
+			*disc = named ? named : from_folder;
+		}
+	}
+}
+
+// discless(album): the album name without its disc part.
+static void discless_sql(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
+	const char *album = argc > 0 ? (const char *)sqlite3_value_text(argv[0]) : NULL;
+	char out[256];
+	discname_strip(album ? album : "", out, sizeof(out));
+	sqlite3_result_text(ctx, out, -1, SQLITE_TRANSIENT);
+}
+
+// discfiled(album, path, disc): the disc a row is filed on, as disc_file() works
+// it out.
+static void discfiled_sql(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
+	const char *album = argc > 0 ? (const char *)sqlite3_value_text(argv[0]) : NULL;
+	const char *path = argc > 1 ? (const char *)sqlite3_value_text(argv[1]) : NULL;
+	int disc = argc > 2 && sqlite3_value_type(argv[2]) != SQLITE_NULL ? sqlite3_value_int(argv[2]) : 1;
+	char name[256];
+	snprintf(name, sizeof(name), "%s", album ? album : "");
+	disc_file(name, sizeof(name), &disc, path ? path : "");
+	sqlite3_result_int(ctx, disc);
+}
+
 // Whose an album is, as a short key: what tells apart two records with the same
 // name. The album artist, or the artist on a file that has none -- the scan
 // keeps whichever it found in MEDIA_TABLE.album_artist -- and the folder on a
-// file that has neither.
+// file that has neither. A file in a disc subfolder (CD01, "Disc 2") counts as
+// in the record's folder above it, so the discs of one record meet.
 //
 // A hash and not the name itself, so that a value naming an album is its name
 // plus ten characters and still fits where a name alone did. The name is folded
@@ -886,11 +926,9 @@ static void album_key(const char *album_artist, const char *path, char *out, siz
 		return;
 	}
 	char folder[512];
-	snprintf(folder, sizeof(folder), "%s", path ? path : "");
-	char *slash = strrchr(folder, '/');
-	if (slash) {
-		*slash = '\0';
-	}
+	size_t record_len = 0;
+	discname_path(path, &record_len);
+	snprintf(folder, sizeof(folder), "%.*s", (int)record_len, path ? path : "");
 	for (char *c = folder; *c; c++) {
 		*c = (char)tolower((unsigned char)*c);
 	}
@@ -1370,6 +1408,8 @@ static bool db_open_file(const char *db_path) {
 
 	// And whose an album is, for telling apart two records with one name.
 	sqlite3_create_function(db, "albumkey", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, albumkey_sql, NULL, NULL);
+	sqlite3_create_function(db, "discless", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, discless_sql, NULL, NULL);
+	sqlite3_create_function(db, "discfiled", 3, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, discfiled_sql, NULL, NULL);
 
 	// Where SQLite spills a sort it cannot hold in memory.
 	//
@@ -2160,7 +2200,18 @@ bool library_album_same(const char *a, const char *b) {
 	}
 	size_t la = strcspn(a, "\x1f");
 	size_t lb = strcspn(b, "\x1f");
-	return la == lb && strncasecmp(a, b, la) == 0;
+	if (la == lb && strncasecmp(a, b, la) == 0) {
+		return true;
+	}
+	// A name straight from a file's tags still carries its disc part ("(CD2)"),
+	// which the index files without.
+	char na[256], nb[256];
+	snprintf(na, sizeof(na), "%.*s", (int)la, a);
+	snprintf(nb, sizeof(nb), "%.*s", (int)lb, b);
+	char sa[256], sb[256];
+	discname_strip(na, sa, sizeof(sa));
+	discname_strip(nb, sb, sizeof(sb));
+	return strcasecmp(sa, sb) == 0;
 }
 
 bool library_fav_contains(const char *path) {
@@ -3900,7 +3951,9 @@ static void rules_signature(const scan_rules_t *r, char *out, size_t size) {
 	if (r->album_artist_separators) {
 		snprintf(album_artists, sizeof(album_artists), "/b%u", r->album_artist_separators);
 	}
-	snprintf(out, size, "a%u/g%u/j%d/x%08x%s", r->artist_separators, r->genre_separators, r->join_albums ? 1 : 0,
+	// "/d1": multi-disc records filed as one album (disc_merge_run()), so an
+	// index filed before that is filed again once.
+	snprintf(out, size, "a%u/g%u/j%d/x%08x%s/d1", r->artist_separators, r->genre_separators, r->join_albums ? 1 : 0,
 			 r->artist_separators ? (unsigned)hash : 0u, album_artists);
 }
 
@@ -4279,6 +4332,12 @@ static void insert_track(const char *path, const char *filename, const song_meta
 		return;
 	}
 
+	// Each disc of a multi-disc record filed under the record's name, on its
+	// disc (see discname.h).
+	song_metadata_t filed = *tags;
+	disc_file(&filed.album[0], sizeof(filed.album), &filed.disc_number, path);
+	tags = &filed;
+
 	// A file with no title tag is filed under its own name, minus the
 	// extension: an untitled track still has to be findable.
 	char title[256];
@@ -4418,10 +4477,11 @@ static int join_folder_cmp(const void *a, const void *b) {
 	return (x > y) - (x < y);
 }
 
-// The folder of `path` as album_key() hashes it: ASCII case dropped.
+// The folder of `path` as album_key() hashes it: ASCII case dropped, and a
+// disc subfolder taken as the record's folder above it.
 static uint32_t join_folder_hash(const char *path) {
-	const char *slash = strrchr(path, '/');
-	size_t len = slash ? (size_t)(slash - path) : strlen(path);
+	size_t len = 0;
+	discname_path(path, &len);
 	uint32_t hash = 2166136261u;
 	for (size_t i = 0; i < len; i++) {
 		hash = (hash ^ (unsigned char)tolower((unsigned char)path[i])) * 16777619u;
@@ -6751,6 +6811,51 @@ static void relink(const char *column, const char *link_table, sqlite3_stmt **lo
 	names_free(values, count);
 }
 
+// The rows of an index written before multi-disc records were filed as one
+// album, filed the way insert_track() files them now: the disc part off the
+// album name and onto the disc number. Then the album lists for the names that
+// came out of it; the ones nothing uses any more go with prune_names().
+// Returns how many rows changed.
+static int disc_merge_run(void) {
+	pthread_mutex_lock(&db_lock);
+	int changed = 0;
+	if (db && exec("BEGIN")) {
+		if (exec("UPDATE MEDIA_TABLE SET disc = discfiled(album, path, disc), album = discless(album)"
+				 " WHERE album <> '' AND (album <> discless(album) OR COALESCE(disc,1) <> discfiled(album, path, disc))")) {
+			changed = sqlite3_changes(db);
+		}
+		if (changed > 0) {
+			exec("DELETE FROM ALBUM_GROUP_TABLE");
+			exec("INSERT OR IGNORE INTO ALBUM_GROUP_TABLE(album, album_key, sortkey)"
+				 " SELECT album, album_key, sortkey(album) FROM MEDIA_TABLE WHERE album <> '' GROUP BY album, album_key");
+		}
+		if (!exec("COMMIT")) {
+			exec("ROLLBACK");
+			changed = 0;
+		}
+	}
+	pthread_mutex_unlock(&db_lock);
+
+	if (changed > 0) {
+		int count = 0;
+		char **albums = album_names("SELECT DISTINCT album FROM MEDIA_TABLE m WHERE album <> ''"
+									" AND NOT EXISTS (SELECT 1 FROM ALBUM_TABLE a WHERE a.album = m.album)",
+									&count);
+		pthread_mutex_lock(&db_lock);
+		if (db && exec("BEGIN")) {
+			for (int i = 0; i < count; i++) {
+				run_lookup(stmt_album, albums[i]);
+			}
+			if (!exec("COMMIT")) {
+				exec("ROLLBACK");
+			}
+		}
+		pthread_mutex_unlock(&db_lock);
+		names_free(albums, count);
+	}
+	return changed;
+}
+
 // Returns whether it went all the way through. One stopped halfway leaves the
 // lists partly rebuilt and the settings not recorded, so organized_as_set()
 // asks for it again.
@@ -6778,11 +6883,13 @@ static bool reorganize_run(void) {
 			   rules.exception_count);
 		relink("genre", "GENRE_LINK", &stmt_genre, rules.genre_separators, NULL, 0);
 
+		int discs = disc_merge_run();
 		int count = 0;
 		char **albums = album_names("SELECT DISTINCT album FROM MEDIA_TABLE WHERE album <> ''", &count);
 		int rekeyed = album_join(albums, count);
 		names_free(albums, count);
-		printf("library: filed again in %u ms, %d album key(s) changed\n", now_ms() - started_ms, rekeyed);
+		printf("library: filed again in %u ms, %d album key(s) changed, %d track(s) put on their disc\n",
+			   now_ms() - started_ms, rekeyed, discs);
 	}
 
 	bool done = ready && !scan_cancel;
