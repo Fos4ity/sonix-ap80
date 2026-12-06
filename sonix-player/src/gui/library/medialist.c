@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <unistd.h>
 
+#include "src/gui/nowplaying/tagsearch.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
@@ -265,6 +266,7 @@ typedef struct {
 	lv_obj_t *play_menu;   // and the card it opens, one per screen
 	lv_obj_t *play_menu_random_album; // ...whose "albums in random order" row comes and goes
 	lv_obj_t *sort_btn;	   // A-Z / Z-A
+	lv_obj_t *tags_btn;	   // tags online, inside one album
 	lv_obj_t *sort_icon;
 	lv_obj_t *album_btn;   // tracks screen only: group an artist's tracks by album
 	lv_obj_t *reorder_btn; // playlists only: put the list in hand-order mode
@@ -1581,13 +1583,14 @@ static void sel_clear(panel_t *p) {
 // The corner's usual buttons, in the order medialist_open() shows them, for
 // saving and bringing back around the mode.
 static lv_obj_t **corner_usual(panel_t *p, int *count) {
-	static lv_obj_t *buttons[5];
+	static lv_obj_t *buttons[6];
 	buttons[0] = p->album_btn;
 	buttons[1] = p->reorder_btn;
-	buttons[2] = p->play_btn;
-	buttons[3] = p->reverse_btn;
-	buttons[4] = p->sort_btn;
-	*count = 5;
+	buttons[2] = p->tags_btn;
+	buttons[3] = p->play_btn;
+	buttons[4] = p->reverse_btn;
+	buttons[5] = p->sort_btn;
+	*count = 6;
 	return buttons;
 }
 
@@ -3482,6 +3485,29 @@ static void artist_flip(panel_t *p) {
 
 static void album_order_clicked_cb(lv_event_t *e) { artist_flip(lv_event_get_user_data(e)); }
 
+// The album's tags looked up online, from any of its tracks.
+static void tags_clicked_cb(lv_event_t *e) {
+	panel_t *p = lv_event_get_user_data(e);
+	char path[512];
+	if (!p || p->count <= 0 || !row_path_copy(p, 0, path, sizeof(path))) {
+		return;
+	}
+	tagsearch_open_album(path);
+}
+
+void medialist_album_renamed(const char *old_value, const char *new_value) {
+	panel_t *p = &panel_tracks;
+	if (!old_value || !new_value || !new_value[0] || lv_screen_active() != p->screen || p->from_paths ||
+		p->kind != LIBRARY_LIST_TRACKS || p->filter != LIBRARY_FILTER_ALBUM || strcmp(p->filter_value, old_value) != 0) {
+		return;
+	}
+	char value[sizeof(p->filter_value)];
+	snprintf(value, sizeof(value), "%s", new_value);
+	open_replacing = true;
+	medialist_open(value, LIBRARY_LIST_TRACKS, LIBRARY_FILTER_ALBUM, value);
+	open_replacing = false;
+}
+
 void medialist_open_artist(const char *name) {
 	if (!name || !name[0]) {
 		return;
@@ -3923,6 +3949,11 @@ static void menu_album_action(void *user) {
 	}
 }
 
+static void menu_tags_action(void *user) {
+	(void)user;
+	tagsearch_open_album(menu_path);
+}
+
 static void menu_btn_cb(lv_event_t *e) {
 	lv_event_stop_bubbling(e);
 
@@ -3958,7 +3989,7 @@ static void menu_btn_cb(lv_event_t *e) {
 		menu_album[0] = '\0';
 	}
 
-	popover_item_t items[5];
+	popover_item_t items[6];
 	int n = 0;
 	// The two "add to" lines stay next to each other: they are the same kind
 	// of thing, and reading past one to reach the other is friction with no
@@ -3987,6 +4018,9 @@ static void menu_btn_cb(lv_event_t *e) {
 	}
 
 	items[n++] = (popover_item_t){"details", menu_details_action, NULL};
+	if (!strstr(menu_path, "?track=")) {
+		items[n++] = (popover_item_t){"tags_find", menu_tags_action, NULL};
+	}
 	popover_show(button, items, n);
 }
 
@@ -4326,6 +4360,12 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	p->reorder_btn = NULL;
 	if (is_tracks) {
 		p->reorder_btn = corner_button(p->corner, &icon_reorder, reorder_clicked_cb, p);
+	}
+
+	// Tags for the whole album from MusicBrainz, inside one album only.
+	p->tags_btn = NULL;
+	if (is_tracks) {
+		p->tags_btn = corner_button(p->corner, &icon_search, tags_clicked_cb, p);
 	}
 
 	// Ways to start the whole of what the list is showing. Built on every
@@ -6199,6 +6239,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// dragging a row in it would have nowhere to be written down.
 	// Not the card folder's, which are read only.
 	bool want_reorder = kind == LIBRARY_LIST_PLAYLIST && !playlists_card_folder_mode();
+	bool want_tags = kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM;
 
 	// Whatever this panel was showing before, it is not showing it now.
 	reorder_stop(p);
@@ -6209,6 +6250,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	show_corner(p->play_btn, want_play);
 	show_corner(p->sort_btn, want_sort);
 	show_corner(p->reverse_btn, want_reverse);
+	show_corner(p->tags_btn, want_tags);
 
 	// The heading stops where the corner shelf starts, and the shelf is a
 	// different width on every one of these lists, so the heading is told how
@@ -6216,7 +6258,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// long title -- a translated list name, or an album's own name -- otherwise
 	// runs under them.
 	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
-						 (want_reorder ? 1 : 0);
+						 (want_reorder ? 1 : 0) + (want_tags ? 1 : 0);
 	p->corner_slots = corner_buttons;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, corner_buttons);
 	pivot_sync(p);

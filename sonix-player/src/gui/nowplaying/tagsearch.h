@@ -18,4 +18,8 @@ void tagsearch_init(gui_config_t *cfg);
 // Looks the playing track's album up, then opens the list over the player.
 void tagsearch_start(void);
 
+// The same for the album the file at `path` belongs to, from a library list;
+// back from the page returns to that list.
+void tagsearch_open_album(const char *path);
+
 #endif /* TAGSEARCH_H */
