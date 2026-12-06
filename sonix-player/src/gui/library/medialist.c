@@ -730,8 +730,9 @@ static void panel_refresh_stale(panel_t *p) {
 		return;
 	}
 
-	library_index_t *fresh =
-		library_index_open(p->kind, p->filter, p->filter_value, p->list_order, p->list_desc);
+	library_index_t *fresh = library_index_open_filtered(p->kind, p->filter, p->filter_value,
+														 p->filter_query[0] ? p->filter_query : NULL, p->list_order,
+														 p->list_desc);
 	library_index_close(p->ix);
 	p->ix = fresh;
 	p->count = library_index_count(fresh);
@@ -4080,32 +4081,40 @@ static void sel_blur_round_cb(lv_event_t *e) {
 static void window_update(panel_t *p);
 static int body_height(const panel_t *p);
 
+static void index_rebuild(panel_t *p, bool want, bool desc);
+
+// The filter field changed: the same list asked for again, keeping only the
+// rows that match, with every pooled row bound afresh (see
+// panel_refresh_stale, which does the same for a rescan).
 static void filter_on_change_cb(const char *query, void *user) {
 	panel_t *p = user;
-	if (!p) return;
+	if (!p || p->from_paths) {
+		return;
+	}
 	snprintf(p->filter_query, sizeof(p->filter_query), "%s", query ? query : "");
+	library_index_t *fresh = library_index_open_filtered(p->kind, p->filter, p->filter_value,
+														 p->filter_query[0] ? p->filter_query : NULL, p->list_order,
+														 p->list_desc);
 	if (p->ix) {
 		library_index_close(p->ix);
-		p->ix = NULL;
 	}
-	library_order_t order = p->list_order;
-	bool desc = p->list_desc;
-	// Recompute order/desc as in medialist_open? Keep simple: use stored order/desc
-	p->ix = library_index_open_filtered(p->kind, p->filter, p->filter_value, p->filter_query[0] ? p->filter_query : NULL, order, desc);
-	p->count = library_index_count(p->ix);
+	p->ix = fresh;
+	p->count = library_index_count(fresh);
 	p->window_first = -1;
+	p->window_count = 0;
 	if (p->is_tracks && p->track_no) {
 		free(p->track_no);
 		p->track_no = NULL;
 	}
-	// Reset scroll
-	if (p->list) lv_obj_scroll_to_y(p->list, 0, LV_ANIM_OFF);
-	if (p->count == 0) {
-		lv_obj_set_hidden(p->empty, false);
-	} else {
-		lv_obj_set_hidden(p->empty, true);
+	for (int i = 0; i < p->pool_cap; i++) {
+		p->rows[i].index = -2;
 	}
+	if (p->list) {
+		lv_obj_scroll_to_y(p->list, 0, LV_ANIM_OFF);
+	}
+	lv_obj_set_hidden(p->empty, p->count != 0);
 	lv_obj_set_height(p->body, body_height(p));
+	index_rebuild(p, p->index_wanted, p->index_desc);
 	window_update(p);
 }
 
@@ -6294,9 +6303,11 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// Filter visibility
 	p->filter_query[0] = 0;
 	listfilter_set(&p->listfilter, "");
-	bool show_filter = !p->from_paths && (kind != LIBRARY_LIST_PLAYLIST || filter != LIBRARY_FILTER_NONE);
-	// allow filter on most lists except path-based playlists view
-	if (p->from_paths) show_filter = false;
+	// The filter field is for the long browse lists (albums, artists, genres,
+	// all songs...). One album's or one artist's tracks and a playlist are
+	// short and ordered on purpose, and keep their room.
+	bool show_filter = !p->from_paths && kind != LIBRARY_LIST_PLAYLIST &&
+					   !(kind == LIBRARY_LIST_TRACKS && filter != LIBRARY_FILTER_NONE);
 	{
 		int ct = settingsrow_content_top(p->cfg);
 		if (show_filter) {
