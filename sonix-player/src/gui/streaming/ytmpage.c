@@ -56,6 +56,10 @@
 // entry is static memory on a device with 64 MB in total.
 #define YTM_MAX_HELD (4 * YTM_PAGE_LIMIT)
 
+// A mix is one answer of at most fifty songs, the tapped one included. No
+// second page and no refill: what arrives is the queue.
+#define YTM_MIX_MAX 50
+
 
 static lv_obj_t *login_screen;
 lv_obj_t *ytm_list_screen;
@@ -77,6 +81,7 @@ typedef enum {
 	JOB_SEARCH_TRACKS,
 	JOB_SEARCH_ALBUMS,
 	JOB_SEARCH_ARTISTS,
+	JOB_SEARCH_PLAYLISTS,
 	JOB_ALBUM_TRACKS,
 	JOB_ARTIST_ALBUMS,
 	JOB_PLAYLIST_TRACKS,
@@ -85,6 +90,7 @@ typedef enum {
 	JOB_USER_PLAYLISTS,
 	JOB_FEATURED,
 	JOB_PLAY,
+	JOB_START_MIX,
 } job_kind_t;
 
 typedef struct {
@@ -138,6 +144,11 @@ static char result_title[160];
 // The showcase that came back empty, as a slot among the three featured
 // entries; -1 when it worked.
 static int result_featured_gone = -1;
+
+// The last list answer carried a next page. Kept separately because a search
+// page holds about twenty rows: the page-limit guess below would never ask for
+// page two of a search.
+static bool result_more;
 
 // What the list currently shows, so a tap on a row knows what to do.
 static job_kind_t list_kind;
@@ -226,6 +237,7 @@ static void featured_gone(int slot);
 // decides whether to move it: the arrival of the result is what says whether
 // the page actually opened.
 static bool job_is_list(job_kind_t kind);
+static bool job_keeps_list(job_kind_t kind);
 static void list_nav_commit(void);
 static void list_nav_drop(void);
 
@@ -412,6 +424,20 @@ static void ask_playlist_delete(void *user) {
 	confirm_show("delete_the_playlist", message, "delete", do_playlist_delete, NULL);
 }
 
+// "Start mix": one request for what to play after this song, then straight into
+// the queue. The row under the menu is the whole input; a failed request leaves
+// the queue that is already playing untouched (see JOB_START_MIX).
+static void do_start_mix(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = JOB_START_MIX;
+	job.index = menu_index;
+	run(&job, NULL);
+}
+
 static void row_menu_cb(lv_event_t *e) {
 	lv_event_stop_bubbling(e); // the tap belongs to the menu, not the row
 	if (switcher_back_drag_active() || player_sheet_drag_active()) {
@@ -424,42 +450,59 @@ static void row_menu_cb(lv_event_t *e) {
 	}
 	menu_index = index;
 
-	popover_item_t item;
-	memset(&item, 0, sizeof(item));
+	popover_item_t items[2];
+	memset(items, 0, sizeof(items));
+	int count = 0;
 
 	switch (row_menu_kind(list_kind)) {
 	case ROW_MENU_TRACK_ADD:
 		// A track already in favourites is offered for removal, not for
 		// adding again.
 		if (ytmsync_is_favorite(result_tracks[index].id)) {
-			item.label = "remove_from_favourites";
-			item.action = ask_track_remove;
+			items[count].label = "remove_from_favourites";
+			items[count].action = ask_track_remove;
 		} else {
-			item.label = "medialist_add_to_favourites";
-			item.action = do_track_add;
+			items[count].label = "medialist_add_to_favourites";
+			items[count].action = do_track_add;
 		}
+		count++;
 		break;
 	case ROW_MENU_TRACK_REMOVE:
-		item.label = "remove_from_favourites";
-		item.action = ask_track_remove;
+		items[count].label = "remove_from_favourites";
+		items[count].action = ask_track_remove;
+		count++;
 		break;
 	case ROW_MENU_ALBUM_ADD:
-		item.label = "medialist_add_to_favourites";
-		item.action = do_album_add;
+		items[count].label = "medialist_add_to_favourites";
+		items[count].action = do_album_add;
+		count++;
 		break;
 	case ROW_MENU_ALBUM_REMOVE:
-		item.label = "remove_from_favourites";
-		item.action = ask_album_remove;
+		items[count].label = "remove_from_favourites";
+		items[count].action = ask_album_remove;
+		count++;
 		break;
 	case ROW_MENU_PLAYLIST_DELETE:
-		item.label = "delete_playlist";
-		item.action = ask_playlist_delete;
+		items[count].label = "delete_playlist";
+		items[count].action = ask_playlist_delete;
+		count++;
 		break;
 	default:
 		return;
 	}
 
-	popover_show(lv_event_get_current_target(e), &item, 1);
+	// A song that can play gets one more entry: the mix that starts from it.
+	// After the favourite action, which stays first on every track row.
+	if ((row_menu_kind(list_kind) == ROW_MENU_TRACK_ADD || row_menu_kind(list_kind) == ROW_MENU_TRACK_REMOVE) &&
+		result_tracks[index].streamable) {
+		// Older SD-card language packs predate this key. The popover translates the label.
+		const char *key = "start_mix";
+		items[count].label = strcmp(tr(key), key) == 0 ? "Start Mix" : key;
+		items[count].action = do_start_mix;
+		count++;
+	}
+
+	popover_show(lv_event_get_current_target(e), items, count);
 }
 
 // Side length of a row thumbnail.
@@ -892,6 +935,18 @@ static void fill_list(int from) {
 			make_row(p->name, detail, p->image, false, i);
 			break;
 		}
+		case JOB_SEARCH_PLAYLISTS: {
+			// "Curator • 36". A row that gave no song count drops the number
+			// rather than printing a zero.
+			const ytm_playlist_t *p = &result_playlists[i];
+			char count[32] = "";
+			if (p->track_count > 0) {
+				snprintf(count, sizeof(count), " \xC2\xB7 %d", p->track_count);
+			}
+			snprintf(detail, sizeof(detail), "%s%s", p->owner, count);
+			make_row(p->name, detail, p->image, false, i);
+			break;
+		}
 		default:
 			break;
 		}
@@ -966,6 +1021,11 @@ static void job_done_cb(void *user) {
 		// whatever page the user has since opened.
 		break;
 
+	case JOB_START_MIX:
+		// Same as playback: the queue is already running and the player is
+		// open. The list on screen stays exactly as it was.
+		break;
+
 	case JOB_FEATURED:
 		// A showcase that does not answer disappears from the main page rather
 		// than opening an empty list: see the comment on
@@ -991,9 +1051,11 @@ static void job_done_cb(void *user) {
 	default:
 		fill_list(result_from);
 		// A full last page probably means another one follows; a short one
-		// means the list really ended and nothing more is requested.
+		// means the list really ended and nothing more is requested. A search
+		// answer states its next page outright, which is the only way its
+		// twenty-row pages ever continue.
 		page_loading = false;
-		page_more = (result_count - result_from == YTM_PAGE_LIMIT) && result_count < YTM_MAX_HELD;
+		page_more = ((result_count - result_from == YTM_PAGE_LIMIT) || result_more) && result_count < YTM_MAX_HELD;
 		list_nav_commit();
 		if (lv_screen_active() != list_screen && result_from == 0) {
 			switch_screen(list_screen);
@@ -1036,6 +1098,28 @@ static bool waiting_for_track;
 static bool track_is_playable(const char *path);
 static void prefetch_urgent(const char *wanted_path);
 
+// The file this queued track is really on the card under: the complete one,
+// whatever container the manifest chose, or the one being written right now.
+// False when neither exists yet. The queue names the container it guessed from
+// the quality setting; the manifest decides the real one and it can differ, so
+// the queue's own path is not to be trusted when opening anything.
+static bool resolve_real_path(const char *path, char *out, size_t size) {
+	long id = ytmcache_track_id(path);
+	if (id == 0) {
+		return false;
+	}
+	if (ytmcache_find(id, out, size)) {
+		return true; // complete, under whichever extension it landed
+	}
+	char growing[512];
+	if (ytmcache_downloading_path(growing, sizeof(growing)) && ytmcache_track_id(growing) == id &&
+		growfile_is_growing(growing)) {
+		snprintf(out, size, "%s", growing);
+		return true;
+	}
+	return false;
+}
+
 static void resume_if_waiting_async(void *user) {
 	(void)user;
 	if (!waiting_for_track) {
@@ -1051,11 +1135,32 @@ static void resume_if_waiting_async(void *user) {
 	if (index < 0 || !playlist_path_at(index, path, sizeof(path))) {
 		return;
 	}
-	if (ytmcache_owns(path) && !track_is_playable(path)) {
-		// A different track arrived, not this one. Logged: when the resume
-		// does not fire, this is the place to look.
-		fprintf(stderr, "ytm: something arrived but the queue is waiting for '%s', which is not ready\n", path);
-		return;
+	// The queue was built before the manifest was seen, so its path may name
+	// the other container. Point the queue at the file that really exists
+	// before the player opens anything.
+	char real[512];
+	bool resolved = resolve_real_path(path, real, sizeof(real));
+	if (!resolved) {
+		if (ytmcache_owns(path)) {
+			// Nothing to play yet: a different track arrived, not this one.
+			// Logged, because when the resume does not fire this is the place
+			// to look.
+			fprintf(stderr, "ytm: something arrived but the queue is waiting for '%s', which is not ready\n", path);
+			return;
+		}
+	} else {
+		if (strcmp(real, path) != 0) {
+			if (!playlist_replace_path(index, real)) {
+				fprintf(stderr, "ytm: cannot point the queue at '%s'\n", real);
+				return;
+			}
+			fprintf(stderr, "ytm: queue path '%s' -> '%s'\n", path, real);
+			snprintf(path, sizeof(path), "%s", real);
+		}
+		if (ytmcache_owns(path) && !track_is_playable(path)) {
+			fprintf(stderr, "ytm: '%s' is not playable after all\n", path);
+			return;
+		}
 	}
 	waiting_for_track = false;
 	fprintf(stderr, "ytm: restarting the queue from slot %d ('%s')\n", index, path);
@@ -1082,13 +1187,11 @@ static bool track_is_playable(const char *path) {
 		fprintf(stderr, "ytm: '%s' -- growfile says %d, the cache says %d: THEY DISAGREE\n", path, growing,
 				downloading);
 	}
-	// Only a file growfile follows can be opened. Between the request and the
-	// first bytes (a second or two on Wi-Fi) the cache already counts the track
-	// as downloading but the file is still empty: opening it then fails ("does
-	// not open", error -129), the track "ends" and the queue skips on, which on
-	// the AP80 looked like a player stuck on "Downloading". Not ready yet: the
-	// caller asks for it and restarts the queue here once the bytes arrive.
-	return growing;
+	// Same answer the Qobuz page gives: either the file growfile follows can be
+	// opened, or the cache is writing this track right now. Callers reach this
+	// only with a path already resolved by resolve_real_path(), so a track that
+	// is downloading under another container is not mistaken for "not ready".
+	return growing || downloading;
 }
 
 // The "downloading" notice must go through gui_post.
@@ -1113,9 +1216,24 @@ bool ytmpage_prepare_track(const char *path) {
 	// at all -- device_state stops at the first refusal. So the flag is also
 	// cleared in queue_watch_cb, which runs every second regardless; a flag
 	// raised here and never lowered keeps the Wi-Fi awake forever.
-	if (track_is_playable(path)) {
-		waiting_for_track = false;
-		return true;
+	char real[512];
+	if (resolve_real_path(path, real, sizeof(real))) {
+		if (strcmp(real, path) == 0) {
+			waiting_for_track = false;
+			return true;
+		}
+		// The queue names the container it guessed; the file is under another
+		// one. Correct the entry and start the real file through the resume
+		// path, rather than handing the decoder the queue's path -- a stale
+		// partial under the guessed name is exactly the "plays 50 s and jumps"
+		// track, and a missing one fails outright.
+		int index = playlist_current_index();
+		if (index >= 0 && playlist_replace_path(index, real)) {
+			fprintf(stderr, "ytm: queue path '%s' -> '%s'\n", path, real);
+			waiting_for_track = true;
+			gui_post(resume_if_waiting_async, NULL);
+			return false;
+		}
 	}
 	// Not there. Log the reason in full: when this decision is wrong the
 	// player loops, and a silent log gives no way to see it.
@@ -1290,7 +1408,11 @@ static bool prepare_track(const ytm_track_t *track, char *path, size_t size) {
 		return false;
 	}
 
-	if (!ytmcache_start(track->id, stream, track->duration, path, size)) {
+	// The list row's duration when it had one, otherwise the length the player
+	// response stated. The cache needs it for the prebuffer and keeps it for
+	// the now-playing bar until the file is complete.
+	int duration = track->duration > 0 ? track->duration : stream->duration_secs;
+	if (!ytmcache_start(track->id, stream, duration, path, size)) {
 		free(stream);
 		return false;
 	}
@@ -1322,12 +1444,15 @@ static bool prepare_track(const ytm_track_t *track, char *path, size_t size) {
 	return true;
 }
 
-static void do_play(int index) {
-	if (index < 0 || index >= result_count) {
+// Starts playback of `tracks` at `index`, queueing the whole array. Shared by
+// a tap on a row (the list on screen) and by Start mix (the list that just
+// arrived from the service), which differ only in where the rows come from.
+static void do_play_list(const ytm_track_t *tracks, int count, int index) {
+	if (index < 0 || index >= count) {
 		return;
 	}
 
-	const ytm_track_t *track = &result_tracks[index];
+	const ytm_track_t *track = &tracks[index];
 	if (!track->streamable) {
 		snprintf(result_error, sizeof(result_error), "%s", tr("stream_not_in_subscription"));
 		return;
@@ -1351,7 +1476,8 @@ static void do_play(int index) {
 	}
 
 	char path[512];
-	if (!ytmcache_start(track->id, stream, track->duration, path, sizeof(path))) {
+	int duration = track->duration > 0 ? track->duration : stream->duration_secs;
+	if (!ytmcache_start(track->id, stream, duration, path, sizeof(path))) {
 		// The cache says what went wrong: no card, no network, card full. The
 		// generic "download failed" is only for when even it does not know.
 		const char *why = ytmcache_last_error();
@@ -1393,19 +1519,19 @@ static void do_play(int index) {
 
 	queued_count = 0;
 	int start = 0;
-	for (int i = 0; i < result_count && queued_count < YTM_MAX_HELD; i++) {
-		if (!result_tracks[i].streamable) {
+	for (int i = 0; i < count && queued_count < YTM_MAX_HELD; i++) {
+		if (!tracks[i].streamable) {
 			continue; // unplayable: keep it out of the queue
 		}
 		if (i == index) {
 			start = queued_count;
 			// The tapped one has already downloaded: queue its real name.
 			snprintf(paths[queued_count], sizeof(paths[0]), "%s", path);
-		} else if (!ytmcache_find(result_tracks[i].id, paths[queued_count], sizeof(paths[0]))) {
-			ytmcache_path(result_tracks[i].id, expected, paths[queued_count], sizeof(paths[0]));
+		} else if (!ytmcache_find(tracks[i].id, paths[queued_count], sizeof(paths[0]))) {
+			ytmcache_path(tracks[i].id, expected, paths[queued_count], sizeof(paths[0]));
 		}
 		path_ptr[queued_count] = paths[queued_count];
-		queued_tracks[queued_count] = result_tracks[i];
+		queued_tracks[queued_count] = tracks[i];
 		queued_count++;
 	}
 
@@ -1427,17 +1553,25 @@ static void do_play(int index) {
 
 	device_state_play_list(path_ptr, queued_count, start);
 
-	// The cover now, with the music already playing: it is a download and not
-	// worth delaying the first note for. It goes before the player opens on
-	// purpose, so the image is already there when the page appears.
+	// Now Playing as soon as the prebuffer is on the card. The cover is one
+	// more download and must not hold the page back, so it is fetched after
+	// the screen is asked for and the player is refreshed when it lands.
+	gui_post(play_started_async, NULL);
+
 	ytmcache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
 							  track->track_number, track->cover);
 
-	gui_post(play_started_async, NULL);
+	// The cover is on the card now, one refresh after the page appeared.
+	char *cover_owned = strdup(path);
+	if (cover_owned) {
+		gui_post(cover_ready_async, cover_owned);
+	}
 
 	// The following tracks are prefetched on their own thread.
 	prefetch_submit(start);
 }
+
+static void do_play(int index) { do_play_list(result_tracks, result_count, index); }
 
 // ---------------------------------------------------------------------------
 
@@ -1683,6 +1817,7 @@ static void *worker_main(void *arg) {
 		result_error[0] = '\0';
 		result_kind = job.kind;
 		result_featured_gone = -1;
+		result_more = false;
 
 		// The length of the list currently on screen, saved before touching
 		// anything.
@@ -1715,7 +1850,7 @@ static void *worker_main(void *arg) {
 		// makes do_play() a no-op: it finds an empty list and returns
 		// silently.) Nor does an extra page clear it: the old rows stay on
 		// screen and usable while the new ones download.
-		if (job.kind != JOB_PLAY && off == 0) {
+		if (!job_keeps_list(job.kind) && off == 0) {
 			result_count = 0;
 			result_title[0] = '\0';
 		}
@@ -1747,6 +1882,13 @@ static void *worker_main(void *arg) {
 			break;
 		case JOB_SEARCH_ARTISTS:
 			n = ytm_search_artists(job.text, off, result_artists + off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+		case JOB_SEARCH_PLAYLISTS:
+			n = ytm_search_playlists(job.text, off, result_playlists + off, want);
+			// A search answer is about twenty rows, not fifty: the service
+			// has to say whether another page exists.
+			result_more = ytm_more_pages();
 			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
 			break;
 
@@ -1795,6 +1937,44 @@ static void *worker_main(void *arg) {
 			do_play(job.index);
 			break;
 
+		case JOB_START_MIX: {
+			// The tapped song first, then what YouTube Music suggests after
+			// it. One request, one page: no second fetch and no refill.
+			static ytm_track_t mix[YTM_MIX_MAX];
+			if (job.index < 0 || job.index >= result_count) {
+				snprintf(result_error, sizeof(result_error), "%s", tr("ytm_mix_failed"));
+				break;
+			}
+			const ytm_track_t chosen = result_tracks[job.index];
+			int m = ytm_start_mix(chosen.id, mix, YTM_MIX_MAX - 1);
+			if (m <= 0) {
+				const char *why = ytm_last_error();
+				snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("ytm_mix_failed"));
+				break;
+			}
+			static ytm_track_t queue[YTM_MIX_MAX];
+			int total = 0;
+			queue[total++] = chosen;
+			for (int i = 0; i < m && total < YTM_MIX_MAX; i++) {
+				if (mix[i].id == chosen.id) {
+					continue; // the seed song appears once, at the front
+				}
+				bool seen = false;
+				for (int j = 0; j < total && !seen; j++) {
+					seen = queue[j].id == mix[i].id;
+				}
+				if (!seen) {
+					queue[total++] = mix[i];
+				}
+			}
+			if (total < 2) {
+				snprintf(result_error, sizeof(result_error), "%s", tr("ytm_mix_failed"));
+				break;
+			}
+			do_play_list(queue, total, 0);
+			break;
+		}
+
 		default:
 			break;
 		}
@@ -1803,7 +1983,7 @@ static void *worker_main(void *arg) {
 			snprintf(result_error, sizeof(result_error), "%s", ytm_last_error());
 			n = 0;
 		}
-		if (job.kind != JOB_PLAY) {
+		if (!job_keeps_list(job.kind)) {
 			// A job that will draw nothing -- an error, or a vanished showcase
 			// -- restores what it saved: the list on screen is still the
 			// previous one, and these numbers must keep describing it. Zero
@@ -1868,8 +2048,13 @@ static bool inflight_valid;
 static bool inflight_is_back; // going back consumes a step instead of adding one
 
 static bool job_is_list(job_kind_t kind) {
-	return kind != JOB_PLAY && kind != JOB_LOGIN_BEGIN && kind != JOB_LOGIN_POLL && kind != JOB_NONE;
+	return kind != JOB_PLAY && kind != JOB_START_MIX && kind != JOB_LOGIN_BEGIN && kind != JOB_LOGIN_POLL &&
+		   kind != JOB_NONE;
 }
+
+// Jobs that start playback rather than open a list: they need the rows already
+// on screen and must not be treated as a list arriving.
+static bool job_keeps_list(job_kind_t kind) { return kind == JOB_PLAY || kind == JOB_START_MIX; }
 
 // The job put nothing on screen: navigation stays exactly as it was, and the
 // next tap starts from the list currently displayed.
@@ -1951,9 +2136,9 @@ static void run(const job_t *job, const char *waiting_text) {
 	}
 
 	start_worker();
-	// No veil for playback (it starts immediately) or for login, which has its
-	// own spinner on the code page.
-	if (job->kind != JOB_PLAY && job->kind != JOB_LOGIN_BEGIN && job->kind != JOB_LOGIN_POLL) {
+	// No veil for playback or a mix (they open the player once the music
+	// starts), nor for login, which has its own spinner on the code page.
+	if (!job_keeps_list(job->kind) && job->kind != JOB_LOGIN_BEGIN && job->kind != JOB_LOGIN_POLL) {
 		busy_show(waiting_text);
 	}
 	submit(job);
@@ -2038,6 +2223,7 @@ static void row_clicked_cb(lv_event_t *e) {
 		run(&job, "loading");
 		return;
 
+	case JOB_SEARCH_PLAYLISTS:
 	case JOB_USER_PLAYLISTS:
 		job.kind = JOB_PLAYLIST_TRACKS;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_playlists[index].id);
@@ -2057,11 +2243,11 @@ static void row_clicked_cb(lv_event_t *e) {
 static lv_obj_t *search_field;
 static lv_obj_t *search_clear_btn; // the x that empties it
 static keyboard_t *search_keyboard;
-static int search_kind_index; // 0 tracks, 1 albums, 2 artists
-static lv_obj_t *search_pills[3];
+static int search_kind_index; // 0 tracks, 1 albums, 2 artists, 3 playlists
+static lv_obj_t *search_pills[4];
 
 static void paint_search_pills(void) {
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		bool on = i == search_kind_index;
 		lv_obj_set_style_bg_color(search_pills[i], on ? theme()->accent : theme()->surface_pressed, 0);
 		lv_obj_set_style_text_color(lv_obj_get_child(search_pills[i], 0), on ? lv_color_white() : theme()->text_primary,
@@ -2109,8 +2295,20 @@ static void search_accept_cb(lv_event_t *e) {
 	}
 
 	job_t job = {0};
-	job.kind = search_kind_index == 1 ? JOB_SEARCH_ALBUMS
-									  : (search_kind_index == 2 ? JOB_SEARCH_ARTISTS : JOB_SEARCH_TRACKS);
+	switch (search_kind_index) {
+	case 1:
+		job.kind = JOB_SEARCH_ALBUMS;
+		break;
+	case 2:
+		job.kind = JOB_SEARCH_ARTISTS;
+		break;
+	case 3:
+		job.kind = JOB_SEARCH_PLAYLISTS;
+		break;
+	default:
+		job.kind = JOB_SEARCH_TRACKS;
+		break;
+	}
 	snprintf(job.text, sizeof(job.text), "%s", text);
 	run(&job, "searching");
 }
@@ -2168,18 +2366,18 @@ static void build_search_page(gui_config_t *cfg) {
 	// Room for it, so a long query does not run underneath.
 	lv_obj_set_style_pad_right(search_field, 60, 0);
 
-	// Three pills in one row, as wide as the panel allows: 140 px each where
-	// there is room (a 480 px panel), a third of the width where there is not
+	// Four pills in one row, as wide as the panel allows: 140 px each where
+	// there is room (a 480 px panel), a quarter of the width where there is not
 	// (the AP80's 360 px), so the page never has anything to scroll sideways
 	// to. A name too long for its pill scrolls inside it.
-	static const char *const KINDS[] = {"search_tracks_2", "albums", "artists"};
+	static const char *const KINDS[] = {"search_tracks_2", "albums", "artists", "playlists"};
 	const int pill_gap = 8;
-	int pill_w = (cfg->screen_width - 2 * cfg->padding - 2 * pill_gap) / 3;
+	int pill_w = (cfg->screen_width - 2 * cfg->padding - 3 * pill_gap) / 4;
 	if (pill_w > 140) {
 		pill_w = 140;
 	}
 	const lv_font_t *pill_font = pill_w < 130 ? &font_ui_18 : &font_ui_20;
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		lv_obj_t *pill = lv_btn_create(search_screen);
 		lv_obj_set_size(pill, pill_w, 52);
 		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);

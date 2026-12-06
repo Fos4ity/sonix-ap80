@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "visualizer.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/decode/decode.h"
@@ -3104,6 +3105,9 @@ static void play_wav_file(const char *filepath) {
 		health_lap(&health, STAGE_EFFECTS);
 		snd_pcm_sframes_t written = pcm_write_recover(&pcm_handle, buffer, frames_to_write, info.channels,
 													  info.sample_rate, info.out_bits, &period_size);
+		if (written > 0) {
+			visualizer_feed(buffer, (int)written, info.channels, info.out_bits, info.sample_rate);
+		}
 		health_lap(&health, STAGE_WRITE);
 
 		if (written == -EINTR) {
@@ -3509,9 +3513,13 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			// from where it was, far better than playback dying for good.
 			uint64_t was_at = (uint64_t)(bytes_played / frame_bytes);
 			if (!decoder_seek_to_frame(dec, target_frame)) {
-				if (decoder_seek_to_frame(dec, was_at)) {
-					target_frame = was_at;
-				}
+				// The decoder would not move. Keep the position it really has:
+				// a file still growing whose end is not written cannot be
+				// seeked, and pretending the bar went where the finger asked
+				// would put the clock out of step with the sound for the rest
+				// of the track.
+				target_frame = was_at;
+				(void)decoder_seek_to_frame(dec, was_at);
 			}
 			// What it is holding belongs to the part of the book just left.
 			speed_reset(stretch);
@@ -3985,6 +3993,10 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		health_lap(&health, STAGE_EFFECTS);
 		snd_pcm_sframes_t written =
 			pcm_write_recover(&pcm_handle, buffer, frames_read, channels, out_rate, out_bits, &period_size);
+		// DoP carries DSD marker bytes, not PCM samples.
+		if (written > 0 && !passthrough) {
+			visualizer_feed(buffer, (int)written, channels, out_bits, out_rate);
+		}
 		health_lap(&health, STAGE_WRITE);
 
 		if (written == -EINTR) {

@@ -40,6 +40,10 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **A-Z bar** on the side when you scroll a long list.
 - **Sorting works with every alphabet**, ignores upper and lower case and accents, and skips words like "The" at the start (you can turn that off).
 - **Albums with the same name stay apart** when they belong to different artists or folders.
+- **Multi-disc albums are one album** - names like "Album (CD1)" and "Album (CD2)", or CD01 / CD02 folders, are shown as one album with a heading for each disc.
+- **Find tags online** - look up an album on MusicBrainz from its page or a track's menu and fix wrong or missing titles. The fixes are kept in Sonix's library (`sonix/tag_fixes.txt`); your music files are never changed, and *Original tags* undoes them.
+- **Filter field** in the album and artist lists: type a few letters to keep only the matching rows.
+- **Natural sort** - "Track 2" comes before "Track 10".
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
@@ -48,7 +52,6 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.
 - **Quality badge** under the title: lossy, CD, Hi-Res or DSD.
-- **Track length** beside every track in the lists. A library scanned by an older version shows it after the next full scan.
 - **Go to current track** - the lists open on what is playing.
 - **Favourites** and **Most played** - the player counts how many times you listen to every track.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
@@ -77,7 +80,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Three layouts** - Standard, Waveform (the progress bar becomes the waveform of the track) and Alternative.
 - **Cover colour** - the buttons and the bar take the main colour of the cover.
 - **Cover Flow** - swipe up from the bottom edge of the Music page to flip through your albums.
-- **Queue**, **Details** (format, bitrate, length, size, ReplayGain and more) and **Show album** from the menu.
+- **Queue**, **Details** (format, bitrate, size, ReplayGain and more) and **Show album** from the menu.
 - **Chapters** and **speed** when an audiobook or a podcast is playing.
 
 ## Lyrics
@@ -105,7 +108,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **The same volume curve** as the stock player.
 - **Remember volume** - one level for each output: 3.5 mm, 4.4 mm, USB-C and Bluetooth.
 - **Volume limit** - a maximum volume for each output.
-- **Volume steps** - how much one press of the volume key changes the volume.
+- **Volume steps** - how much one press of the volume key changes the volume, from 1 to 10 percent.
 - **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off.
 - **USB DAC** - connect the player to a computer and it becomes its sound card, from 32 kHz to 384 kHz. The switch on its page applies the equaliser, PEQ and MSEB to what the computer plays, and the buttons beside it open the equaliser and the PEQ. You can choose whether it charges at the same time.
 - **USB audio out** - plug a USB DAC or USB-C headphones into the player.
@@ -205,14 +208,14 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Dark and light theme**, 36 ready-made accent colours (or any colour with the hue and saturation sliders), and a **dynamic tint** that colours the whole interface with the accent.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
 - **Brightness** down to 1%, **screen-off time**, **double tap to wake** (not on the AP80 Pro Max), and **rotate the screen** by 180°.
-- **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.
+- **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder. With the cover you can add a moving spectrum visualizer, Neon or LED (*Settings > Screen > Screensaver > Visualizer*).
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II, 480x800 on the R1 or 360x640 on the AP80 Pro Max.
 - **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
 
 ## Power and battery
 
-- **Standby** after the time you choose, and **auto power-off** when nothing is playing.
+- **Standby** after the time you choose, and **auto power-off** when nothing is playing. Standby wait is a slider with preset times from 1 min up to 720 min (12 h), plus a **Custom** field for any minute in `1-720`.
 - **Battery screen when off** - plug in the charger with the player off and you see the battery level. Press the power button to see it again, hold it to start the player.
 - **Charge limit** - stop charging before 100% to make the battery last longer: at 80% on the R1, at about 85% on the AP80 Pro Max, or anywhere from 80% to 100% on the R3 Pro II. On the R1 and the AP80 Pro Max you can also limit the charging current to 500 mA.
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.

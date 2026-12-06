@@ -205,6 +205,14 @@ ytm_login_state_t ytm_login_poll(const ytm_login_t *login);
 int ytm_search_tracks(const char *query, int offset, ytm_track_t *out, int max);
 int ytm_search_albums(const char *query, int offset, ytm_album_t *out, int max);
 int ytm_search_artists(const char *query, int offset, ytm_artist_t *out, int max);
+// Featured (curated) playlists only. The account's own playlists are
+// ytm_user_playlists(); community playlists are not offered at all.
+int ytm_search_playlists(const char *query, int offset, ytm_playlist_t *out, int max);
+
+// True when the previous request on this thread left a next page behind. Only
+// useful for the lists whose rows are not as many as the page limit (the
+// search filters), where the caller would otherwise never ask for page two.
+bool ytm_more_pages(void);
 
 // The contents of a single item are paged too: a three-hundred-track playlist
 // does not fit in one response, and neither does a prolific artist. `offset`
@@ -222,6 +230,12 @@ int ytm_user_playlists(int offset, ytm_playlist_t *out, int max);
 // one of YouTube Music's: "new", "top", "recommended". See the table in ytm.c for how
 // they become URLs.
 int ytm_featured_albums(const char *type, int offset, ytm_album_t *out, int max);
+
+// One mix from a song: what YouTube Music suggests after it. `out[0]` is not
+// the tapped song -- the page already has that row and puts it at the front
+// itself. At most `max` entries, in the order the service returned them. One
+// request, one page: a shorter answer is valid and there is no refill.
+int ytm_start_mix(long track_id, ytm_track_t *out, int max);
 
 // ---------------------------------------------------------------------------
 // Where the file is
@@ -243,6 +257,10 @@ typedef struct {
 	char codecs[24];  // "flac", "mp4a.40.2"...
 	int sample_rate;  // Hz, 0 when not declared
 	int bit_depth;	  // 16 or 24, 0 when not declared
+	// From videoDetails.lengthSeconds in the player response: the length the
+	// service itself states, present even when the list row this track came
+	// from carried no duration text. 0 when the response did not say.
+	int duration_secs;
 
 	// YTM_STREAM_FILE
 	char url[YTM_URL_MAX];

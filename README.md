@@ -386,6 +386,41 @@ New in 2.0.7:
 - The Glass, Mosaic and Not a Thing skins have their own accent colour. While
   one of them is on, the accent colour card is faded and a short note says why.
 
+New in 2.0.8:
+
+- **Original player layouts are back.** *Settings > Music > Player style*
+  offers Waveform and Alternative again, next to Standard, Square, Carousel
+  and Glass.
+- **Multi-disc albums are one album.** Albums named like "Album (CD1)" and
+  "Album (CD2)", or kept in CD01 / CD02 folders, now show as one album with a
+  heading for each disc. Your library is re-sorted once by itself, no rescan.
+- **Find tags online.** On an album page tap the magnifier in the corner, or
+  choose *Find tags online* in a track's menu. Sonix searches MusicBrainz,
+  shows the albums it found and the new titles, and *Apply* fixes them. The
+  fixes are kept in Sonix's library (`sonix/tag_fixes.txt`), so your music
+  files are never changed; *Original tags* at the top of the results undoes
+  them. Needs Wi-Fi.
+- **Filter field in the lists.** Albums, artists and the other library lists
+  have a field at the top: type a few letters to keep only the matching rows.
+- **Natural sort**: "Track 2" now comes before "Track 10".
+- **Standby time on a slider**, from 1 minute to 12 hours, plus a *Custom*
+  field. *Settings > Power.*
+- **YouTube Music plays sooner and more reliably.** A track starts while the
+  rest is still downloading, tracks are no longer cut short or skipped, and
+  Opus tracks no longer stop early. New: *Start mix* on a song (a radio of
+  similar songs), and search finds official playlists.
+- **Screensaver visualizer.** With the album cover as the screensaver you can
+  add a moving spectrum, Neon or LED. *Settings > Screen > Screensaver >
+  Visualizer.*
+- **Bigger volume steps**: one press of a volume key can now change the
+  volume by up to 10 percent (*Volume steps*).
+- **Fix**: on the Music tiles page, swiping on the bottom strip scrolls the
+  page first and opens Cover Flow only at the end of the page.
+
+The YouTube Music, list filter, natural sort, standby slider and visualizer
+work comes from other Sonix forks, by Triana Yulianto, CookieCaptainD and
+mr-f0xx (see Credits). Your sign-ins, keys and settings are kept by the update.
+
 ## How it works
 
 ```
@@ -487,6 +522,9 @@ This fork stands on other people's work. Thank you.
 | Playlists from the card's Playlists folder | [cbec-dev/sonix-player](https://github.com/cbec-dev/sonix-player) (`sd-playlists`) | cbec-dev | GPL v3 |
 | Last.fm QR sign-in, auto sleep timer | [CookieCaptainD/sonix-player](https://github.com/CookieCaptainD/sonix-player) (`feat/lastfm-token-auth`, `feat/issue-41-auto-sleep`) | CookieCaptainD | GPL v3 |
 | Lyrics text size and per-track timing (idea, table, offset handling; rewritten here) | [mr-f0xx/sonix-player-tempotec-v1](https://github.com/mr-f0xx/sonix-player-tempotec-v1) | mr-f0xx | GPL v3 |
+| YouTube Music: playback starts from a prebuffer while the rest downloads, tracks no longer cut short or skipped, Opus early-stop fix, Start mix and official playlist search | [trianayulianto/sonix-ap80](https://github.com/trianayulianto/sonix-ap80) (fork of this port) | Triana Yulianto | GPL v3 |
+| Search inside album and artist lists, natural sort ("Track 2" before "Track 10"), standby time on a slider (1 to 720 minutes) | [CookieCaptainD/sonix-player](https://github.com/CookieCaptainD/sonix-player) (`feat/search-filter-clean`, `feat/natural-sort-keys`, `fix/standby-custom-time-rebased`) | CookieCaptainD | GPL v3 |
+| Screensaver spectrum visualizer (Neon and LED), larger volume key step | [mr-f0xx/sonix-player-tempotec-v1](https://github.com/mr-f0xx/sonix-player-tempotec-v1) | mr-f0xx | GPL v3 |
 | `.m4b` files that showed 0:00 | [chrsgrhm/sonix-player](https://github.com/chrsgrhm/sonix-player) | Chris Graham | GPL v3 |
 | Target curves for AutoEq (Diamond β, HiFiEndgame, PEQdB Ultra and the others in the list) | [PEQdB](https://peqdb.com/) studio; the curves' own authors are named there (Diamond: S. Chala, *An Optimized Headphone Target Response Curve*) | PEQdB and the authors of each curve | curve values only, as differences from AutoEq's target |
 | AutoEq targets the differences are taken from | [AutoEq](https://github.com/jaakkopasanen/AutoEq) `targets/` | Jaakko Pasanen | curve values only |
