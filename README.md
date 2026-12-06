@@ -416,6 +416,8 @@ New in 2.0.8:
   volume by up to 10 percent (*Volume steps*).
 - **Fix**: on the Music tiles page, swiping on the bottom strip scrolls the
   page first and opens Cover Flow only at the end of the page.
+- **Screenshots only with the screen on**, so keys pressed together in a
+  pocket no longer save black pictures to the card.
 
 The YouTube Music, list filter, natural sort, standby slider and visualizer
 work comes from other Sonix forks, by Triana Yulianto, CookieCaptainD and
