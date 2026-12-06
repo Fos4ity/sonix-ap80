@@ -1,8 +1,19 @@
 # Features
 
-This is everything Sonix Player can do today, on both the **R1** and the **R3 Pro II** unless it says otherwise.
+This is everything Sonix Player can do today. The list comes from the original Sonix Player, made for the HiBy **R1** and **R3 Pro II**. This port runs it on the **Hidizs AP80 Pro Max**, and everything here works on the AP80 Pro Max too, unless it says otherwise. The section [On the Hidizs AP80 Pro Max](#on-the-hidizs-ap80-pro-max) below lists the differences in one place.
 
 > If something is not on this page, Sonix Player does not do it yet. It is not a bug: open a **Feature request**.
+
+## On the Hidizs AP80 Pro Max
+
+- **Charge limit** works: *Settings > Power > Charge limit 80%* stops charging early, and *Limit current to 500mA* charges more gently, the same two switches as on the R1. The AP80 Pro Max's battery normally charges to 4.35 V; with the limit on it stops at 4.20 V, which is roughly 85 % of a full charge rather than exactly 80 %. Switch it off and the player goes back to its own full charge. There is no 80-100 % slider (that one is only on the R3 Pro II).
+- **Double tap to wake** is not available: the setting is hidden.
+- **Screensaver pictures** can be up to 360x640, the size of the screen.
+- **Updates**: *Settings > System > Update Sonix* updates Sonix itself from this repository's releases. It never touches HiBy OS or the boot menu.
+- **Last.fm** is available here: you add your own Last.fm API key on the player (there is a guide for it), see the [README](README.md).
+- **Tidal and Qobuz** read the app keys from the original HiBy player on your own device; a subscription is still needed.
+- **Not yet confirmed on the AP80 Pro Max**: Bluetooth receiver mode, the SD card showing up on a computer over USB while Sonix runs, and the battery screen when the player is switched off. They are in the program, but have not been checked on this player yet. Reports are welcome.
+- **Only in this port**: YouTube Music, Navidrome / Subsonic, Audiobookshelf, Rockbox DSP effects, PEQdB targets for AutoEq, skins, fonts, icon packs and more. See the [README](README.md).
 
 ---
 
@@ -106,7 +117,10 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Qobuz** - sign in with your account. MP3 320, FLAC 16/44.1, 24/96 and 24/192. Search, albums, artists, playlists, favourites and new releases. You can add and remove favourites and manage your playlists from the player.
 - **Radio** - thousands of stations by country, language or genre, plus search, favourites and recently played. MP3, AAC and FLAC stations.
   > **My stations** - write your own list in a `radio.txt` file in the root of the card, one station per line: `name, address`.
-- **Last.fm** - scrobbles what you listen to. Without Wi-Fi the plays are kept and sent the next time the player connects.
+- **ListenBrainz** - scrobbles what you listen to to ListenBrainz with a user token. Without Wi-Fi the plays are kept and sent the next time the player connects.
+
+- **Last.fm** - scrobbles to Last.fm with your own API key, typed on the player (a guide with a QR code shows how to get one) or put in `streaming-keys.ini` on the card.
+  > The original Sonix Player for the R1 and R3 Pro II ships with Last.fm switched off; this port has it on.
 
 ## Podcasts
 
@@ -189,9 +203,9 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 - **Dark and light theme**, 36 ready-made accent colours (or any colour with the hue and saturation sliders), and a **dynamic tint** that colours the whole interface with the accent.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
-- **Brightness** down to 1%, **screen-off time**, **double tap to wake**, and **rotate the screen** by 180°.
+- **Brightness** down to 1%, **screen-off time**, **double tap to wake** (not on the AP80 Pro Max), and **rotate the screen** by 180°.
 - **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.
-  > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II or 480x800 on the R1.
+  > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II, 480x800 on the R1 or 360x640 on the AP80 Pro Max.
 - **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
 
@@ -199,7 +213,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 - **Standby** after the time you choose, and **auto power-off** when nothing is playing. Standby wait is a slider with preset times from 1 min up to 720 min (12 h), plus a **Custom** field for any minute in `1-720`.
 - **Battery screen when off** - plug in the charger with the player off and you see the battery level. Press the power button to see it again, hold it to start the player.
-- **Charge limit** - stop charging before 100% to make the battery last longer: at 80% on the R1, or anywhere from 80% to 100% on the R3 Pro II. On the R1 you can also limit the charging current to 500 mA.
+- **Charge limit** - stop charging before 100% to make the battery last longer: at 80% on the R1, at about 85% on the AP80 Pro Max, or anywhere from 80% to 100% on the R3 Pro II. On the R1 and the AP80 Pro Max you can also limit the charging current to 500 mA.
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.
 - **LED** - on or off, and off in standby.
 - **Power menu** - slide to power off or restart.
@@ -207,8 +221,8 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 ## System
 
 - **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand, with 24-hour or AM/PM clock and daylight saving time.
-- **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Polski, Português BR, Čeština, Russian, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
-- **Firmware update** - over the internet with the full list of changes, or from a `.upt` file on the card.
+- **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Norsk, Polski, Português BR, Čeština, Russian, Українська, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
+- **Firmware update** - over the internet with the full list of changes, or from a `.upt` file on the card. On the AP80 Pro Max this is **Update Sonix** instead: it updates Sonix from this repository's releases and leaves HiBy OS alone.
 - **About** - device, serial number, card space and version.
 - **Factory reset** - settings, Wi-Fi networks and Bluetooth devices are erased. The music on the card is not touched.
 - **Developer options** - tap "Build number" five times in About: ADB, log to the microSD, database log, Bluetooth log, and running processes and memory.

@@ -5,7 +5,8 @@ https://github.com/user-attachments/assets/0696cef4-4f2b-4466-b268-2802ee65116c
 A port of [Sonix Player](https://github.com/Tartarus6/sonix-player), the modern
 open-source music player, to the **Hidizs AP80 Pro Max**. It is fitted to the
 player's 360x640 screen and adds Rockbox DSP effects, PEQdB targets for AutoEq,
-skins, fonts and icon packs, YouTube Music, Navidrome and Audiobookshelf.
+skins (Mosaic, Not a Thing, Glass and more), fonts and icon packs, YouTube Music,
+Navidrome, Audiobookshelf, a Game Boy emulator and a working USB DAC mode.
 
 Sonix runs from the SD card and the original HiBy OS stays on the player:
 when you switch it on, a small menu lets you pick Sonix or HiBy OS (or
@@ -24,13 +25,17 @@ when you switch it on, a small menu lets you pick Sonix or HiBy OS (or
 
 | Home | Rockbox DSP | AutoEQ targets | YouTube Music |
 |:---:|:---:|:---:|:---:|
-| ![Home screen](ap80/screenshots/home.png) | ![Rockbox DSP](ap80/screenshots/rockbox-dsp.png) | ![AutoEQ target list, 20 targets from AutoEq and PEQdB](ap80/screenshots/autoeq-targets.png) | ![YouTube Music](ap80/screenshots/ytm.png) |
+| ![Home screen](ap80/screenshots/home.png) | ![Rockbox DSP](ap80/screenshots/rockbox-dsp.png) | ![AutoEQ target list, targets from AutoEq and PEQdB](ap80/screenshots/autoeq-targets.png) | ![YouTube Music](ap80/screenshots/ytm.png) |
 
-| Not a Thing skin | Not a Thing Light skin | Icon packs and fonts | Whole skin |
+| Not a Thing skin | Not a Thing Light skin | Glass skin | Mosaic skin |
 |:---:|:---:|:---:|:---:|
-| ![Not a Thing skin](ap80/screenshots/nothing-home.png) | ![Not a Thing Light skin](ap80/screenshots/nothing-light.png) | ![Phosphor icons, Comfortaa font](ap80/screenshots/phosphor.png) | ![Appearance with the Whole skin switch](ap80/screenshots/nothing-appearance.png) |
+| ![Not a Thing skin](ap80/screenshots/nothing-home.png) | ![Not a Thing Light skin](ap80/screenshots/nothing-light.png) | ![Glass skin](ap80/screenshots/glass-home.png) | ![Mosaic skin with flat square tiles](ap80/screenshots/mosaic-tiles.png) |
 
-Screenshots come from the PC simulator at the AP80's resolution (360x640).
+| Icon packs and fonts | Whole skin | More accent colours |
+|:---:|:---:|:---:|
+| ![Phosphor icons, Comfortaa font](ap80/screenshots/phosphor.png) | ![Appearance page with the Not a Thing theme and the Whole skin switch](ap80/screenshots/whole-skin.png) | ![Accent colour card with all 36 colours](ap80/screenshots/more-colours.png) |
+
+Screenshots come from the PC simulator at the AP80's resolution (360x640), version 2.0.7.
 
 ## Install
 
@@ -154,7 +159,12 @@ original [README](README.sonix.md). On top of that:
   [Compas player](https://github.com/Starnished66/compas-player), with an
   optional accent colour. 27 are included: Mosaic, Mosaic Light, Not a Thing,
   Not a Thing Light, Glass and Glass Light made for this port, and 21 from
-  Compas player (Arctic Glass, Game Boy, Terminal...).
+  Compas player (Arctic Glass, Game Boy, Terminal...). With the *Whole skin*
+  switch on, Mosaic, Not a Thing and Glass change more than the colours: icons,
+  font, Now Playing screen or control centre, depending on the skin.
+  *Settings > Appearance.*
+- **Accent colours.** 36 ready-made colours, plus hue and saturation sliders
+  for any other. *Settings > Appearance > Accent colour.*
 - **Fonts and icon packs.** 14 fonts and 8 icon packs to choose from, with previews.
 - **YouTube Music.** Search, albums, artists, playlists and playback, with no
   account: Wi-Fi is all it needs. The catalogue follows the language you pick in
@@ -162,6 +172,15 @@ original [README](README.sonix.md). On top of that:
   OAuth client, see [ap80/BUILD.md](ap80/BUILD.md#streaming-keys); without one
   there is no sign-in button.
 - **Small fixes for the narrow screen**: scrolling labels, Flappy Bird, the top bar.
+- **USB DAC mode** that plays from a Windows computer, with the equaliser and
+  PEQ applied if you want.
+- **Game Boy emulator** (Gearboy) that fills the 360-pixel screen.
+- **Energy Saver**, smooth page animations, synced lyrics on every Now Playing
+  screen, auto sleep timer, Last.fm and ListenBrainz scrobbling.
+
+## What changed in each version
+
+The newest version is at the bottom.
 
 New in 1.6, taken from other Sonix forks (see Credits):
 
@@ -233,7 +252,7 @@ New in 1.9:
 Also in 1.9, more from other Sonix forks (see Credits):
 
 - **Album grid.** Albums, artists and playlists as a grid of covers, two, three
-  or four to a line. *Music > gear icon > Library > Album grid.*
+  or four to a line. *Settings > Music > Library > Cover grid* (since 2.0.1).
 
   | Two to a line | Three to a line |
   |:---:|:---:|
