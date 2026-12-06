@@ -5,6 +5,8 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/keyboard.h"
+#include "src/system/core/lang.h"
 #include "src/gui/shell/theme.h"
 
 static void debounce_cb(lv_timer_t *timer) {
@@ -40,6 +42,31 @@ static void clear_clicked_cb(lv_event_t *e) {
 	}
 }
 
+static void keyboard_accept_cb(lv_event_t *e) {
+	listfilter_hide_keyboard(lv_event_get_user_data(e));
+}
+
+// The player has no hardware keys to type with: a tap into the field brings
+// up the on-screen keyboard along the bottom of the screen the list is on.
+static void field_clicked_cb(lv_event_t *e) {
+	listfilter_t *lf = lv_event_get_user_data(e);
+	if (!lf->keyboard) {
+		lv_obj_t *screen = lv_obj_get_screen(lf->container);
+		lf->keyboard = keyboard_create(screen, lv_obj_get_width(screen), 316, lf->field, NULL, "ok",
+									   keyboard_accept_cb, lf);
+		keyboard_style_caret(lf->field);
+	}
+	keyboard_reset(lf->keyboard);
+	keyboard_set_visible(lf->keyboard, true);
+	lv_obj_move_foreground(keyboard_obj(lf->keyboard));
+}
+
+void listfilter_hide_keyboard(listfilter_t *lf) {
+	if (lf && lf->keyboard) {
+		keyboard_set_visible(lf->keyboard, false);
+	}
+}
+
 void listfilter_create(listfilter_t *lf, lv_obj_t *parent, int width, int height) {
 	memset(lf, 0, sizeof(*lf));
 	lf->container = lv_obj_create(parent);
@@ -49,7 +76,7 @@ void listfilter_create(listfilter_t *lf, lv_obj_t *parent, int width, int height
 
 	lf->field = lv_textarea_create(lf->container);
 	lv_textarea_set_one_line(lf->field, true);
-	lv_textarea_set_placeholder_text(lf->field, "Filter...");
+	lv_textarea_set_placeholder_text(lf->field, tr("search"));
 	lv_obj_set_size(lf->field, width, height);
 	lv_obj_align(lf->field, LV_ALIGN_LEFT_MID, 0, 0);
 	lv_obj_add_style(lf->field, &theme_style_card, 0);
@@ -60,6 +87,7 @@ void listfilter_create(listfilter_t *lf, lv_obj_t *parent, int width, int height
 	lv_obj_set_style_text_font(lf->field, &font_ui_20, 0);
 	lv_obj_add_flag(lf->field, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(lf->field, field_changed_cb, LV_EVENT_VALUE_CHANGED, lf);
+	lv_obj_add_event_cb(lf->field, field_clicked_cb, LV_EVENT_CLICKED, lf);
 
 	lf->clear_btn = lv_btn_create(lf->container);
 	lv_obj_set_size(lf->clear_btn, 40, 40);
@@ -96,6 +124,7 @@ const char *listfilter_get(listfilter_t *lf) {
 
 void listfilter_set(listfilter_t *lf, const char *text) {
 	if (!lf || !lf->field) return;
+	listfilter_hide_keyboard(lf);
 	lv_textarea_set_text(lf->field, text ? text : "");
 	snprintf(lf->pending, sizeof(lf->pending), "%s", text ? text : "");
 }

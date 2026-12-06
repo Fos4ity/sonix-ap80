@@ -15,11 +15,14 @@ typedef struct listfilter {
 	listfilter_change_cb on_change;
 	void *user;
 	char pending[256];
+	struct keyboard_s *keyboard; // built on the first tap into the field
 } listfilter_t;
 
 void listfilter_create(listfilter_t *lf, lv_obj_t *parent, int width, int height);
 void listfilter_destroy(listfilter_t *lf);
 const char *listfilter_get(listfilter_t *lf);
 void listfilter_set(listfilter_t *lf, const char *text);
+// Puts the on-screen keyboard away, if it is up.
+void listfilter_hide_keyboard(listfilter_t *lf);
 
 #endif

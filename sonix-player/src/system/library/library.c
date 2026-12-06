@@ -3314,6 +3314,74 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 	return library_index_open_filtered(kind, filter, value, NULL, order, desc);
 }
 
+// The filter field over a list: keeps the rows whose name (or, for a track or
+// an album, its artist) holds every word typed, folded the way the library
+// folds names, so "beatles abbey" finds "Abbey Road" by The Beatles. Done on
+// the finished handle, row by row, rather than in SQL: every list kind has
+// its own query, and this one pass works for all of them.
+struct query_walk {
+	char words[8][128];
+	int nwords;
+	const struct library_index *ix;
+	int32_t *keep;
+	int kept;
+	int at;
+};
+
+static bool query_row_cb(const char *name, const char *path, const char *artist, void *user) {
+	(void)path;
+	struct query_walk *w = user;
+	char hay[1024];
+	size_t n = fold_text(name ? name : "", hay, sizeof(hay));
+	if (artist && artist[0] && n + 2 < sizeof(hay)) {
+		hay[n++] = ' ';
+		fold_text(artist, hay + n, sizeof(hay) - n);
+	}
+	bool all = true;
+	for (int i = 0; i < w->nwords && all; i++) {
+		all = strstr(hay, w->words[i]) != NULL;
+	}
+	if (all) {
+		w->keep[w->kept++] = w->ix->rows[w->at];
+	}
+	w->at++;
+	return true;
+}
+
+static void index_apply_query(struct library_index *ix, const char *query) {
+	struct query_walk *w = calloc(1, sizeof(*w));
+	if (!w) {
+		return;
+	}
+	char folded[512];
+	fold_text(query, folded, sizeof(folded));
+	char *save = NULL;
+	for (char *tok = strtok_r(folded, " ", &save); tok && w->nwords < 8; tok = strtok_r(NULL, " ", &save)) {
+		snprintf(w->words[w->nwords++], sizeof(w->words[0]), "%s", tok);
+	}
+	if (w->nwords == 0 || ix->count == 0) {
+		free(w);
+		return;
+	}
+	w->keep = malloc((size_t)ix->count * sizeof(*w->keep));
+	if (!w->keep) {
+		free(w);
+		return;
+	}
+	w->ix = ix;
+	// Walked in stored (ascending) order so `at` is the row's slot.
+	bool desc = ix->desc;
+	ix->desc = false;
+	library_index_window(ix, 0, ix->count, query_row_cb, w);
+	ix->desc = desc;
+	free(ix->rows);
+	ix->rows = w->keep;
+	ix->count = w->kept;
+	// The A-Z strip counted the whole list; a filtered one goes without.
+	ix->buckets_valid = false;
+	free(w);
+}
+
 library_index_t *library_index_open_filtered(library_list_t kind, library_filter_t filter, const char *value,
 											 const char *query, library_order_t order, bool desc) {
 	struct library_index *ix = calloc(1, sizeof(*ix));
@@ -3480,6 +3548,9 @@ library_index_t *library_index_open_filtered(library_list_t kind, library_filter
 		fprintf(stderr, "library: list of %d rows built in %u ms\n", ix->count, elapsed);
 	}
 
+	if (query && query[0]) {
+		index_apply_query(ix, query);
+	}
 	return ix;
 }
 
