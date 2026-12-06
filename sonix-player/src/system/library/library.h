@@ -199,6 +199,11 @@ bool library_is_open(void);
 // True from the moment a scan starts until its thread has finished.
 bool library_scan_running(void);
 
+// Reads `count` files again on the scan thread and files them under the tags
+// they have now, corrections included (tagfix.h). False when a scan is already
+// running or there is no index; library_scan_running() is true until it is done.
+bool library_retag_files(const char *const *paths, int count);
+
 // Tracks written to the index so far -- what the progress page counts up.
 int library_scan_found(void);
 
