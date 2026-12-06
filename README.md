@@ -386,6 +386,41 @@ New in 2.0.7:
 - The Glass, Mosaic and Not a Thing skins have their own accent colour. While
   one of them is on, the accent colour card is faded and a short note says why.
 
+New in 2.0.8:
+
+- **Original player layouts are back.** *Settings > Music > Player style*
+  offers Waveform and Alternative again, next to Standard, Square, Carousel
+  and Glass.
+- **Multi-disc albums are one album.** Albums named like "Album (CD1)" and
+  "Album (CD2)", or kept in CD01 / CD02 folders, now show as one album with a
+  heading for each disc. Your library is re-sorted once by itself, no rescan.
+- **Find tags online.** On an album page tap the magnifier in the corner, or
+  choose *Find tags online* in a track's menu. Sonix searches MusicBrainz,
+  shows the albums it found and the new titles, and *Apply* fixes them. The
+  fixes are kept in Sonix's library (`sonix/tag_fixes.txt`), so your music
+  files are never changed; *Original tags* at the top of the results undoes
+  them. Needs Wi-Fi.
+- **Filter field in the lists.** Albums, artists and the other library lists
+  have a field at the top: type a few letters to keep only the matching rows.
+- **Natural sort**: "Track 2" now comes before "Track 10".
+- **Standby time on a slider**, from 1 minute to 12 hours, plus a *Custom*
+  field. *Settings > Power.*
+- **YouTube Music plays sooner and more reliably.** A track starts while the
+  rest is still downloading, tracks are no longer cut short or skipped, and
+  Opus tracks no longer stop early. New: *Start mix* on a song (a radio of
+  similar songs), and search finds official playlists.
+- **Screensaver visualizer.** With the album cover as the screensaver you can
+  add a moving spectrum, Neon or LED. *Settings > Screen > Screensaver >
+  Visualizer.*
+- **Bigger volume steps**: one press of a volume key can now change the
+  volume by up to 10 percent (*Volume steps*).
+- **Fix**: on the Music tiles page, swiping on the bottom strip scrolls the
+  page first and opens Cover Flow only at the end of the page.
+
+The YouTube Music, list filter, natural sort, standby slider and visualizer
+work comes from other Sonix forks, by Triana Yulianto, CookieCaptainD and
+mr-f0xx (see Credits). Your sign-ins, keys and settings are kept by the update.
+
 ## How it works
 
 ```

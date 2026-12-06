@@ -40,6 +40,10 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **A-Z bar** on the side when you scroll a long list.
 - **Sorting works with every alphabet**, ignores upper and lower case and accents, and skips words like "The" at the start (you can turn that off).
 - **Albums with the same name stay apart** when they belong to different artists or folders.
+- **Multi-disc albums are one album** - names like "Album (CD1)" and "Album (CD2)", or CD01 / CD02 folders, are shown as one album with a heading for each disc.
+- **Find tags online** - look up an album on MusicBrainz from its page or a track's menu and fix wrong or missing titles. The fixes are kept in Sonix's library (`sonix/tag_fixes.txt`); your music files are never changed, and *Original tags* undoes them.
+- **Filter field** in the album and artist lists: type a few letters to keep only the matching rows.
+- **Natural sort** - "Track 2" comes before "Track 10".
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
@@ -104,7 +108,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **The same volume curve** as the stock player.
 - **Remember volume** - one level for each output: 3.5 mm, 4.4 mm, USB-C and Bluetooth.
 - **Volume limit** - a maximum volume for each output.
-- **Volume steps** - how much one press of the volume key changes the volume.
+- **Volume steps** - how much one press of the volume key changes the volume, from 1 to 10 percent.
 - **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off.
 - **USB DAC** - connect the player to a computer and it becomes its sound card, from 32 kHz to 384 kHz. The switch on its page applies the equaliser, PEQ and MSEB to what the computer plays, and the buttons beside it open the equaliser and the PEQ. You can choose whether it charges at the same time.
 - **USB audio out** - plug a USB DAC or USB-C headphones into the player.
@@ -204,7 +208,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Dark and light theme**, 36 ready-made accent colours (or any colour with the hue and saturation sliders), and a **dynamic tint** that colours the whole interface with the accent.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
 - **Brightness** down to 1%, **screen-off time**, **double tap to wake** (not on the AP80 Pro Max), and **rotate the screen** by 180°.
-- **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.
+- **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder. With the cover you can add a moving spectrum visualizer, Neon or LED (*Settings > Screen > Screensaver > Visualizer*).
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II, 480x800 on the R1 or 360x640 on the AP80 Pro Max.
 - **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
