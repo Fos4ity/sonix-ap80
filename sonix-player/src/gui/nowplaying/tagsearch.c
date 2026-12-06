@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/medialist.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -59,6 +60,11 @@ static bool previewing;
 static int *match; // per local file: an index into picked.tracks, or -1
 
 static bool busy; // a search or a lookup is out
+static bool opened_from_player;
+// The album's value in the library before Apply, and a file of it: once the
+// files are read again the list showing that album follows it to its new name.
+static char album_before[256];
+static char album_file[1024];
 static lv_timer_t *retag_timer;
 
 // ---------------------------------------------------------------------------
@@ -251,9 +257,15 @@ static void retag_tick_cb(lv_timer_t *t) {
 	retag_timer = NULL;
 	device_state_reread_tags();
 	player_refresh_now_playing();
+	char album_after[256] = "";
+	if (album_before[0] && album_file[0] && library_track_album_value(album_file, album_after, sizeof(album_after)) &&
+		album_after[0] && strcmp(album_after, album_before) != 0) {
+		medialist_album_renamed(album_before, album_after);
+	}
 }
 
 static void retag_watch(void) {
+	snprintf(album_file, sizeof(album_file), "%s", local_count > 0 ? locals[0].path : "");
 	if (!retag_timer) {
 		retag_timer = lv_timer_create(retag_tick_cb, RETAG_POLL_MS, NULL);
 	}
@@ -353,6 +365,8 @@ typedef struct {
 	mb_release_t *releases;
 	int count;
 	bool has_fixes;
+	bool from_player;
+	char album_value[256]; // the album's value in the library, see library_track_album_value()
 } search_job_t;
 
 typedef struct {
@@ -383,6 +397,8 @@ static void search_done(void *arg) {
 	locals = job->locals;
 	local_count = job->local_count;
 	has_fixes = job->has_fixes;
+	opened_from_player = job->from_player;
+	snprintf(album_before, sizeof(album_before), "%s", job->album_value);
 	free(releases);
 	releases = job->releases;
 	release_count = job->count;
@@ -401,9 +417,14 @@ static void search_done(void *arg) {
 		search_error(MB_NOT_FOUND);
 	}
 
-	player_sheet_close(false);
-	switch_screen(tagsearch_screen);
-	switcher_set_player_return(tagsearch_screen);
+	if (opened_from_player) {
+		player_sheet_close(false);
+		switch_screen(tagsearch_screen);
+		switcher_set_player_return(tagsearch_screen);
+	} else {
+		switch_screen(tagsearch_screen);
+		switcher_set_player_return(NULL);
+	}
 }
 
 static void *search_worker(void *arg) {
@@ -514,14 +535,15 @@ static bool collect_cb(const char *name, const char *path, const char *artist, v
 	return true;
 }
 
-void tagsearch_start(void) {
+// Looks up the album of the file at `path`. `from_player`: opened over the
+// player, and back from the page returns there; otherwise to the list it was
+// opened from.
+static void start_for(const char *path, bool from_player) {
 	if (busy) {
 		toast_busy_dismissable("tags_searching");
 		return;
 	}
-	device_state_t state;
-	device_state_get(&state);
-	if (!player_playing_local_file() || strstr(state.current_file, "?track=")) {
+	if (!path || !path[0] || strstr(path, "?track=")) {
 		toast_error("tags_not_local");
 		return;
 	}
@@ -536,34 +558,40 @@ void tagsearch_start(void) {
 
 	search_job_t *job = calloc(1, sizeof(*job));
 	collect_t c = {calloc(MAX_LOCAL, sizeof(local_t)), 0};
-	if (!job || !c.items) {
+	song_metadata_t *tags = malloc(sizeof(*tags));
+	if (!job || !c.items || !tags) {
 		free(job);
 		free(c.items);
+		free(tags);
 		return;
 	}
 	char album[256] = "";
-	if (library_track_album_value(state.current_file, album, sizeof(album)) && album[0]) {
+	if (library_track_album_value(path, album, sizeof(album)) && album[0]) {
 		library_for_each(LIBRARY_LIST_TRACKS, LIBRARY_FILTER_ALBUM, album, collect_cb, &c);
 	}
 	bool found_self = false;
 	for (int i = 0; i < c.count && !found_self; i++) {
-		found_self = strcmp(c.items[i].path, state.current_file) == 0;
+		found_self = strcmp(c.items[i].path, path) == 0;
 	}
 	if (!found_self) {
 		c.count = 0;
-		collect_cb(NULL, state.current_file, NULL, &c);
+		collect_cb(NULL, path, NULL, &c);
 	}
 	qsort(c.items, (size_t)c.count, sizeof(local_t), path_cmp);
 
 	job->locals = c.items;
 	job->local_count = c.count;
-	// The album as the player shows it; without one the folder's name, which
-	// is how most rips are named.
-	if (state.metadata.album[0]) {
-		snprintf(job->album, sizeof(job->album), "%s", state.metadata.album);
+	job->from_player = from_player;
+	snprintf(job->album_value, sizeof(job->album_value), "%s", album);
+
+	// The album as the tags name it; without one the folder's name, which is
+	// how most rips are named.
+	metadata_read(path, tags);
+	if (tags->album[0]) {
+		snprintf(job->album, sizeof(job->album), "%s", tags->album);
 	} else {
 		char folder[1024];
-		snprintf(folder, sizeof(folder), "%s", state.current_file);
+		snprintf(folder, sizeof(folder), "%s", path);
 		char *slash = strrchr(folder, '/');
 		if (slash) {
 			*slash = '\0';
@@ -571,14 +599,26 @@ void tagsearch_start(void) {
 		slash = strrchr(folder, '/');
 		snprintf(job->album, sizeof(job->album), "%.255s", slash ? slash + 1 : folder);
 	}
-	snprintf(job->artist, sizeof(job->artist), "%s",
-			 state.metadata.album_artist[0] ? state.metadata.album_artist : state.metadata.artist);
+	snprintf(job->artist, sizeof(job->artist), "%s", tags->album_artist[0] ? tags->album_artist : tags->artist);
+	free(tags);
 
 	if (!start_thread(search_worker, job)) {
 		free(job->locals);
 		free(job);
 	}
 }
+
+void tagsearch_start(void) {
+	device_state_t state;
+	device_state_get(&state);
+	if (!player_playing_local_file()) {
+		toast_error("tags_not_local");
+		return;
+	}
+	start_for(state.current_file, true);
+}
+
+void tagsearch_open_album(const char *path) { start_for(path, false); }
 
 // ---------------------------------------------------------------------------
 // rows
