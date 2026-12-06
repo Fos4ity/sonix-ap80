@@ -201,7 +201,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **In-line remote** - on wired headphones: one click play/pause, two clicks next chapter or track, three clicks previous, hold rewind, click then hold fast-forward. USB-C headphones with buttons work too.
 - **Lock the buttons** with the screen off: volume down + power. The power button and the remote always work.
 - **Keyboard** - eleven layouts (English, Italian, German, Spanish, French, Dutch, Polish, Brazilian Portuguese, Czech, Russian, Japanese), as a full keyboard or as a phone keypad (T9). Japanese types romaji as hiragana or katakana, has a ten-key kana pad (tap a key again, or flick it, for the next kana of its row) and offers kanji candidates for the hiragana before the caret.
-- **Screenshots** - turn them on in Settings > Buttons, then press volume up + power, or hold previous + next together, to save the screen to the card.
+- **Screenshots** - turn them on in Settings > Buttons, then press volume up + power, or hold previous + next together, to save the screen to the card. Only while the screen is on.
 
 ## Screen and appearance
 
