@@ -17,6 +17,7 @@
 #include "src/system/streaming/abs_download.h"
 #include "src/system/streaming/audiobookshelf.h"
 #include "src/system/library/audiobookdb.h"
+#include "src/system/library/playcount.h"
 #include "src/system/library/library.h"
 #include "src/system/core/logging.h"
 #include "src/system/bluetooth/btlog.h"
@@ -717,6 +718,7 @@ static void storage_export(void) {
 	// storage_restore() re-arms the queue when the card comes back.
 	abs_download_quiesce_storage();
 
+	playcount_flush(); // listening time not yet written to the statistics
 	library_close();
 	audiobookdb_close();
 	logging_suspend_for_usb();

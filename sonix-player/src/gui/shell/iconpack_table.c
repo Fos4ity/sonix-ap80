@@ -236,6 +236,7 @@ iconpack_entry_t iconpack_table[] = {
 	{&icon_menu_year, "year", false},
 	{&icon_menu_favourites, "favourites", false},
 	{&icon_menu_most_played, "most-played", false},
+	{&icon_menu_stats, "stats", false},
 	{&icon_menu_explorer, "explorer", false},
 	{&icon_menu_playlist, "playlist", false},
 	{&icon_menu_streaming, "streaming", false},

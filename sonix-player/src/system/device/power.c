@@ -9,6 +9,7 @@
 #include "lvgl/src/misc/lv_timer_private.h"
 
 #include "src/gui/library/browser.h"
+#include "src/system/library/playcount.h"
 #include "src/system/audio/waveform.h"
 #include "src/system/device/ota.h"
 #include "src/system/device/system.h"
@@ -1314,6 +1315,9 @@ void power_shutdown(void) {
 	// And where the file browser had got to: its scroll is written on a debounce
 	// too, and the page is not unloaded on the way down.
 	browser_state_flush();
+
+	// And the listening time of the track playing, for the statistics.
+	playcount_flush();
 
 	// The time goes into the RTC before anything else, exactly as the stock
 	// player does on its way out: whatever the clock has learned since it was

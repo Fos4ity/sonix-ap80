@@ -157,6 +157,12 @@ static lv_obj_t *ntp_lyrics_anchor(void);
 static void ntp_lyrics_changed(void);
 static void ntp_words_wanted(void);
 static bool ntp_page_on(void);
+// The cover screen over Now Playing (coverscreen.inc, included beside them).
+static void cvs_init(void);
+static void cvs_cover_landed(const char *path);
+static void cvs_sync_texts(void);
+static void cvs_status(audio_status_t status);
+static void cvs_on_open(void);
 
 // The glass card is up when it is the layout picked on the Player style page,
 // or when the Glass skin is worn with its glass player on. A skin that brings a
@@ -1081,6 +1087,7 @@ static void apply_playback_status(audio_status_t status) {
 	bool playing = (status == AUDIO_STATUS_PLAYING);
 	tnp_status(status);
 	ntp_status(status);
+	cvs_status(status);
 
 	// The glyph is the accent colour, always: play and pause are the same
 	// control in two states. Only the disc under it changes (see
@@ -2103,6 +2110,7 @@ static const lv_image_dsc_t *lyrics_backdrop(void) {
 static void lyrics_head_sync(void) {
 	tnp_sync_texts();
 	ntp_sync_texts();
+	cvs_sync_texts();
 	if (!lyrics_head || !song_title_label || !song_artist_label) {
 		return;
 	}
@@ -4278,6 +4286,7 @@ static void apply_cover_result(void) {
 
 		// The words' background, ready before they are pulled in.
 		lyrics_bg_prepare();
+		cvs_cover_landed(cover_shown_path);
 
 		lv_obj_invalidate(cover_panel);
 		lv_obj_invalidate(player_menu);
@@ -4285,6 +4294,7 @@ static void apply_cover_result(void) {
 	if (!has_cover) {
 		cover_shown_id = 0; // nothing to compare the next track against
 		lyrics_bg_forget(); // no picture, nothing to blur
+		cvs_cover_landed(NULL);
 		if (cover_fade_hide_placeholder) {
 			cover_fade_hide_placeholder = false;
 			cover_show(false);
@@ -6326,6 +6336,7 @@ void player_sheet_open(bool animate) {
 	// finger: the text look's page arrives in its own way then.
 	bool from_rest = animate && (lv_obj_is_hidden(player_screen) || lv_obj_get_x(player_screen) >= sheet_width);
 
+	bool was_open = sheet_open;
 	if (!sheet_open) {
 		// Remember the opener: leaving the player must always land back here,
 		// whatever the pages under the sheet did in the meantime.
@@ -6354,6 +6365,9 @@ void player_sheet_open(bool animate) {
 
 	ntp_ensure();
 	tnp_ensure();
+	if (!was_open) {
+		cvs_on_open();
+	}
 	if (tnp_on() && from_rest && motion_enabled()) {
 		sheet_move_to(0, false);
 		tnp_enter();
@@ -6588,6 +6602,7 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 
 #include "src/gui/nowplaying/textplayer.inc"
 #include "src/gui/nowplaying/turntable.inc"
+#include "src/gui/nowplaying/coverscreen.inc"
 static bool ntp_page_on(void) { return ntp_root != NULL; }
 
 // Builds the player sheet: artwork, controls and the poll that drives them.
@@ -7330,6 +7345,7 @@ void player_init(gui_config_t *cfg) {
 	theme_register_refresh(player_refresh_theme);
 	tnp_ensure();
 	ntp_ensure();
+	cvs_init();
 }
 
 

@@ -426,6 +426,7 @@ COLOR_ICONS = [
     ("year.png", "menu_year", SECTION_ICON_SIZE),
     ("favourites.png", "menu_favourites", SECTION_ICON_SIZE),
     ("most-played.png", "menu_most_played", SECTION_ICON_SIZE),
+    ("stats.png", "menu_stats", SECTION_ICON_SIZE),
     ("explorer.png", "menu_explorer", SECTION_ICON_SIZE),
     ("playlist.png", "menu_playlist", SECTION_ICON_SIZE),
     ("streaming.png", "menu_streaming", MAIN_MENU_ICON_SIZE),

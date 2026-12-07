@@ -112,6 +112,16 @@ typedef enum {
 	PLAYER_DOUBLE_TAP_OFF = 3,        // disabled
 } player_double_tap_action_t;
 
+// The cover screen: Now Playing opens on the artwork over the whole screen,
+// and a swipe up shows the player under it. One picker, one of three.
+typedef enum {
+	PLAYER_COVER_SCREEN_OFF = 0,
+	PLAYER_COVER_SCREEN_WHOLE = 1, // the square sleeve across the width, on its own blur
+	PLAYER_COVER_SCREEN_FILL = 2,  // the sleeve cropped to fill the screen
+} player_cover_screen_t;
+player_cover_screen_t player_cover_screen_get(void);
+void player_cover_screen_set(player_cover_screen_t mode);
+
 player_double_tap_action_t player_double_tap_get(void);
 void player_double_tap_set(player_double_tap_action_t action);
 
