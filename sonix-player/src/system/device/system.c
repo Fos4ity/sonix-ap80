@@ -51,6 +51,7 @@
 #include "src/system/streaming/radio.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/ytmcache.h"
+#include "src/system/library/playcount.h"
 #include "src/system/library/library.h"
 #include "src/system/core/logging.h"
 #include "src/system/library/playlists.h"
@@ -880,6 +881,7 @@ static void card_databases_detach(void) {
 
 	logging_suspend_for_usb(); // closes the on-card log file
 	btlog_card_release();
+	playcount_flush(); // listening time not yet written to the statistics
 	library_close();
 	audiobookdb_close();
 	printf("storage: card databases closed for removal\n");

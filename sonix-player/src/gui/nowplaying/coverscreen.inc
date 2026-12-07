@@ -1,0 +1,429 @@
+// ---------------------------------------------------------------------------
+// The cover screen (Player style > Cover screen): Now Playing opens on the
+// track's artwork over the whole screen, and a swipe up pulls the usual player
+// out from under it. It lies over whichever player the skin and the layout
+// bring, so it works the same in all of them.
+//
+// Two looks, one picker:
+//   Whole cover -- the square sleeve across the full width, on a blurred and
+//                  dimmed copy of itself that fills the rest of the tall screen;
+//   Fill        -- the sleeve cropped to the shape of the screen, edge to edge.
+// The pictures are made for the screen on a worker thread from the same file
+// the player's own cover came from, when that cover lands; the same sleeve on
+// the next track of an album is not made again. Included by player.c.
+// ---------------------------------------------------------------------------
+
+#define CVS_SLIDE_MS 240
+#define CVS_PULL_PX 56	   // a press carried this far up (and twice more up than sideways)
+#define CVS_SHADE_H 230	   // the darkening behind the title, from the bottom edge
+#define CVS_TEXT_BOTTOM 46 // the artist line's bottom, above the handle
+
+static lv_obj_t *cvs_root;
+static lv_obj_t *cvs_bg;
+static lv_obj_t *cvs_art;
+static lv_obj_t *cvs_shade;
+static lv_obj_t *cvs_title;
+static lv_obj_t *cvs_artist;
+static lv_obj_t *cvs_handle;
+static lv_obj_t *cvs_state; // pause mark beside the title while paused
+static cover_image_t cvs_bg_pic, cvs_art_pic;
+static bool cvs_have;	  // pictures for the track playing are in place
+static bool cvs_up;		  // the cover is over the player
+static bool cvs_dragged;  // this press became the pull up: no tap follows
+static bool cvs_dismissed; // pushed away since Now Playing last opened
+static lv_point_t cvs_from;
+static unsigned cvs_generation;
+static int cvs_built_mode; // the look the pictures in place were made for
+static char cvs_path[512]; // the file they were made from
+static lv_timer_t *cvs_top_timer;
+static void cvs_show(void);
+
+// The player brings its own parts forward now and then (a badge, the pause
+// veil); while the cover is up it has to stay above all of them.
+static void cvs_keep_on_top(lv_timer_t *t) {
+	(void)t;
+	if (!cvs_up || !cvs_root) {
+		lv_timer_pause(cvs_top_timer);
+		return;
+	}
+	lv_obj_t *parent = lv_obj_get_parent(cvs_root);
+	if (lv_obj_get_index(cvs_root) != (int32_t)lv_obj_get_child_count(parent) - 1) {
+		lv_obj_move_foreground(cvs_root);
+	}
+}
+
+static player_cover_screen_t cvs_mode(void) {
+	long v = config_get_int("player", "cover_screen", PLAYER_COVER_SCREEN_OFF);
+	if (v < PLAYER_COVER_SCREEN_OFF || v > PLAYER_COVER_SCREEN_FILL) {
+		v = PLAYER_COVER_SCREEN_OFF;
+	}
+	return (player_cover_screen_t)v;
+}
+
+player_cover_screen_t player_cover_screen_get(void) { return cvs_mode(); }
+
+typedef struct {
+	unsigned generation;
+	int mode;
+	int w, h;
+	char path[512];
+	cover_image_t src; // the player's own cover, should the file give nothing
+	cover_image_t art, bg;
+} cvs_job_t;
+
+static void cvs_free_pics(void) {
+	if (cvs_bg) {
+		lv_image_set_src(cvs_bg, NULL);
+	}
+	if (cvs_art) {
+		lv_image_set_src(cvs_art, NULL);
+	}
+	cover_free(&cvs_bg_pic);
+	cover_free(&cvs_art_pic);
+	cvs_have = false;
+}
+
+static void cvs_hide_now(void) {
+	if (!cvs_root) {
+		return;
+	}
+	lv_anim_delete(cvs_root, NULL);
+	lv_obj_set_style_translate_y(cvs_root, 0, 0);
+	lv_obj_set_hidden(cvs_root, true);
+	cvs_up = false;
+	if (cvs_top_timer) {
+		lv_timer_pause(cvs_top_timer);
+	}
+}
+
+static void cvs_place(void) {
+	int w = (int)lv_obj_get_width(player_screen), h = (int)lv_obj_get_height(player_screen);
+	bool whole = cvs_built_mode == PLAYER_COVER_SCREEN_WHOLE && cvs_art_pic.pixels;
+	lv_obj_set_hidden(cvs_art, !whole);
+	if (whole) {
+		// The sleeve in the upper part, its middle a little above the
+		// screen's, so the title has the room under it.
+		int size = w;
+		lv_obj_set_size(cvs_art, size, size);
+		lv_obj_set_pos(cvs_art, 0, LV_MAX(0, (h - CVS_SHADE_H + 60 - size) / 2));
+	}
+}
+
+static void cvs_arrived(void *user) {
+	cvs_job_t *job = user;
+	if (job->generation != cvs_generation || !cvs_root || (!job->bg.pixels && !job->art.pixels)) {
+		cover_free(&job->art);
+		cover_free(&job->bg);
+		free(job);
+		return;
+	}
+	cvs_free_pics();
+	cvs_bg_pic = job->bg;
+	cvs_bg_pic.dsc.data = cvs_bg_pic.pixels; // struct moved, buffer didn't
+	cvs_art_pic = job->art;
+	cvs_art_pic.dsc.data = cvs_art_pic.pixels;
+	cvs_built_mode = job->mode;
+	snprintf(cvs_path, sizeof(cvs_path), "%s", job->path);
+	free(job);
+	if (cvs_bg_pic.pixels) {
+		lv_image_set_src(cvs_bg, &cvs_bg_pic.dsc);
+	}
+	if (cvs_art_pic.pixels) {
+		lv_image_set_src(cvs_art, &cvs_art_pic.dsc);
+	}
+	cvs_have = true;
+	cvs_place();
+	// Now Playing already open and the cover not pushed away yet (it opened
+	// before the picture was ready): it comes up now.
+	if (sheet_open && !cvs_dismissed && !cvs_up) {
+		cvs_show();
+	}
+}
+
+static void *cvs_worker(void *arg) {
+	cvs_job_t *job = arg;
+	thread_be_low_priority("cover screen");
+	bool ok = false;
+	if (job->mode == PLAYER_COVER_SCREEN_FILL) {
+		ok = job->path[0] && cover_load_for_file(job->path, job->w, job->h, COVER_FIT_COVER, &job->bg);
+		if (!ok) {
+			job->mode = PLAYER_COVER_SCREEN_WHOLE; // nothing to crop: the player's own sleeve, whole
+		}
+	}
+	if (job->mode == PLAYER_COVER_SCREEN_WHOLE) {
+		ok = job->path[0] && cover_load_for_file(job->path, job->w, job->w, COVER_FIT_CONTAIN, &job->art);
+		if (!ok && job->src.pixels) {
+			job->art = job->src;
+			memset(&job->src, 0, sizeof(job->src));
+			ok = true;
+		}
+		if (ok) {
+			job->art.dsc.data = job->art.pixels;
+			cover_blur_fill(&job->art, job->w, job->h, &job->bg);
+		}
+	}
+	cover_free(&job->src);
+	if (!gui_post(cvs_arrived, job)) {
+		cover_free(&job->art);
+		cover_free(&job->bg);
+		free(job);
+	}
+	return NULL;
+}
+
+// The player's sleeve has landed for `path` (NULL: the track has none).
+static void cvs_cover_landed(const char *path) {
+	player_cover_screen_t mode = cvs_mode();
+	if (mode == PLAYER_COVER_SCREEN_OFF || !cvs_root) {
+		return;
+	}
+	if (!path || !path[0] || !current_cover.pixels) {
+		cvs_generation++;
+		cvs_free_pics();
+		cvs_path[0] = '\0';
+		if (cvs_up) {
+			cvs_hide_now(); // nothing to show: the player itself
+		}
+		return;
+	}
+	if (cvs_have && (int)mode == cvs_built_mode && strcmp(path, cvs_path) == 0) {
+		return;
+	}
+	cvs_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	job->generation = ++cvs_generation;
+	job->mode = (int)mode;
+	job->w = (int)lv_obj_get_width(player_screen);
+	job->h = (int)lv_obj_get_height(player_screen);
+	snprintf(job->path, sizeof(job->path), "%s", path);
+	size_t size = current_cover.dsc.data_size;
+	job->src = current_cover;
+	job->src.pixels = malloc(size);
+	if (job->src.pixels) {
+		memcpy(job->src.pixels, current_cover.pixels, size);
+		job->src.dsc.data = job->src.pixels;
+	} else {
+		memset(&job->src, 0, sizeof(job->src));
+	}
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, cvs_worker, job) == 0) {
+		pthread_detach(thread);
+	} else {
+		cover_free(&job->src);
+		free(job);
+	}
+}
+
+// The same sleeve stays on screen, but the words under it may have changed.
+static void cvs_sync_texts(void) {
+	if (!cvs_root || !song_title_label || !song_artist_label) {
+		return;
+	}
+	lv_label_set_text(cvs_title, lv_label_get_text(song_title_label));
+	lv_label_set_text(cvs_artist, lv_label_get_text(song_artist_label));
+}
+
+static void cvs_status(audio_status_t status) {
+	if (cvs_state) {
+		lv_obj_set_hidden(cvs_state, status == AUDIO_STATUS_PLAYING);
+	}
+}
+
+static void cvs_slide_cb(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
+
+static void cvs_slid_away_cb(lv_anim_t *a) {
+	(void)a;
+	cvs_hide_now();
+}
+
+static void cvs_pull_away(void) {
+	if (!cvs_up) {
+		return;
+	}
+	cvs_dismissed = true;
+	if (!motion_enabled()) {
+		cvs_hide_now();
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, cvs_root);
+	lv_anim_set_exec_cb(&a, cvs_slide_cb);
+	lv_anim_set_values(&a, lv_obj_get_style_translate_y(cvs_root, 0), -(int32_t)lv_obj_get_height(cvs_root));
+	lv_anim_set_duration(&a, CVS_SLIDE_MS);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+	lv_anim_set_completed_cb(&a, cvs_slid_away_cb);
+	lv_anim_start(&a);
+}
+
+// Puts the cover over the player, as Now Playing opens.
+static void cvs_show(void) {
+	if (!cvs_root || cvs_mode() == PLAYER_COVER_SCREEN_OFF || !cvs_have) {
+		return;
+	}
+	cvs_sync_texts();
+	cvs_status(audio_get_status());
+	lv_anim_delete(cvs_root, NULL);
+	lv_obj_set_style_translate_y(cvs_root, 0, 0);
+	lv_obj_set_hidden(cvs_root, false);
+	lv_obj_move_foreground(cvs_root);
+	cvs_up = true;
+	lv_timer_resume(cvs_top_timer);
+}
+
+static void cvs_press_cb(lv_event_t *e) {
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) {
+		return;
+	}
+	lv_point_t at;
+	lv_indev_get_point(indev, &at);
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_PRESSED) {
+		cvs_from = at;
+		cvs_dragged = false;
+		return;
+	}
+	if (code == LV_EVENT_CLICKED) {
+		// A tap is play / pause; a drag of any kind is not a tap.
+		if (!cvs_dragged && !player_sheet_drag_active() && !switcher_back_drag_active()) {
+			play_btn_event_cb(e);
+			cvs_status(audio_get_status());
+		}
+		return;
+	}
+	if (player_sheet_drag_active() || !cvs_up) {
+		return;
+	}
+	int dx = at.x - cvs_from.x, dy = cvs_from.y - at.y; // dy: upwards
+	if (LV_ABS(dx) > 12 || LV_ABS(dy) > 12) {
+		cvs_dragged = true; // moved: not a tap, whatever it turns into
+	}
+	if (dy <= 0 || dy < 2 * LV_ABS(dx)) {
+		return;
+	}
+	if (dy < CVS_PULL_PX) {
+		lv_obj_set_style_translate_y(cvs_root, -dy / 2, 0); // follows the finger a little
+		return;
+	}
+	lv_indev_wait_release(indev);
+	cvs_pull_away();
+}
+
+static void cvs_release_cb(lv_event_t *e) {
+	(void)e;
+	// Let go before the pull counted: the cover settles back.
+	if (cvs_up && lv_obj_get_style_translate_y(cvs_root, 0) != 0 && !lv_anim_get(cvs_root, cvs_slide_cb)) {
+		lv_obj_set_style_translate_y(cvs_root, 0, 0);
+	}
+}
+
+// The player sheet opened from closed.
+static void cvs_on_open(void) {
+	cvs_dismissed = false;
+	if (cvs_mode() != PLAYER_COVER_SCREEN_OFF && cvs_have) {
+		cvs_show();
+	} else {
+		cvs_hide_now();
+	}
+}
+
+void player_cover_screen_set(player_cover_screen_t mode) {
+	if (mode < PLAYER_COVER_SCREEN_OFF || mode > PLAYER_COVER_SCREEN_FILL) {
+		mode = PLAYER_COVER_SCREEN_OFF;
+	}
+	config_set_int("player", "cover_screen", (int)mode);
+	config_save();
+	cvs_generation++;
+	cvs_hide_now();
+	cvs_free_pics();
+	cvs_path[0] = '\0';
+	if (mode != PLAYER_COVER_SCREEN_OFF && cover_shown_path[0] && current_cover.pixels) {
+		cvs_cover_landed(cover_shown_path);
+	}
+}
+
+static void cvs_init(void) {
+	int w = (int)lv_obj_get_width(player_screen), h = (int)lv_obj_get_height(player_screen);
+	cvs_root = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(cvs_root);
+	lv_obj_set_size(cvs_root, w, h);
+	lv_obj_set_pos(cvs_root, 0, 0);
+	lv_obj_set_style_bg_color(cvs_root, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(cvs_root, LV_OPA_COVER, 0);
+	lv_obj_set_scrollable(cvs_root, false);
+	lv_obj_set_clickable(cvs_root, true);
+	lv_obj_add_event_cb(cvs_root, cvs_press_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(cvs_root, cvs_press_cb, LV_EVENT_PRESSING, NULL);
+	lv_obj_add_event_cb(cvs_root, cvs_press_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(cvs_root, cvs_release_cb, LV_EVENT_RELEASED, NULL);
+	// A drag to the right still pushes Now Playing away, as on the player.
+	player_sheet_attach_drag(cvs_root, false);
+
+	cvs_bg = lv_image_create(cvs_root);
+	lv_obj_set_pos(cvs_bg, 0, 0);
+	lv_obj_set_size(cvs_bg, w, h);
+	lv_image_set_inner_align(cvs_bg, LV_IMAGE_ALIGN_CENTER);
+	lv_obj_set_clickable(cvs_bg, false);
+
+	cvs_art = lv_image_create(cvs_root);
+	// A small sleeve (never blown up by the decode) is stretched to the width.
+	lv_image_set_inner_align(cvs_art, LV_IMAGE_ALIGN_CONTAIN);
+	lv_obj_set_clickable(cvs_art, false);
+	lv_obj_set_hidden(cvs_art, true);
+
+	cvs_shade = lv_obj_create(cvs_root);
+	lv_obj_remove_style_all(cvs_shade);
+	lv_obj_set_size(cvs_shade, w, CVS_SHADE_H);
+	lv_obj_align(cvs_shade, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+	lv_obj_set_style_bg_opa(cvs_shade, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(cvs_shade, lv_color_black(), 0);
+	lv_obj_set_style_bg_grad_color(cvs_shade, lv_color_black(), 0);
+	lv_obj_set_style_bg_grad_dir(cvs_shade, LV_GRAD_DIR_VER, 0);
+	lv_obj_set_style_bg_main_opa(cvs_shade, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_bg_grad_opa(cvs_shade, LV_OPA_70, 0);
+	lv_obj_set_clickable(cvs_shade, false);
+
+	int pad = 22;
+	cvs_artist = lv_label_create(cvs_root);
+	lv_obj_set_width(cvs_artist, w - 2 * pad);
+	lv_label_set_long_mode(cvs_artist, LV_LABEL_LONG_DOT);
+	lv_obj_set_style_text_font(cvs_artist, &font_ui_20, 0);
+	lv_obj_set_style_text_color(cvs_artist, lv_color_white(), 0);
+	lv_obj_set_style_text_opa(cvs_artist, LV_OPA_80, 0);
+	lv_obj_align(cvs_artist, LV_ALIGN_BOTTOM_LEFT, pad, -CVS_TEXT_BOTTOM);
+	lv_label_set_text(cvs_artist, "");
+
+	cvs_title = lv_label_create(cvs_root);
+	lv_obj_set_width(cvs_title, w - 2 * pad - 34);
+	lv_label_set_long_mode(cvs_title, LV_LABEL_LONG_DOT);
+	lv_obj_set_style_text_font(cvs_title, &font_ui_28, 0);
+	lv_obj_set_style_text_color(cvs_title, lv_color_white(), 0);
+	lv_obj_align_to(cvs_title, cvs_artist, LV_ALIGN_OUT_TOP_LEFT, 0, -2);
+	lv_label_set_text(cvs_title, "");
+
+	cvs_state = lv_image_create(cvs_root);
+	lv_image_set_src(cvs_state, &icon_pause_status);
+	lv_obj_set_style_image_recolor(cvs_state, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(cvs_state, LV_OPA_COVER, 0);
+	lv_obj_align(cvs_state, LV_ALIGN_BOTTOM_RIGHT, -pad, -CVS_TEXT_BOTTOM - 6);
+	lv_obj_set_clickable(cvs_state, false);
+	lv_obj_set_hidden(cvs_state, true);
+
+	// The handle: says the cover can be pushed up.
+	cvs_handle = lv_obj_create(cvs_root);
+	lv_obj_remove_style_all(cvs_handle);
+	lv_obj_set_size(cvs_handle, 44, 5);
+	lv_obj_set_style_radius(cvs_handle, 3, 0);
+	lv_obj_set_style_bg_color(cvs_handle, lv_color_white(), 0);
+	lv_obj_set_style_bg_opa(cvs_handle, LV_OPA_60, 0);
+	lv_obj_align(cvs_handle, LV_ALIGN_BOTTOM_MID, 0, -18);
+	lv_obj_set_clickable(cvs_handle, false);
+
+	lv_obj_set_hidden(cvs_root, true);
+	cvs_built_mode = PLAYER_COVER_SCREEN_OFF;
+	cvs_top_timer = lv_timer_create(cvs_keep_on_top, 200, NULL);
+	lv_timer_pause(cvs_top_timer);
+}
