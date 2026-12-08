@@ -145,8 +145,8 @@ bool medialist_step_back_to_player(void);
 // the tracks strung out. What the search opens an artist with.
 void medialist_open_artist(const char *name);
 
-// An album was renamed (its tags corrected): the album page showing it under
-// `old_value`, when it is on screen, shows it again under `new_value`.
+// An album's tags were corrected: the album page showing it under `old_value`,
+// when it is on screen, is read again under `new_value` (which may be the same).
 void medialist_album_renamed(const char *old_value, const char *new_value);
 
 // Re-reads what is playing and moves the accent mark to whichever rows now
