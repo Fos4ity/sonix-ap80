@@ -51,6 +51,8 @@ lv_obj_t *medialist_albums_screen;
 // The text look's rows have no card to fill, and stand closer.
 #define TEXT_ROW_HEIGHT 80
 #define TEXT_ROW_GAP 4
+#define FILTER_ROOM 56 // the filter field and the gaps round it
+
 static int list_row_h(void) { return theme_text_menu() ? TEXT_ROW_HEIGHT : ROW_HEIGHT; }
 static int list_row_pitch(void) { return theme_text_menu() ? TEXT_ROW_HEIGHT + TEXT_ROW_GAP : ROW_PITCH; }
 #define ROW_RADIUS 12
@@ -301,6 +303,8 @@ typedef struct {
 	lv_obj_t *pivot;
 	int pivot_h;
 	bool pivot_on; // the row is this list's to show
+	// The height the filter field takes from the list, 0 on a list without one.
+	int filter_h;
 
 	// A list is either a query -- which is held as a handle over its row ids,
 	// four bytes a row, with the rows themselves read back a windowful at a
@@ -4802,6 +4806,12 @@ static void page_paint(panel_t *p) {
 // stands level with the chevron.
 static void list_place(panel_t *p, bool under_status_bar_only) {
 	int top = under_status_bar_only ? (int)p->cfg->top_bar_height : settingsrow_content_top(p->cfg) + p->pivot_h;
+	if (!under_status_bar_only && p->filter_h > 0 && p->listfilter.container) {
+		// The filter field has a line of its own, under the row of lists and
+		// the buttons at its end where the look has them.
+		lv_obj_align(p->listfilter.container, LV_ALIGN_TOP_LEFT, p->cfg->padding, top + 4);
+		top += p->filter_h;
+	}
 	lv_obj_set_size(p->list, p->cfg->screen_width, p->cfg->screen_height - top);
 	lv_obj_align(p->list, LV_ALIGN_TOP_LEFT, 0, top);
 	if (p->index_bar && !under_status_bar_only) {
@@ -6308,18 +6318,9 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// short and ordered on purpose, and keep their room.
 	bool show_filter = !p->from_paths && kind != LIBRARY_LIST_PLAYLIST &&
 					   !(kind == LIBRARY_LIST_TRACKS && filter != LIBRARY_FILTER_NONE);
-	{
-		int ct = settingsrow_content_top(p->cfg);
-		if (show_filter) {
-			lv_obj_set_hidden(p->listfilter.container, false);
-			lv_obj_set_y(p->list, ct + 56);
-			lv_obj_set_height(p->list, p->cfg->screen_height - (ct + 56));
-		} else {
-			lv_obj_set_hidden(p->listfilter.container, true);
-			lv_obj_set_y(p->list, ct);
-			lv_obj_set_height(p->list, p->cfg->screen_height - ct);
-		}
-	}
+	lv_obj_set_hidden(p->listfilter.container, !show_filter);
+	p->filter_h = show_filter ? FILTER_ROOM : 0;
+	list_place(p, false);
 
 	show_corner(p->reorder_btn, want_reorder);
 	show_corner(p->album_btn, want_album);
