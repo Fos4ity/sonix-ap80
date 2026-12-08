@@ -45,6 +45,8 @@ static bool cvs_pill_up;
 static lv_timer_t *cvs_pill_timer;
 static void cvs_show(void);
 static void cvs_pill_hide(void);
+static const void *cvs_glyph(const lv_image_dsc_t *icon);
+static void cvs_pill_build(void);
 
 // The player brings its own parts forward now and then (a badge, the pause
 // veil); while the cover is up it has to stay above all of them.
@@ -242,7 +244,7 @@ static void cvs_status(audio_status_t status) {
 		lv_obj_set_hidden(cvs_state, status == AUDIO_STATUS_PLAYING || cvs_pill_up);
 	}
 	if (cvs_pill_play) {
-		lv_image_set_src(cvs_pill_play, status == AUDIO_STATUS_PLAYING ? &icon_pause : &icon_play);
+		lv_image_set_src(cvs_pill_play, cvs_glyph(status == AUDIO_STATUS_PLAYING ? &icon_pause : &icon_play));
 	}
 }
 
@@ -253,8 +255,10 @@ static void cvs_texts_lift(int32_t by) {
 	lv_obj_set_style_translate_y(cvs_state, -by, 0);
 }
 
+// In from below the edge and back down out of it, fading as it goes.
 static void cvs_pill_fade_cb(void *obj, int32_t v) {
 	lv_obj_set_style_opa(obj, (lv_opa_t)v, 0);
+	lv_obj_set_style_translate_y(obj, (255 - v) * (CVS_PILL_H + CVS_PILL_BOTTOM) / 255, 0);
 	cvs_texts_lift((CVS_PILL_H + 14) * v / 255);
 }
 
@@ -277,7 +281,7 @@ static void cvs_pill_fade(bool in) {
 	lv_anim_set_var(&a, cvs_pill);
 	lv_anim_set_exec_cb(&a, cvs_pill_fade_cb);
 	lv_anim_set_values(&a, lv_obj_get_style_opa(cvs_pill, 0), in ? 255 : 0);
-	lv_anim_set_duration(&a, 180);
+	lv_anim_set_duration(&a, in ? 220 : 420);
 	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
 	lv_anim_set_completed_cb(&a, cvs_pill_faded_cb);
 	lv_anim_start(&a);
@@ -305,6 +309,7 @@ static void cvs_pill_show(void) {
 	if (!cvs_pill || cvs_pill_up) {
 		return;
 	}
+	cvs_pill_build(); // the skin may have changed since
 	cvs_pill_up = true;
 	lv_obj_set_hidden(cvs_pill, false);
 	cvs_pill_fade(true);
@@ -334,31 +339,170 @@ static void cvs_pill_btn_cb(lv_event_t *e) {
 	lv_timer_reset(cvs_pill_timer);
 }
 
-static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which) {
+// The pill takes the design of the skin worn whole, not only its colours:
+//   Not a Thing -- a black capsule with a thin white rim, the glyphs in dots,
+//                  play / pause a white disc;
+//   Mosaic      -- no capsule at all: the Metro media buttons, glyphs in thin
+//                  outlined circles straight on the cover;
+//   Glass       -- a frosted capsule, white rim and white glyphs;
+//   any other   -- a card of the skin in use, play / pause on its accent.
+enum { CVS_PILL_PLAIN, CVS_PILL_DOTS, CVS_PILL_METRO, CVS_PILL_GLASS };
+
+static int cvs_pill_look(void) {
+	if (theme_nothing_dressed()) {
+		return CVS_PILL_DOTS;
+	}
+	if (theme_glass_dressed()) {
+		return CVS_PILL_GLASS;
+	}
+	if (theme_flat_tiles()) {
+		return CVS_PILL_METRO;
+	}
+	return CVS_PILL_PLAIN;
+}
+
+static int cvs_pill_built = -1; // the look the pill was made in
+
+static const void *cvs_glyph(const lv_image_dsc_t *icon) {
+	return cvs_pill_built == CVS_PILL_DOTS ? dotglyph_get(icon) : (const void *)icon;
+}
+
+static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which, int look) {
+	bool play = which == 0;
 	lv_obj_t *btn = lv_obj_create(cvs_pill);
 	lv_obj_remove_style_all(btn);
-	lv_obj_set_size(btn, 64, 56);
-	lv_obj_set_style_radius(btn, 28, 0);
-	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	if (which == 0) {
-		// Play / pause on the skin's accent, as on the player.
-		lv_obj_set_size(btn, 56, 56);
-		lv_obj_add_style(btn, &theme_style_accent_bg, 0);
-		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-	}
 	lv_obj_set_scrollable(btn, false);
 	lv_obj_add_event_cb(btn, cvs_pill_btn_cb, LV_EVENT_CLICKED, (void *)(intptr_t)which);
+	lv_color_t glyph = lv_color_white();
+	switch (look) {
+	case CVS_PILL_DOTS:
+		lv_obj_set_size(btn, play ? 56 : 60, 56);
+		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(btn, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(btn, play ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_opa(btn, play ? LV_OPA_70 : LV_OPA_20, LV_STATE_PRESSED);
+		glyph = play ? lv_color_black() : lv_color_white();
+		break;
+	case CVS_PILL_METRO:
+		lv_obj_set_size(btn, play ? 64 : 52, play ? 64 : 52);
+		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_border_color(btn, lv_color_white(), 0);
+		lv_obj_set_style_border_width(btn, 2, 0);
+		lv_obj_set_style_bg_color(btn, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_opa(btn, LV_OPA_40, LV_STATE_PRESSED);
+		break;
+	case CVS_PILL_GLASS:
+		lv_obj_set_size(btn, play ? 56 : 60, 56);
+		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(btn, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(btn, play ? LV_OPA_30 : LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_opa(btn, LV_OPA_40, LV_STATE_PRESSED);
+		if (play) {
+			lv_obj_set_style_border_color(btn, lv_color_white(), 0);
+			lv_obj_set_style_border_opa(btn, LV_OPA_50, 0);
+			lv_obj_set_style_border_width(btn, 1, 0);
+		}
+		break;
+	default:
+		lv_obj_set_size(btn, play ? 56 : 64, 56);
+		lv_obj_set_style_radius(btn, play ? LV_RADIUS_CIRCLE : 28, 0);
+		lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
+		if (play) {
+			lv_obj_add_style(btn, &theme_style_accent_bg, 0);
+			lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+		}
+		break;
+	}
 	lv_obj_t *img = lv_image_create(btn);
-	lv_image_set_src(img, icon);
-	if (which == 0) {
-		lv_obj_set_style_image_recolor(img, lv_color_white(), 0);
-	} else {
+	lv_image_set_src(img, cvs_glyph(icon));
+	if (look == CVS_PILL_PLAIN && !play) {
 		lv_obj_add_style(img, &theme_style_icon, 0);
+	} else {
+		lv_obj_set_style_image_recolor(img, glyph, 0);
 	}
 	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
 	lv_obj_set_clickable(img, false);
 	lv_obj_center(img);
 	return img;
+}
+
+// Makes the pill again in the look of the skin now worn; nothing when it is
+// already in that look.
+static void cvs_pill_build(void) {
+	int look = cvs_pill_look();
+	if (cvs_pill && look == cvs_pill_built) {
+		return;
+	}
+	if (cvs_pill) {
+		lv_anim_delete(cvs_pill, NULL);
+		lv_obj_delete(cvs_pill);
+	}
+	cvs_pill_built = look;
+	int w = (int)lv_obj_get_width(player_screen);
+	cvs_pill = lv_obj_create(cvs_root);
+	lv_obj_remove_style_all(cvs_pill);
+	lv_obj_set_size(cvs_pill, LV_MIN(w - 44, 300), CVS_PILL_H);
+	lv_obj_align(cvs_pill, LV_ALIGN_BOTTOM_MID, 0, -CVS_PILL_BOTTOM);
+	lv_obj_set_style_pad_hor(cvs_pill, 12, 0);
+	switch (look) {
+	case CVS_PILL_DOTS:
+		lv_obj_set_style_radius(cvs_pill, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(cvs_pill, lv_color_black(), 0);
+		lv_obj_set_style_bg_opa(cvs_pill, LV_OPA_COVER, 0);
+		lv_obj_set_style_border_color(cvs_pill, lv_color_white(), 0);
+		lv_obj_set_style_border_opa(cvs_pill, LV_OPA_70, 0);
+		lv_obj_set_style_border_width(cvs_pill, 1, 0);
+		break;
+	case CVS_PILL_METRO:
+		break; // the buttons alone, on the cover
+	case CVS_PILL_GLASS:
+		lv_obj_set_style_radius(cvs_pill, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(cvs_pill, lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(cvs_pill, LV_OPA_20, 0);
+		lv_obj_set_style_border_color(cvs_pill, lv_color_white(), 0);
+		lv_obj_set_style_border_opa(cvs_pill, LV_OPA_40, 0);
+		lv_obj_set_style_border_width(cvs_pill, 1, 0);
+		lv_obj_set_style_shadow_color(cvs_pill, lv_color_black(), 0);
+		lv_obj_set_style_shadow_opa(cvs_pill, LV_OPA_30, 0);
+		lv_obj_set_style_shadow_width(cvs_pill, 24, 0);
+		break;
+	default:
+		// A card of the skin in use (its colours, border and corners).
+		lv_obj_add_style(cvs_pill, &theme_style_card, 0);
+		lv_obj_set_style_pad_ver(cvs_pill, 0, 0);
+		break;
+	}
+	lv_obj_set_flex_flow(cvs_pill, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(cvs_pill, look == CVS_PILL_METRO ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_SPACE_EVENLY,
+						  LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	if (look == CVS_PILL_METRO) {
+		lv_obj_set_style_pad_column(cvs_pill, 28, 0);
+	}
+	lv_obj_set_scrollable(cvs_pill, false);
+	cvs_pill_button(&icon_skip_back, -1, look);
+	cvs_pill_play = cvs_pill_button(&icon_play, 0, look);
+	cvs_pill_button(&icon_skip_forward, 1, look);
+	lv_obj_set_style_opa(cvs_pill, cvs_pill_up ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+	lv_obj_set_hidden(cvs_pill, !cvs_pill_up);
+}
+
+// The first time the cover is ever shown, the pill comes up by itself and
+// then slides down out of sight, so it is clear where to swipe it back from.
+static void cvs_hint_cb(lv_timer_t *t) {
+	(void)t;
+	cvs_pill_hide();
+}
+
+static void cvs_hint_once(void) {
+	if (config_get_bool("player", "cover_hint_seen", false)) {
+		return;
+	}
+	config_set_bool("player", "cover_hint_seen", true);
+	config_save();
+	cvs_pill_show();
+	lv_timer_t *t = lv_timer_create(cvs_hint_cb, 1800, NULL);
+	lv_timer_set_repeat_count(t, 1);
 }
 
 // Puts the cover over the player, as Now Playing opens.
@@ -374,6 +518,7 @@ static void cvs_show(void) {
 	lv_obj_move_foreground(cvs_root);
 	cvs_up = true;
 	lv_timer_resume(cvs_top_timer);
+	cvs_hint_once();
 }
 
 static void cvs_press_cb(lv_event_t *e) {
@@ -529,23 +674,7 @@ static void cvs_init(void) {
 	lv_obj_set_clickable(cvs_handle, false);
 
 	// The controls pill, brought up by a swipe up.
-	cvs_pill = lv_obj_create(cvs_root);
-	lv_obj_remove_style_all(cvs_pill);
-	lv_obj_set_size(cvs_pill, LV_MIN(w - 2 * pad, 300), CVS_PILL_H);
-	lv_obj_align(cvs_pill, LV_ALIGN_BOTTOM_MID, 0, -CVS_PILL_BOTTOM);
-	// Dressed as a card of the skin in use (its colours, border and corners),
-	// so it changes with the skin.
-	lv_obj_add_style(cvs_pill, &theme_style_card, 0);
-	lv_obj_set_style_pad_hor(cvs_pill, 12, 0);
-	lv_obj_set_style_pad_ver(cvs_pill, 0, 0);
-	lv_obj_set_flex_flow(cvs_pill, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(cvs_pill, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_scrollable(cvs_pill, false);
-	cvs_pill_button(&icon_skip_back, -1);
-	cvs_pill_play = cvs_pill_button(&icon_play, 0);
-	cvs_pill_button(&icon_skip_forward, 1);
-	lv_obj_set_style_opa(cvs_pill, LV_OPA_TRANSP, 0);
-	lv_obj_set_hidden(cvs_pill, true);
+	cvs_pill_build();
 	cvs_pill_timer = lv_timer_create(cvs_pill_idle_cb, CVS_PILL_IDLE_MS, NULL);
 	lv_timer_pause(cvs_pill_timer);
 
