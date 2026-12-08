@@ -774,6 +774,16 @@ static void text_fonts(void) {
 
 // What the page behind a tile holds, as a line of capitals: the names of its
 // own tiles, when it is a tiled page.
+// A tile's caption, whole. As a tile it may have been cut short with dots,
+// which LVGL writes into the text itself and takes back only at the label's
+// next refresh -- never, for a caption that is hidden. Setting the label's
+// own text takes them back at once.
+static const char *caption_whole(lv_obj_t *label) {
+	lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+	lv_label_set_text(label, NULL);
+	return lv_label_get_text(label);
+}
+
 static void text_subtitle(lv_obj_t *tile, char *out, size_t cap) {
 	out[0] = 0;
 	lv_obj_t *word = lv_obj_get_child(tile, TILE_WORD_CHILD);
@@ -795,7 +805,7 @@ static void text_subtitle(lv_obj_t *tile, char *out, size_t cap) {
 				continue;
 			}
 			char up[96];
-			text_case(up, sizeof(up), lv_label_get_text(l), true);
+			text_case(up, sizeof(up), caption_whole(l), true);
 			int w = snprintf(out + o, cap - o, "%s%s", o ? "  " : "", up);
 			if (w < 0 || (size_t)w >= cap - o) {
 				break;
@@ -814,7 +824,7 @@ static void text_tile_words(lv_obj_t *tile) {
 		return;
 	}
 	char buf[160];
-	text_case(buf, sizeof(buf), lv_label_get_text(label), false);
+	text_case(buf, sizeof(buf), caption_whole(label), false);
 	if (strcmp(lv_label_get_text(word), buf) != 0) {
 		lv_label_set_text(word, buf);
 	}
@@ -1366,6 +1376,9 @@ static void shape_tile(lv_obj_t *tile) {
 		lv_obj_set_style_bg_opa(tile, LV_OPA_TRANSP, pressed);
 		lv_obj_set_style_border_width(tile, 0, 0);
 		lv_obj_set_style_border_width(tile, 0, pressed);
+		// A tile that has been a card gave up its own "no shadow" for the
+		// card's: without either, the button's default one would frame the line.
+		lv_obj_set_style_shadow_width(tile, 0, 0);
 		lv_obj_set_style_radius(tile, 0, 0);
 		lv_obj_set_style_pad_all(tile, 0, 0);
 		lv_obj_set_style_pad_bottom(tile, 0, 0);
