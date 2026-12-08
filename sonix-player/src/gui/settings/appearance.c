@@ -9,13 +9,13 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/bootlogopage.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/settings/menustylepage.h"
 #include "src/gui/settings/playerstylepage.h"
 #include "src/gui/settings/wallpaperpage.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/iconpack.h"
 #include "src/gui/shell/motion.h"
-#include "src/gui/shell/fpsmeter.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/lookpicker.h"
 #include "src/gui/shell/settingsrow.h"
@@ -452,12 +452,6 @@ static void whole_toggle_cb(lv_event_t *e) {
 
 
 static lv_obj_t *motion_toggle;
-static lv_obj_t *fps_toggle;
-
-static void fps_toggle_cb(lv_event_t *e) {
-	(void)e;
-	fpsmeter_set_enabled(lv_obj_has_state(fps_toggle, LV_STATE_CHECKED));
-}
 
 static void motion_toggle_cb(lv_event_t *e) {
 	(void)e;
@@ -840,6 +834,79 @@ static lv_obj_t *add_note(lv_obj_t *container, const char *text) {
 	return note;
 }
 
+static void refresh_splash_row(void);
+static void refresh_accent_buttons(void);
+static void refresh_theme_widgets(void);
+
+// The look of a player that has never been set up: Sonix's dark theme with its
+// own accent, font, icons and wallpaper, the skins' extras as they start, and
+// the two style pages as they start. Only what the Appearance pages hold is
+// written; every other setting, and every account, is left alone.
+static void reset_look_action(void *user) {
+	(void)user;
+	theme_batch_begin();
+	theme_set_dynamic_tint(false);
+	theme_set_accent(0);
+	theme_set_preset(0); // out of a skin, and off an accent chosen by hand
+	config_set("ui", "whole_skin", ""); // not chosen yet, as on a new player
+
+	bool wallpaper_moved = theme_get_wallpaper_path()[0] || theme_get_wallpaper_scale() != 100 ||
+						   theme_get_wallpaper_pan_x() != 0 || theme_get_wallpaper_pan_y() != 0;
+	theme_set_wallpaper_transform(100, 0, 0);
+	theme_set_wallpaper_opacity(30);
+	if (wallpaper_moved && !theme_set_wallpaper_file("", lv_display_get_horizontal_resolution(NULL),
+													 lv_display_get_vertical_resolution(NULL))) {
+		// No picture comes with the theme: none is shown, and the choice is
+		// forgotten all the same.
+		theme_apply_wallpaper_pixels(NULL, 0, 0, "");
+	}
+
+	if (fonts_get_custom()[0]) {
+		fonts_custom_count();
+		fonts_set_custom("");
+	}
+	if (iconpack_current()[0]) {
+		iconpack_count();
+		iconpack_set("");
+	}
+	fonts_set_large_text(false);
+	config_set_int("ui", "text_size", FONTS_TEXT_NORMAL);
+
+	theme_set_text_menu(false);
+	theme_set_dot_panel(false);
+	theme_set_nothing_player(THEME_NOTHING_BASIC);
+	theme_set_glass_player(true);
+	theme_set_glass_menu(true);
+	theme_set_glass_panel(true);
+
+	menustylepage_reset_defaults();
+	playerstylepage_reset_defaults();
+
+	motion_set_enabled(true);
+	player_motion_refresh();
+	config_set_int("ui", "splash_style", 0);
+	config_set_bool("ui", "splash_random", true);
+	config_save();
+	theme_batch_end();
+
+	lv_obj_add_state(motion_toggle, LV_STATE_CHECKED);
+	refresh_theme_widgets();
+	refresh_font_row();
+	refresh_iconpack_row();
+	refresh_text_size_pills();
+	refresh_accent_buttons();
+	refresh_splash_row();
+	toast_success(tr("appearance_reset_done"));
+}
+
+static void reset_look_cb(lv_event_t *e) {
+	(void)e;
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	confirm_show("appearance_reset_confirm", "appearance_reset_note", "reset", reset_look_action, NULL);
+}
+
 // Four groups, each under its heading, in the order one sets a look up: the
 // theme and its colours, the letters and pictures, how the player and the menus
 // are built, and last the wallpaper and what shows while the player starts.
@@ -952,12 +1019,6 @@ void appearance_init(gui_config_t *cfg) {
 	}
 	add_note(container, cz ? "Plynul\xC3\xA9 p\xC5\x99" "echody str\xC3\xA1nek a pohyb obalu."
 						   : "Smooth page transitions and cover motion.");
-	settingsrow_toggle(container, cz ? "Po\xC4\x8D\xC3\xADtadlo FPS" : "FPS counter", &fps_toggle, fps_toggle_cb);
-	if (fpsmeter_enabled()) {
-		lv_obj_add_state(fps_toggle, LV_STATE_CHECKED);
-	}
-	add_note(container, cz ? "Sn\xC3\xADmky za sekundu, vlevo dole."
-						   : "Frames per second, bottom left.");
 
 	// ---- Wallpaper and start -----------------------------------------------
 	settingsrow_heading(container, cz ? "Tapeta a spuštění" : "Wallpaper and start");
@@ -970,6 +1031,9 @@ void appearance_init(gui_config_t *cfg) {
 	// The picture shown while the player boots, which follows the theme and
 	// the accent unless one of the user's own is chosen.
 	settingsrow_add(container, "bootlogo", NULL, switch_screen_cb, bootlogopage_screen);
+
+	// Last, the way back from any of the above.
+	settingsrow_action(container, "sound_reset_defaults", reset_look_cb, NULL);
 
 	refresh_accent_buttons();
 	refresh_text_size_pills();

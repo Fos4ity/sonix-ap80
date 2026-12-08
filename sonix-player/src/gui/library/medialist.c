@@ -4412,7 +4412,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// Tags for the whole album from MusicBrainz, inside one album only.
 	p->tags_btn = NULL;
 	if (is_tracks) {
-		p->tags_btn = corner_button(p->corner, &icon_search, tags_clicked_cb, p);
+		p->tags_btn = corner_button(p->corner, &icon_tag, tags_clicked_cb, p);
 	}
 
 	// Ways to start the whole of what the list is showing. Built on every

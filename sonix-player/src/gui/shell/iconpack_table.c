@@ -81,6 +81,7 @@ iconpack_entry_t iconpack_table[] = {
 	{&icon_list_x, "list-x", true},
 	{&icon_star_x, "star-x", true},
 	{&icon_search, "search", true},
+	{&icon_tag, "tag", true},
 	{&icon_wifi, "wifi", true},
 	{&icon_bluetooth, "bluetooth", true},
 	{&icon_wifi_zero, "wifi-zero", true},

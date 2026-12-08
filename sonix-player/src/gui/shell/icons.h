@@ -88,6 +88,7 @@ extern lv_image_dsc_t icon_list_queue;
 extern lv_image_dsc_t icon_list_x;
 extern lv_image_dsc_t icon_star_x;
 extern lv_image_dsc_t icon_search;
+extern lv_image_dsc_t icon_tag;
 extern lv_image_dsc_t icon_wifi;
 extern lv_image_dsc_t icon_bluetooth;
 extern lv_image_dsc_t icon_wifi_zero;

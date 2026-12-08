@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -120,6 +121,38 @@ static void queue_pos_cb(lv_event_t *e) {
 	player_show_queue_pos_set(lv_obj_has_state(queue_pos_toggle, LV_STATE_CHECKED));
 }
 
+// Every choice of this page as it is on a player that has never been set up,
+// which for the ones the original Sonix has is what it starts with too.
+void playerstylepage_reset_defaults(void) {
+	player_layout_set(PLAYER_LAYOUT_STANDARD);
+	player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
+	player_backdrop_mode_set(PLAYER_BACKDROP_BLUR);
+	player_art_radius_set(14);
+	player_art_border_set(PLAYER_ART_BORDER_NONE);
+	player_cover_accent_set(false);
+	player_show_format_set(true);
+	player_show_queue_pos_set(true);
+	player_double_tap_set(PLAYER_DOUBLE_TAP_NEXT);
+	if (!cover_accent_toggle) {
+		return;
+	}
+	lv_obj_remove_state(cover_accent_toggle, LV_STATE_CHECKED);
+	lv_obj_add_state(format_toggle, LV_STATE_CHECKED);
+	lv_obj_add_state(queue_pos_toggle, LV_STATE_CHECKED);
+	refresh_pills();
+}
+
+static void reset_action(void *user) {
+	(void)user;
+	playerstylepage_reset_defaults();
+}
+
+static void reset_cb(lv_event_t *e) {
+	(void)e;
+	if (switcher_back_drag_active()) return;
+	confirm_show("playerstyle_reset_confirm", "playerstyle_reset_note", "reset", reset_action, NULL);
+}
+
 void playerstylepage_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(playerstylepage_screen, cfg, "Player style");
 
@@ -178,6 +211,8 @@ void playerstylepage_init(gui_config_t *cfg) {
 	dtap_pill[1] = settingsrow_pill(dtap_pills, "Play/Pause", PLAYER_DOUBLE_TAP_PLAY_PAUSE, dtap_cb);
 	dtap_pill[2] = settingsrow_pill(dtap_pills, "Fav", PLAYER_DOUBLE_TAP_FAVOURITE, dtap_cb);
 	dtap_pill[3] = settingsrow_pill(dtap_pills, "Off", PLAYER_DOUBLE_TAP_OFF, dtap_cb);
+
+	settingsrow_action(container, "sound_reset_defaults", reset_cb, NULL);
 
 	refresh_pills();
 	theme_register_refresh(refresh_pills);
