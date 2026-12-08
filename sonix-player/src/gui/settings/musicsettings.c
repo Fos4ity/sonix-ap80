@@ -47,7 +47,9 @@ lv_obj_t *musicsettings_screen;
 
 // ---------------------------------------------------------------------------
 // Filters: the CS43198's four digital filters, the same set the stock player
-// exposes (ALSA "Digital Filter" 0..3, decompile FUN_004803e0).
+// exposes (ALSA "Digital Filter" 0..3, decompile FUN_004803e0). The ES9219
+// (AP80 Pro Max) has two, fast and slow roll-off, kept under a key of their
+// own: an index saved for the four-filter list means another filter there.
 // ---------------------------------------------------------------------------
 
 static lv_obj_t *dacfilter_screen;
@@ -60,8 +62,20 @@ static const char *const FILTER_NAMES[4] = {
 	"musicsettings_slow_roll_off_phase_compensated",
 };
 
+static const char *const FILTER_NAMES_ES9219[2] = {
+	"musicsettings_filter_fast_roll_off",
+	"musicsettings_filter_slow_roll_off",
+};
+
+static const char *filter_config_key(void) { return alsa_board_is_es9219() ? "dac_filter_es9219" : "dac_filter"; }
+
+static int saved_filter(void) {
+	int filter = (int)config_get_int("audio", filter_config_key(), 0);
+	return filter >= 0 && filter < alsa_dac_filter_count() ? filter : 0;
+}
+
 static void refresh_filter_checks(void) {
-	int active = (int)config_get_int("audio", "dac_filter", 0);
+	int active = saved_filter();
 	for (int i = 0; i < 4; i++) {
 		if (filter_checks[i]) {
 			lv_label_set_text(filter_checks[i], i == active ? "\xE2\x9C\x93" : "");
@@ -73,7 +87,7 @@ static void refresh_filter_checks(void) {
 static void filter_row_cb(lv_event_t *e) {
 	int filter = (int)(intptr_t)lv_event_get_user_data(e);
 
-	config_set_int("audio", "dac_filter", filter);
+	config_set_int("audio", filter_config_key(), filter);
 	config_save();
 	set_dac_filter(filter);
 	refresh_filter_checks();
@@ -83,8 +97,10 @@ static void build_filter_page(gui_config_t *cfg) {
 	dacfilter_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(dacfilter_screen, cfg, "musicsettings_filters");
 
-	for (int i = 0; i < 4; i++) {
-		settingsrow_add(container, FILTER_NAMES[i], &filter_checks[i], filter_row_cb, (void *)(intptr_t)i);
+	bool es9219 = alsa_board_is_es9219();
+	for (int i = 0; i < alsa_dac_filter_count(); i++) {
+		settingsrow_add(container, es9219 ? FILTER_NAMES_ES9219[i] : FILTER_NAMES[i], &filter_checks[i], filter_row_cb,
+						(void *)(intptr_t)i);
 		lv_obj_set_style_text_font(filter_checks[i], &font_ui_26, 0);
 	}
 
@@ -94,7 +110,10 @@ static void build_filter_page(gui_config_t *cfg) {
 	lv_obj_set_width(note, lv_pct(100));
 	lv_obj_add_style(note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(note, &font_ui_22, 0);
-	lv_label_set_text(note, tr(alsa_board_is_cs43131() ? "musicsettings_filter_note_cs43131" : "musicsettings_filter_note"));
+	const char *note_key = es9219						  ? "musicsettings_filter_note_es9219"
+						   : alsa_board_is_cs43131() ? "musicsettings_filter_note_cs43131"
+													 : "musicsettings_filter_note";
+	lv_label_set_text(note, tr(note_key));
 
 	refresh_filter_checks();
 	switcher_attach_back_gesture(dacfilter_screen);
@@ -2411,14 +2430,16 @@ void musicsettings_init(gui_config_t *cfg) {
 	settingsrow_add(container, "musicsettings_filters", NULL, switch_screen_cb, dacfilter_screen);
 
 	// Non-oversampling off and dynamic-range enhancement on by default, like the
-	// stock player. The R1's CS43131 has no DRE: no row there, and
-	// alsa-controls.c keeps it off.
-	settingsrow_toggle(container, "musicsettings_nos", &nos_switch, nos_toggle_cb);
-	if (config_get_int("audio", "dac_nos", 0)) {
-		lv_obj_add_state(nos_switch, LV_STATE_CHECKED);
+	// stock player. The R1's CS43131 has no DRE and the AP80's ES9219 has
+	// neither: no row there, and alsa-controls.c keeps them off.
+	if (!alsa_board_is_es9219()) {
+		settingsrow_toggle(container, "musicsettings_nos", &nos_switch, nos_toggle_cb);
+		if (config_get_int("audio", "dac_nos", 0)) {
+			lv_obj_add_state(nos_switch, LV_STATE_CHECKED);
+		}
 	}
 
-	if (!alsa_board_is_cs43131()) {
+	if (!alsa_board_is_cs43131() && !alsa_board_is_es9219()) {
 		settingsrow_toggle(container, "musicsettings_dac_dre", &dre_switch, dre_toggle_cb);
 		if (config_get_int("audio", "dac_dre", 1)) {
 			lv_obj_add_state(dre_switch, LV_STATE_CHECKED);
@@ -2437,7 +2458,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	// keep the two consistent.
 	fade_apply_setting();
 
-	set_dac_filter((int)config_get_int("audio", "dac_filter", 0));
+	set_dac_filter(saved_filter());
 	set_dac_dre((int)config_get_int("audio", "dac_dre", 1));
 	set_dac_nos((int)config_get_int("audio", "dac_nos", 0));
 	set_high_gain((int)config_get_int("audio", "high_gain", 0));
