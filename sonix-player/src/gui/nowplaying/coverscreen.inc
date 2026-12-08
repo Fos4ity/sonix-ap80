@@ -4,10 +4,10 @@
 // out from under it. It lies over whichever player the skin and the layout
 // bring, so it works the same in all of them.
 //
-// Two looks, one picker:
-//   Whole cover -- the square sleeve across the full width, on a blurred and
-//                  dimmed copy of itself that fills the rest of the tall screen;
-//   Fill        -- the sleeve cropped to the shape of the screen, edge to edge.
+// One look: the sleeve cropped to the shape of the screen, edge to edge. A
+// swipe up brings a pill of playback controls over the bottom of the cover; a
+// second swipe up pulls the usual player out, a swipe down puts the pill away.
+// (A setting saved as the older "whole cover" look counts as this one.)
 // The pictures are made for the screen on a worker thread from the same file
 // the player's own cover came from, when that cover lands; the same sleeve on
 // the next track of an album is not made again. Included by player.c.
@@ -17,6 +17,9 @@
 #define CVS_PULL_PX 56	   // a press carried this far up (and twice more up than sideways)
 #define CVS_SHADE_H 230	   // the darkening behind the title, from the bottom edge
 #define CVS_TEXT_BOTTOM 46 // the artist line's bottom, above the handle
+#define CVS_PILL_H 72	   // the controls pill
+#define CVS_PILL_BOTTOM 36 // its gap to the bottom edge
+#define CVS_PILL_IDLE_MS 6000 // it goes away by itself after this long untouched
 
 static lv_obj_t *cvs_root;
 static lv_obj_t *cvs_bg;
@@ -36,7 +39,12 @@ static unsigned cvs_generation;
 static int cvs_built_mode; // the look the pictures in place were made for
 static char cvs_path[512]; // the file they were made from
 static lv_timer_t *cvs_top_timer;
+static lv_obj_t *cvs_pill;
+static lv_obj_t *cvs_pill_play; // the play / pause glyph in it
+static bool cvs_pill_up;
+static lv_timer_t *cvs_pill_timer;
 static void cvs_show(void);
+static void cvs_pill_hide(void);
 
 // The player brings its own parts forward now and then (a badge, the pause
 // veil); while the cover is up it has to stay above all of them.
@@ -56,6 +64,9 @@ static player_cover_screen_t cvs_mode(void) {
 	long v = config_get_int("player", "cover_screen", PLAYER_COVER_SCREEN_OFF);
 	if (v < PLAYER_COVER_SCREEN_OFF || v > PLAYER_COVER_SCREEN_FILL) {
 		v = PLAYER_COVER_SCREEN_OFF;
+	}
+	if (v == PLAYER_COVER_SCREEN_WHOLE) {
+		v = PLAYER_COVER_SCREEN_FILL;
 	}
 	return (player_cover_screen_t)v;
 }
@@ -91,6 +102,7 @@ static void cvs_hide_now(void) {
 	lv_obj_set_style_translate_y(cvs_root, 0, 0);
 	lv_obj_set_hidden(cvs_root, true);
 	cvs_up = false;
+	cvs_pill_hide();
 	if (cvs_top_timer) {
 		lv_timer_pause(cvs_top_timer);
 	}
@@ -227,8 +239,126 @@ static void cvs_sync_texts(void) {
 
 static void cvs_status(audio_status_t status) {
 	if (cvs_state) {
-		lv_obj_set_hidden(cvs_state, status == AUDIO_STATUS_PLAYING);
+		lv_obj_set_hidden(cvs_state, status == AUDIO_STATUS_PLAYING || cvs_pill_up);
 	}
+	if (cvs_pill_play) {
+		lv_image_set_src(cvs_pill_play, status == AUDIO_STATUS_PLAYING ? &icon_pause : &icon_play);
+	}
+}
+
+// The title, the artist and the pause mark move up to make room for the pill.
+static void cvs_texts_lift(int32_t by) {
+	lv_obj_set_style_translate_y(cvs_title, -by, 0);
+	lv_obj_set_style_translate_y(cvs_artist, -by, 0);
+	lv_obj_set_style_translate_y(cvs_state, -by, 0);
+}
+
+static void cvs_pill_fade_cb(void *obj, int32_t v) {
+	lv_obj_set_style_opa(obj, (lv_opa_t)v, 0);
+	cvs_texts_lift((CVS_PILL_H + 14) * v / 255);
+}
+
+static void cvs_pill_faded_cb(lv_anim_t *a) {
+	(void)a;
+	if (!cvs_pill_up) {
+		lv_obj_set_hidden(cvs_pill, true);
+	}
+}
+
+static void cvs_pill_fade(bool in) {
+	lv_anim_delete(cvs_pill, cvs_pill_fade_cb);
+	if (!motion_enabled()) {
+		cvs_pill_fade_cb(cvs_pill, in ? 255 : 0);
+		lv_obj_set_hidden(cvs_pill, !in);
+		return;
+	}
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, cvs_pill);
+	lv_anim_set_exec_cb(&a, cvs_pill_fade_cb);
+	lv_anim_set_values(&a, lv_obj_get_style_opa(cvs_pill, 0), in ? 255 : 0);
+	lv_anim_set_duration(&a, 180);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, cvs_pill_faded_cb);
+	lv_anim_start(&a);
+}
+
+static void cvs_pill_hide(void) {
+	if (!cvs_pill || !cvs_pill_up) {
+		return;
+	}
+	cvs_pill_up = false;
+	if (cvs_pill_timer) {
+		lv_timer_pause(cvs_pill_timer);
+	}
+	if (cvs_up) {
+		cvs_pill_fade(false);
+	} else {
+		lv_anim_delete(cvs_pill, cvs_pill_fade_cb);
+		cvs_pill_fade_cb(cvs_pill, 0);
+		lv_obj_set_hidden(cvs_pill, true);
+	}
+	cvs_status(audio_get_status());
+}
+
+static void cvs_pill_show(void) {
+	if (!cvs_pill || cvs_pill_up) {
+		return;
+	}
+	cvs_pill_up = true;
+	lv_obj_set_hidden(cvs_pill, false);
+	cvs_pill_fade(true);
+	cvs_status(audio_get_status());
+	lv_timer_reset(cvs_pill_timer);
+	lv_timer_resume(cvs_pill_timer);
+}
+
+static void cvs_pill_idle_cb(lv_timer_t *t) {
+	(void)t;
+	cvs_pill_hide();
+}
+
+static void cvs_pill_btn_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	if (which < 0) {
+		player_screen_prev();
+	} else if (which > 0) {
+		player_screen_next();
+	} else {
+		play_btn_event_cb(e);
+	}
+	cvs_status(audio_get_status());
+	lv_timer_reset(cvs_pill_timer);
+}
+
+static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which) {
+	lv_obj_t *btn = lv_obj_create(cvs_pill);
+	lv_obj_remove_style_all(btn);
+	lv_obj_set_size(btn, 64, 56);
+	lv_obj_set_style_radius(btn, 28, 0);
+	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
+	if (which == 0) {
+		// Play / pause on the skin's accent, as on the player.
+		lv_obj_set_size(btn, 56, 56);
+		lv_obj_add_style(btn, &theme_style_accent_bg, 0);
+		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	}
+	lv_obj_set_scrollable(btn, false);
+	lv_obj_add_event_cb(btn, cvs_pill_btn_cb, LV_EVENT_CLICKED, (void *)(intptr_t)which);
+	lv_obj_t *img = lv_image_create(btn);
+	lv_image_set_src(img, icon);
+	if (which == 0) {
+		lv_obj_set_style_image_recolor(img, lv_color_white(), 0);
+	} else {
+		lv_obj_add_style(img, &theme_style_icon, 0);
+	}
+	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(img, false);
+	lv_obj_center(img);
+	return img;
 }
 
 static void cvs_slide_cb(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
@@ -291,6 +421,9 @@ static void cvs_press_cb(lv_event_t *e) {
 		if (!cvs_dragged && !player_sheet_drag_active() && !switcher_back_drag_active()) {
 			play_btn_event_cb(e);
 			cvs_status(audio_get_status());
+			if (cvs_pill_up) {
+				lv_timer_reset(cvs_pill_timer);
+			}
 		}
 		return;
 	}
@@ -301,14 +434,28 @@ static void cvs_press_cb(lv_event_t *e) {
 	if (LV_ABS(dx) > 12 || LV_ABS(dy) > 12) {
 		cvs_dragged = true; // moved: not a tap, whatever it turns into
 	}
+	// Down, with the pill out: the pill goes away.
+	if (cvs_pill_up && -dy >= CVS_PULL_PX && -dy >= 2 * LV_ABS(dx)) {
+		lv_indev_wait_release(indev);
+		cvs_pill_hide();
+		return;
+	}
 	if (dy <= 0 || dy < 2 * LV_ABS(dx)) {
 		return;
 	}
 	if (dy < CVS_PULL_PX) {
-		lv_obj_set_style_translate_y(cvs_root, -dy / 2, 0); // follows the finger a little
+		if (cvs_pill_up) {
+			lv_obj_set_style_translate_y(cvs_root, -dy / 2, 0); // follows the finger a little
+		}
 		return;
 	}
 	lv_indev_wait_release(indev);
+	// The first swipe up brings the controls; the next one the whole player.
+	if (!cvs_pill_up) {
+		cvs_pill_show();
+		return;
+	}
+	cvs_pill_hide();
 	cvs_pull_away();
 }
 
@@ -421,6 +568,27 @@ static void cvs_init(void) {
 	lv_obj_set_style_bg_opa(cvs_handle, LV_OPA_60, 0);
 	lv_obj_align(cvs_handle, LV_ALIGN_BOTTOM_MID, 0, -18);
 	lv_obj_set_clickable(cvs_handle, false);
+
+	// The controls pill, brought up by a swipe up.
+	cvs_pill = lv_obj_create(cvs_root);
+	lv_obj_remove_style_all(cvs_pill);
+	lv_obj_set_size(cvs_pill, LV_MIN(w - 2 * pad, 300), CVS_PILL_H);
+	lv_obj_align(cvs_pill, LV_ALIGN_BOTTOM_MID, 0, -CVS_PILL_BOTTOM);
+	// Dressed as a card of the skin in use (its colours, border and corners),
+	// so it changes with the skin.
+	lv_obj_add_style(cvs_pill, &theme_style_card, 0);
+	lv_obj_set_style_pad_hor(cvs_pill, 12, 0);
+	lv_obj_set_style_pad_ver(cvs_pill, 0, 0);
+	lv_obj_set_flex_flow(cvs_pill, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(cvs_pill, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_scrollable(cvs_pill, false);
+	cvs_pill_button(&icon_skip_back, -1);
+	cvs_pill_play = cvs_pill_button(&icon_play, 0);
+	cvs_pill_button(&icon_skip_forward, 1);
+	lv_obj_set_style_opa(cvs_pill, LV_OPA_TRANSP, 0);
+	lv_obj_set_hidden(cvs_pill, true);
+	cvs_pill_timer = lv_timer_create(cvs_pill_idle_cb, CVS_PILL_IDLE_MS, NULL);
+	lv_timer_pause(cvs_pill_timer);
 
 	lv_obj_set_hidden(cvs_root, true);
 	cvs_built_mode = PLAYER_COVER_SCREEN_OFF;

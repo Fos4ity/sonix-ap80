@@ -28,7 +28,7 @@ static lv_obj_t *backdrop_pill[3];
 static lv_obj_t *radius_pill[4];
 static lv_obj_t *border_pill[3];
 static lv_obj_t *dtap_pill[4];
-static lv_obj_t *cover_screen_pill[3];
+static lv_obj_t *cover_screen_pill[2];
 static lv_obj_t *cover_accent_toggle;
 static lv_obj_t *format_toggle;
 static lv_obj_t *queue_pos_toggle;
@@ -57,9 +57,8 @@ static void refresh_pills(void) {
 	}
 
 	player_cover_screen_t cs = player_cover_screen_get();
-	for (int i = 0; i < 3; i++) {
-		settingsrow_pill_active(cover_screen_pill[i], (int)cs == i);
-	}
+	settingsrow_pill_active(cover_screen_pill[0], cs == PLAYER_COVER_SCREEN_OFF);
+	settingsrow_pill_active(cover_screen_pill[1], cs != PLAYER_COVER_SCREEN_OFF);
 
 	player_double_tap_action_t dt = player_double_tap_get();
 	for (int i = 0; i < 4; i++) {
@@ -162,13 +161,11 @@ void playerstylepage_init(gui_config_t *cfg) {
 		layout_pill[i] = settingsrow_pill(layout_pills, LAYOUTS[i].label, LAYOUTS[i].layout, layout_cb);
 	}
 
-	// Now Playing opening on the artwork alone: off, or which of the two looks.
+	// Now Playing opening on the artwork alone, cropped to fill the screen.
 	lv_obj_t *cover_screen_pills;
 	settingsrow_pills(container, "cover_screen", &cover_screen_pills);
 	cover_screen_pill[0] = settingsrow_pill(cover_screen_pills, "Off", PLAYER_COVER_SCREEN_OFF, cover_screen_cb);
 	cover_screen_pill[1] =
-		settingsrow_pill(cover_screen_pills, "cover_screen_whole", PLAYER_COVER_SCREEN_WHOLE, cover_screen_cb);
-	cover_screen_pill[2] =
 		settingsrow_pill(cover_screen_pills, "cover_screen_fill", PLAYER_COVER_SCREEN_FILL, cover_screen_cb);
 
 	lv_obj_t *backdrop_pills;
