@@ -10,10 +10,13 @@
 
 lv_obj_t *playerstylepage_screen;
 
+// Not a layout of its own: the cover screen lying over the player.
+#define LAYOUT_COVER (-1)
+
 // The upstream three first, in their own order, then the ones added since.
 static const struct {
 	const char *label;
-	player_layout_t layout;
+	int layout;
 } LAYOUTS[] = {
 	{"musicsettings_layout_standard", PLAYER_LAYOUT_STANDARD},
 	{"musicsettings_layout_alternative", PLAYER_LAYOUT_ALTERNATIVE},
@@ -21,6 +24,8 @@ static const struct {
 	{"Square", PLAYER_LAYOUT_COMPACT},
 	{"Carousel", PLAYER_LAYOUT_CAROUSEL},
 	{"musicsettings_layout_pod", PLAYER_LAYOUT_POD},
+	// The cover over the whole screen, the player under it a swipe away.
+	{"musicsettings_layout_cover", LAYOUT_COVER},
 };
 #define LAYOUT_COUNT ((int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0])))
 static lv_obj_t *layout_pill[LAYOUT_COUNT];
@@ -28,7 +33,6 @@ static lv_obj_t *backdrop_pill[3];
 static lv_obj_t *radius_pill[4];
 static lv_obj_t *border_pill[3];
 static lv_obj_t *dtap_pill[4];
-static lv_obj_t *cover_screen_pill[2];
 static lv_obj_t *cover_accent_toggle;
 static lv_obj_t *format_toggle;
 static lv_obj_t *queue_pos_toggle;
@@ -37,8 +41,9 @@ static const int RADIUS_VALUES[4] = {0, 8, 14, 24};
 
 static void refresh_pills(void) {
 	player_layout_t layout = player_layout_get();
+	bool cover = player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF;
 	for (int i = 0; i < LAYOUT_COUNT; i++) {
-		settingsrow_pill_active(layout_pill[i], layout == LAYOUTS[i].layout);
+		settingsrow_pill_active(layout_pill[i], cover ? LAYOUTS[i].layout == LAYOUT_COVER : (int)layout == LAYOUTS[i].layout);
 	}
 
 	player_backdrop_mode_t bm = player_backdrop_mode_get();
@@ -56,9 +61,6 @@ static void refresh_pills(void) {
 		settingsrow_pill_active(border_pill[i], (int)ab == i);
 	}
 
-	player_cover_screen_t cs = player_cover_screen_get();
-	settingsrow_pill_active(cover_screen_pill[0], cs == PLAYER_COVER_SCREEN_OFF);
-	settingsrow_pill_active(cover_screen_pill[1], cs != PLAYER_COVER_SCREEN_OFF);
 
 	player_double_tap_action_t dt = player_double_tap_get();
 	for (int i = 0; i < 4; i++) {
@@ -68,15 +70,16 @@ static void refresh_pills(void) {
 
 static void layout_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) return;
-	player_layout_set((player_layout_t)(intptr_t)lv_event_get_user_data(e));
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	if (which == LAYOUT_COVER) {
+		player_cover_screen_set(PLAYER_COVER_SCREEN_FILL);
+	} else {
+		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
+		player_layout_set((player_layout_t)which);
+	}
 	refresh_pills();
 }
 
-static void cover_screen_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) return;
-	player_cover_screen_set((player_cover_screen_t)(intptr_t)lv_event_get_user_data(e));
-	refresh_pills();
-}
 
 static void backdrop_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) return;
@@ -161,12 +164,6 @@ void playerstylepage_init(gui_config_t *cfg) {
 		layout_pill[i] = settingsrow_pill(layout_pills, LAYOUTS[i].label, LAYOUTS[i].layout, layout_cb);
 	}
 
-	// Now Playing opening on the artwork alone, cropped to fill the screen.
-	lv_obj_t *cover_screen_pills;
-	settingsrow_pills(container, "cover_screen", &cover_screen_pills);
-	cover_screen_pill[0] = settingsrow_pill(cover_screen_pills, "Off", PLAYER_COVER_SCREEN_OFF, cover_screen_cb);
-	cover_screen_pill[1] =
-		settingsrow_pill(cover_screen_pills, "cover_screen_fill", PLAYER_COVER_SCREEN_FILL, cover_screen_cb);
 
 	lv_obj_t *backdrop_pills;
 	settingsrow_pills(container, "Player backdrop", &backdrop_pills);
