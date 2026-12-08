@@ -5,15 +5,15 @@
 // bring, so it works the same in all of them.
 //
 // One look: the sleeve cropped to the shape of the screen, edge to edge. A
-// swipe up brings a pill of playback controls over the bottom of the cover; a
-// second swipe up pulls the usual player out, a swipe down puts the pill away.
+// swipe up brings a pill of playback controls over the bottom of the cover, a
+// swipe down puts it away. Picked as a player layout, it is the whole of Now
+// Playing: the player under it shows only for a track with no artwork.
 // (A setting saved as the older "whole cover" look counts as this one.)
 // The pictures are made for the screen on a worker thread from the same file
 // the player's own cover came from, when that cover lands; the same sleeve on
 // the next track of an album is not made again. Included by player.c.
 // ---------------------------------------------------------------------------
 
-#define CVS_SLIDE_MS 240
 #define CVS_PULL_PX 56	   // a press carried this far up (and twice more up than sideways)
 #define CVS_SHADE_H 230	   // the darkening behind the title, from the bottom edge
 #define CVS_TEXT_BOTTOM 46 // the artist line's bottom, above the handle
@@ -361,33 +361,6 @@ static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which) {
 	return img;
 }
 
-static void cvs_slide_cb(void *obj, int32_t v) { lv_obj_set_style_translate_y(obj, v, 0); }
-
-static void cvs_slid_away_cb(lv_anim_t *a) {
-	(void)a;
-	cvs_hide_now();
-}
-
-static void cvs_pull_away(void) {
-	if (!cvs_up) {
-		return;
-	}
-	cvs_dismissed = true;
-	if (!motion_enabled()) {
-		cvs_hide_now();
-		return;
-	}
-	lv_anim_t a;
-	lv_anim_init(&a);
-	lv_anim_set_var(&a, cvs_root);
-	lv_anim_set_exec_cb(&a, cvs_slide_cb);
-	lv_anim_set_values(&a, lv_obj_get_style_translate_y(cvs_root, 0), -(int32_t)lv_obj_get_height(cvs_root));
-	lv_anim_set_duration(&a, CVS_SLIDE_MS);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
-	lv_anim_set_completed_cb(&a, cvs_slid_away_cb);
-	lv_anim_start(&a);
-}
-
 // Puts the cover over the player, as Now Playing opens.
 static void cvs_show(void) {
 	if (!cvs_root || cvs_mode() == PLAYER_COVER_SCREEN_OFF || !cvs_have) {
@@ -444,26 +417,13 @@ static void cvs_press_cb(lv_event_t *e) {
 		return;
 	}
 	if (dy < CVS_PULL_PX) {
-		if (cvs_pill_up) {
-			lv_obj_set_style_translate_y(cvs_root, -dy / 2, 0); // follows the finger a little
-		}
 		return;
 	}
 	lv_indev_wait_release(indev);
-	// The first swipe up brings the controls; the next one the whole player.
-	if (!cvs_pill_up) {
+	if (cvs_pill_up) {
+		lv_timer_reset(cvs_pill_timer);
+	} else {
 		cvs_pill_show();
-		return;
-	}
-	cvs_pill_hide();
-	cvs_pull_away();
-}
-
-static void cvs_release_cb(lv_event_t *e) {
-	(void)e;
-	// Let go before the pull counted: the cover settles back.
-	if (cvs_up && lv_obj_get_style_translate_y(cvs_root, 0) != 0 && !lv_anim_get(cvs_root, cvs_slide_cb)) {
-		lv_obj_set_style_translate_y(cvs_root, 0, 0);
 	}
 }
 
@@ -505,7 +465,6 @@ static void cvs_init(void) {
 	lv_obj_add_event_cb(cvs_root, cvs_press_cb, LV_EVENT_PRESSED, NULL);
 	lv_obj_add_event_cb(cvs_root, cvs_press_cb, LV_EVENT_PRESSING, NULL);
 	lv_obj_add_event_cb(cvs_root, cvs_press_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_event_cb(cvs_root, cvs_release_cb, LV_EVENT_RELEASED, NULL);
 	// A drag to the right still pushes Now Playing away, as on the player.
 	player_sheet_attach_drag(cvs_root, false);
 
@@ -559,7 +518,7 @@ static void cvs_init(void) {
 	lv_obj_set_clickable(cvs_state, false);
 	lv_obj_set_hidden(cvs_state, true);
 
-	// The handle: says the cover can be pushed up.
+	// The handle: says a swipe up brings the controls.
 	cvs_handle = lv_obj_create(cvs_root);
 	lv_obj_remove_style_all(cvs_handle);
 	lv_obj_set_size(cvs_handle, 44, 5);
