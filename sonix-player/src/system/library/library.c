@@ -5362,12 +5362,18 @@ static void scan_one_file(const char *child, const char *name, const struct stat
 // as they come, which costs no memory) keeping only the names of the
 // subdirectories, close it, and only then descend. One directory is open at any
 // depth, and what is carried down is names, a few dozen bytes each.
-// The folder filter: the chosen folders at the root of the card, one name per
-// line in scan_folders.txt beside device_config.ini, read when a scan starts.
-// Without that file the '/'-separated [library] scan_folders key is read.
+// The folder filter, kept as the folders at the root of the card the user
+// left out, one name per line in scan_folders_skip.txt beside
+// device_config.ini, read when a scan starts. Everything else is read, so a
+// folder copied to the card later is scanned without being ticked first.
+//
+// Older versions kept the opposite: the chosen folders, in scan_folders.txt or
+// the '/'-separated [library] scan_folders key. That list is turned into the
+// one above the first time a scan starts with the card in (scan_folders_load).
 #define SCAN_FOLDERS_FILE "scan_folders.txt"
-static char **scan_folder_names;
-static int scan_folder_count;
+#define SCAN_SKIP_FILE "scan_folders_skip.txt"
+static char **scan_skip_names;
+static int scan_skip_count;
 
 char **library_scan_folders(int *count) {
 	char **names = NULL;
@@ -5390,32 +5396,100 @@ char **library_scan_folders(int *count) {
 
 void library_scan_folders_free(char **names, int count) { names_free(names, count); }
 
-void library_scan_folders_set(const char *const *names, int count) {
-	// An empty file is the whole card, the same as no file, and keeps the
-	// config key from being read in its place.
-	if (!lines_write(SCAN_FOLDERS_FILE, names, count)) {
-		return;
-	}
+static void scan_folders_clear_old(void) {
+	char path[512];
+	lines_path(SCAN_FOLDERS_FILE, path, sizeof(path));
+	unlink(path);
 	if (config_get("library", "scan_folders", "")[0]) {
 		config_set("library", "scan_folders", "");
 		config_save();
 	}
 }
 
-static void scan_folders_load(void) {
-	library_scan_folders_free(scan_folder_names, scan_folder_count);
-	scan_folder_names = library_scan_folders(&scan_folder_count);
+char **library_scan_skipped_folders(int *count) {
+	char **names = NULL;
+	if (!lines_read(SCAN_SKIP_FILE, &names, count)) {
+		*count = 0;
+	}
+	return names;
 }
 
-// With a filter, only the chosen folders at the root of the card are read.
-static bool scan_folder_chosen(const char *name) {
-	for (int i = 0; i < scan_folder_count; i++) {
-		if (strcasecmp(name, scan_folder_names[i]) == 0) {
+void library_scan_skipped_set(const char *const *names, int count) {
+	// An empty file is the whole card.
+	if (lines_write(SCAN_SKIP_FILE, names, count)) {
+		scan_folders_clear_old();
+	}
+}
+
+static bool name_listed(char **names, int count, const char *name) {
+	for (int i = 0; i < count; i++) {
+		if (strcasecmp(name, names[i]) == 0) {
 			return true;
 		}
 	}
 	return false;
 }
+
+// The old list of chosen folders turned into the folders left out: every
+// folder at the root of the card that is not on it, except one made after the
+// list was saved, which the user never had the chance to tick.
+static void scan_folders_migrate(void) {
+	int chosen_count = 0;
+	char **chosen = library_scan_folders(&chosen_count);
+	if (chosen_count == 0) {
+		library_scan_folders_free(chosen, chosen_count);
+		return;
+	}
+	char list_path[512];
+	lines_path(SCAN_FOLDERS_FILE, list_path, sizeof(list_path));
+	struct stat list_st;
+	time_t saved = stat(list_path, &list_st) == 0 ? list_st.st_mtime : 0;
+
+	DIR *dir = scan_root[0] ? opendir(scan_root) : NULL;
+	if (!dir) {
+		library_scan_folders_free(chosen, chosen_count);
+		return;
+	}
+	char **skip = NULL;
+	int skip_count = 0, capacity = 0;
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name) || name_listed(chosen, chosen_count, de->d_name)) {
+			continue;
+		}
+		char path[768];
+		if (snprintf(path, sizeof(path), "%s/%s", scan_root, de->d_name) >= (int)sizeof(path)) {
+			continue;
+		}
+		struct stat st;
+		if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode) || (saved && st.st_mtime > saved)) {
+			continue;
+		}
+		if (!names_add(&skip, &skip_count, &capacity, de->d_name, strlen(de->d_name))) {
+			break;
+		}
+	}
+	closedir(dir);
+	printf("library: %d chosen scan folder(s) turned into %d left out\n", chosen_count, skip_count);
+	library_scan_skipped_set((const char *const *)skip, skip_count);
+	names_free(skip, skip_count);
+	library_scan_folders_free(chosen, chosen_count);
+}
+
+static void scan_folders_load(void) {
+	names_free(scan_skip_names, scan_skip_count);
+	scan_skip_names = NULL;
+	scan_skip_count = 0;
+	char path[512];
+	lines_path(SCAN_SKIP_FILE, path, sizeof(path));
+	if (access(path, F_OK) != 0) {
+		scan_folders_migrate();
+	}
+	scan_skip_names = library_scan_skipped_folders(&scan_skip_count);
+}
+
+// With a filter, the folders at the root of the card the user left out.
+static bool scan_folder_skipped(const char *name) { return name_listed(scan_skip_names, scan_skip_count, name); }
 
 // Whether a directory entry is a subfolder the walk goes into, by the same
 // rules as in scan_directory() -- or, with `by_type`, as in update_folder(),
@@ -5443,7 +5517,7 @@ static bool walked_subdir(const char *path, const struct dirent *de, int depth, 
 	if (depth == 0 && (strcasecmp(name, AUDIOBOOKDB_FOLDER) == 0 || strcasecmp(name, PODCASTDL_FOLDER) == 0)) {
 		return false;
 	}
-	return !(depth == 0 && scan_folder_count > 0 && !scan_folder_chosen(name));
+	return !(depth == 0 && scan_folder_skipped(name));
 }
 
 // The next batch of a directory's subfolders: the first `skip` of them in
@@ -5547,7 +5621,7 @@ static void scan_directory(const char *path, int depth) {
 							   strcasecmp(de->d_name, PODCASTDL_FOLDER) == 0)) {
 				continue;
 			}
-			if (depth == 0 && scan_folder_count > 0 && !scan_folder_chosen(de->d_name)) {
+			if (depth == 0 && scan_folder_skipped(de->d_name)) {
 				continue;
 			}
 			// Once one is left out, so are the rest: the next batch starts
@@ -5562,8 +5636,8 @@ static void scan_directory(const char *path, int depth) {
 			continue;
 		}
 		folder_sig_add(&sig, de->d_name, false);
-		if (depth == 0 && scan_folder_count > 0) {
-			continue; // loose files at the root belong to no chosen folder
+		if (depth == 0 && scan_skip_count > 0) {
+			continue; // with folders left out, loose files at the root are too
 		}
 
 		if (is_video_file(child, de->d_name)) {
@@ -5634,8 +5708,8 @@ static void prune_names(void);
 
 // A scan: the tables emptied, the card walked, every file read.
 static void full_scan_run(void) {
-	if (scan_folder_count > 0) {
-		printf("library: scanning %s, %d chosen folder(s)\n", scan_root, scan_folder_count);
+	if (scan_skip_count > 0) {
+		printf("library: scanning %s, %d folder(s) left out\n", scan_root, scan_skip_count);
 	} else {
 		printf("library: scanning %s\n", scan_root);
 	}
@@ -6214,7 +6288,7 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 							   strcasecmp(de->d_name, PODCASTDL_FOLDER) == 0)) {
 				continue;
 			}
-			if (depth == 0 && scan_folder_count > 0 && !scan_folder_chosen(de->d_name)) {
+			if (depth == 0 && scan_folder_skipped(de->d_name)) {
 				continue;
 			}
 			// As in scan_directory(): the rest come in later batches.
@@ -6228,7 +6302,7 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 			continue;
 		}
 		folder_sig_add(&sig, de->d_name, false);
-		if (depth == 0 && scan_folder_count > 0) {
+		if (depth == 0 && scan_skip_count > 0) {
 			continue;
 		}
 		overflow |= !namelist_add(&files, de->d_name);
@@ -6242,7 +6316,7 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 		printf("library: %s holds more than %d tracks; Detect changes leaves it to a scan\n", path, SCAN_MAX_SUBDIRS);
 	}
 	if (readable && !scan_cancel && !folder_unchanged(path, &sig)) {
-		bool complete = update_compare(path, !(depth == 0 && scan_folder_count > 0), &files, &dirs, dirs_listed, w);
+		bool complete = update_compare(path, !(depth == 0 && scan_skip_count > 0), &files, &dirs, dirs_listed, w);
 		if (complete && !w->full) {
 			walk_note(w, path, dir_st.st_mtime, &sig);
 		}
@@ -6279,17 +6353,21 @@ static bool in_walked_folders(const char *path) {
 	if (strncmp(path, scan_root, root_len) != 0 || path[root_len] != '/') {
 		return false;
 	}
-	if (scan_folder_count == 0) {
+	if (scan_skip_count == 0) {
 		return true;
 	}
 	const char *rest = path + root_len + 1;
-	for (int i = 0; i < scan_folder_count; i++) {
-		size_t n = strlen(scan_folder_names[i]);
-		if (strncasecmp(rest, scan_folder_names[i], n) == 0 && rest[n] == '/') {
-			return true;
+	const char *slash = strchr(rest, '/');
+	if (!slash) {
+		return false; // a loose file at the root, left out with the folders
+	}
+	for (int i = 0; i < scan_skip_count; i++) {
+		size_t n = strlen(scan_skip_names[i]);
+		if ((size_t)(slash - rest) == n && strncasecmp(rest, scan_skip_names[i], n) == 0) {
+			return false;
 		}
 	}
-	return false;
+	return true;
 }
 
 // Keeps `present` (PLAYLIST_SHOWN) in step with the library, after a scan or a
@@ -6996,7 +7074,7 @@ static int update_added, update_removed, update_replaced;
 static void update_run(void) {
 	uint32_t started_ms = now_ms();
 	printf("library: looking for changes in %s%s\n", scan_root,
-		   scan_folder_count > 0 ? " (the chosen folders)" : "");
+		   scan_skip_count > 0 ? " (some folders left out)" : "");
 	pthread_mutex_lock(&db_lock);
 	if (!prepare_statements() || !prepare_known()) {
 		fprintf(stderr, "library: cannot look for changes, the database is not answering\n");

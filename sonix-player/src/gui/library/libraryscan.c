@@ -201,17 +201,26 @@ static void pick_read_folders(void) {
 	}
 }
 
-// Ticked: the folders saved last time, or every folder when nothing was saved.
+// Ticked: every folder but the ones left out last time, so a folder that is
+// new on the card is ticked. A list kept by an older version is still the
+// chosen folders, until the next scan turns it round.
 static void pick_load_selection(void) {
-	int saved_count = 0;
-	char **saved = library_scan_folders(&saved_count);
+	int skip_count = 0;
+	char **skip = library_scan_skipped_folders(&skip_count);
+	int chosen_count = 0;
+	char **chosen = skip ? NULL : library_scan_folders(&chosen_count);
 	for (int i = 0; i < pick_count; i++) {
-		pick_on[i] = saved_count == 0;
-		for (int j = 0; j < saved_count && !pick_on[i]; j++) {
-			pick_on[i] = strcasecmp(pick_names[i], saved[j]) == 0;
+		bool listed = false;
+		for (int j = 0; j < skip_count && !listed; j++) {
+			listed = strcasecmp(pick_names[i], skip[j]) == 0;
 		}
+		for (int j = 0; j < chosen_count && !listed; j++) {
+			listed = strcasecmp(pick_names[i], chosen[j]) == 0;
+		}
+		pick_on[i] = chosen_count > 0 ? listed : !listed;
 	}
-	library_scan_folders_free(saved, saved_count);
+	library_scan_folders_free(skip, skip_count);
+	library_scan_folders_free(chosen, chosen_count);
 }
 
 static void pick_paint(void) {
@@ -249,23 +258,23 @@ static void pick_cancel_cb(lv_event_t *e) {
 // Every folder ticked is the whole card, the files at its root included.
 static void pick_scan_cb(lv_event_t *e) {
 	(void)e;
-	const char **chosen = malloc((size_t)(pick_count ? pick_count : 1) * sizeof(*chosen));
-	if (!chosen) {
+	const char **skipped = malloc((size_t)(pick_count ? pick_count : 1) * sizeof(*skipped));
+	if (!skipped) {
 		return;
 	}
 	int count = 0;
 	for (int i = 0; i < pick_count; i++) {
-		if (pick_on[i]) {
-			chosen[count++] = pick_names[i];
+		if (!pick_on[i]) {
+			skipped[count++] = pick_names[i];
 		}
 	}
-	if (pick_count > 0 && count == 0) {
-		free(chosen);
+	if (pick_count > 0 && count == pick_count) {
+		free(skipped);
 		toast_error(tr("libraryscan_choose_a_folder"));
 		return;
 	}
-	library_scan_folders_set(chosen, count == pick_count ? 0 : count);
-	free(chosen);
+	library_scan_skipped_set(skipped, count);
+	free(skipped);
 	pick_close();
 	switch_screen(libraryscan_screen);
 }

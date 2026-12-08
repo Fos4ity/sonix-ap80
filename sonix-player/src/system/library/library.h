@@ -42,13 +42,17 @@ int library_track_count(void);
 // on its own thread and the UI polls the counters below.
 // ---------------------------------------------------------------------------
 
-// The folders at the root of the card the scan reads; none for the whole card.
-// A scan limited to some folders leaves out the files at the root of the card
-// too. library_scan_folders() returns an array the caller frees with
+// The folders at the root of the card the scan leaves out; none for the whole
+// card. Every other folder is read, a new one too. With any folder left out,
+// the files at the root of the card are left out as well.
+// library_scan_skipped_folders() returns an array the caller frees with
 // library_scan_folders_free(), NULL with *count 0 for the whole card.
+char **library_scan_skipped_folders(int *count);
+void library_scan_skipped_set(const char *const *names, int count);
+
+// The chosen folders as older versions kept them (read only to carry them over).
 char **library_scan_folders(int *count);
 void library_scan_folders_free(char **names, int count);
-void library_scan_folders_set(const char *const *names, int count);
 
 // Starts a scan of `root`, wiping whatever was indexed before. Returns false
 // if a scan is already running or the database is not open. A Detect changes
