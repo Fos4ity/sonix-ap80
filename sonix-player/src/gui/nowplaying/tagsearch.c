@@ -869,11 +869,17 @@ static void query_build(void) {
 	lv_obj_set_scrollable(query_layer, false);
 
 	int top = cfg->padding + cfg->top_bar_height;
+	// Between the left margin's button room and the close button: a title
+	// longer than that (a wider skin font, a longer language) scrolls inside
+	// it rather than running under the X.
+	int heading_x = cfg->padding + 56 + 14;
 	lv_obj_t *heading = lv_label_create(query_layer);
-	lv_label_set_text(heading, tr("tags_search_title"));
 	lv_obj_add_style(heading, &theme_style_text, 0);
 	lv_obj_set_style_text_font(heading, &font_ui_24, 0);
-	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding + 56 + 14, top + 10);
+	lv_obj_set_width(heading, cfg->screen_width - heading_x - cfg->padding - 56 - 8);
+	scrolltext_apply(heading);
+	scrolltext_set(heading, tr("tags_search_title"));
+	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, heading_x, top + 10);
 
 	lv_obj_t *cancel = lv_btn_create(query_layer);
 	lv_obj_set_size(cancel, 56, 56);
