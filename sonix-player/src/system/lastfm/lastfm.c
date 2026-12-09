@@ -18,6 +18,7 @@
 #include "src/system/device/usb.h"
 #include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
+#include "src/system/lastfm/lastfmrecs.h"
 #include "src/system/streaming/streamkeys.h"
 
 #define API_URL "https://ws.audioscrobbler.com/2.0/"
@@ -1306,6 +1307,15 @@ start_worker:
 
 bool lastfm_available(void) { return started; }
 
+bool lastfm_read_account(char *key_out, size_t key_size, char *user_out, size_t user_size) {
+	pthread_mutex_lock(&lock);
+	bool ok = started && api_key && api_key[0] && user[0];
+	snprintf(key_out, key_size, "%s", ok ? api_key : "");
+	snprintf(user_out, user_size, "%s", ok ? user : "");
+	pthread_mutex_unlock(&lock);
+	return ok;
+}
+
 bool lastfm_keys_from_file(void) { return streamkeys_lastfm_key() && streamkeys_lastfm_secret(); }
 
 lastfm_keys_result_t lastfm_set_keys(const char *key, const char *secret) {
@@ -1431,7 +1441,7 @@ bool lastfm_network_wanted(void) {
 	pthread_mutex_lock(&lock);
 	bool wanted = requests_in_flight > 0;
 	pthread_mutex_unlock(&lock);
-	return wanted;
+	return wanted || lastfmrecs_busy();
 }
 
 // ---------------------------------------------------------------------------

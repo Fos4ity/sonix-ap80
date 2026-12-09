@@ -6,6 +6,7 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/settings/lastfmsettings.h"
 #include "src/gui/streaming/audiobookshelfpage.h"
+#include "src/gui/streaming/lastfmrecspage.h"
 #include "src/gui/streaming/podcastpage.h"
 #include "src/gui/streaming/qobuzpage.h"
 #include "src/gui/streaming/radiopage.h"
@@ -27,6 +28,7 @@ void streaming_init(gui_config_t *cfg) {
 	podcastpage_init(cfg);
 	audiobookshelfpage_init(cfg);
 	subsonicpage_init(cfg);
+	lastfmrecspage_init(cfg);
 
 	const grid_entry_t entries[] = {
 		{"tidal", &icon_menu_tidal, &tidal_screen, NULL},
