@@ -10,6 +10,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -122,6 +123,36 @@ static int user_version(void) {
 	return version;
 }
 
+// The Audiobooks folder beside the index's .local folder, made when the card
+// has none, so the place the scan reads from is there to be found from a
+// computer. Only for a card: with no card the index sits under /tmp.
+static void make_books_folder(const char *db_path) {
+	char root[PATH_MAX];
+	snprintf(root, sizeof(root), "%s", db_path);
+	char *slash = strrchr(root, '/');
+	if (!slash) {
+		return;
+	}
+	*slash = '\0';
+	slash = strrchr(root, '/');
+	if (!slash || strcmp(slash + 1, ".local") != 0) {
+		return;
+	}
+	*slash = '\0';
+	if (!root[0] || strcmp(root, "/tmp") == 0) {
+		return;
+	}
+	char folder[PATH_MAX + 16];
+	snprintf(folder, sizeof(folder), "%s/%s", root, AUDIOBOOKDB_FOLDER);
+	struct stat st;
+	if (stat(folder, &st) == 0) {
+		return;
+	}
+	if (mkdir(folder, 0777) == 0) {
+		printf("audiobooks: made %s\n", folder);
+	}
+}
+
 bool audiobookdb_open(const char *db_path) {
 	if (db) {
 		return true;
@@ -138,6 +169,7 @@ bool audiobookdb_open(const char *db_path) {
 	}
 
 	sqlite3_create_collation(db, "listorder", SQLITE_UTF8, NULL, library_collate_listorder);
+	make_books_folder(db_path);
 
 	// Same journal choices as the music library: a slow card that may be
 	// pulled at any moment.
