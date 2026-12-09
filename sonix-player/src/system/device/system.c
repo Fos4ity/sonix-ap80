@@ -1961,6 +1961,9 @@ static void *input_thread_func(void *arg) {
 	uint32_t held_since = 0;   // when it went down
 	uint32_t next_repeat = 0;  // when the next volume step is due
 	bool long_press_done = false;
+	// The power key went down on a dark screen and already woke it: its
+	// release must not toggle the screen straight back off.
+	bool power_woke = false;
 	// Next and previous do their work on the way up, so that holding them can
 	// mean something else. `deferred` says the press left a job for the release;
 	// `seeked` says the hold took it over and there is no longer one.
@@ -2289,6 +2292,15 @@ static void *input_thread_func(void *arg) {
 				continue;
 			}
 
+			// A dark screen wakes the moment power goes down rather than when
+			// it comes up: a held press still opens the power menu once the
+			// deadline passes, and every other choice is made with the screen
+			// already on.
+			if (ev.code == KEY_POWER && !info->headset && !power_screen_is_on()) {
+				power_notify_power_button();
+				power_woke = true;
+			}
+
 			// The power key is decided on release (short) or on the deadline
 			// (long), so nothing happens here for it. Next and previous are the
 			// same shape of decision for the same reason: a press that turns
@@ -2342,9 +2354,12 @@ static void *input_thread_func(void *arg) {
 			}
 			bool combo = !info->headset && combo_release(ev.code);
 
-			if (ev.code == KEY_POWER && !long_press_done && !combo) {
+			if (ev.code == KEY_POWER && !long_press_done && !combo && !power_woke) {
 				// Short press: the screen toggle.
 				power_notify_power_button();
+			}
+			if (ev.code == KEY_POWER) {
+				power_woke = false;
 			}
 
 			if (ev.code == held) {

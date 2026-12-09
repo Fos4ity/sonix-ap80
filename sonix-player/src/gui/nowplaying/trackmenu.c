@@ -19,6 +19,7 @@
 #include "src/gui/streaming/tidalpage.h"
 #include "src/gui/streaming/ytmpage.h"
 #include "src/gui/shell/popover.h"
+#include "src/gui/shell/ratingcard.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -1847,6 +1848,18 @@ static void similar_cb(void *user) {
 	switcher_set_player_return(discoverpage_screen());
 }
 
+static void rate_cb(void *user) {
+	(void)user;
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.current_file[0]) {
+		return;
+	}
+	char title[256] = "";
+	library_track_title(state.current_file, title, sizeof(title));
+	ratingcard_show(state.current_file, title);
+}
+
 static void open_settings_cb(void *user) {
 	(void)user;
 	player_sheet_close(false);
@@ -1879,6 +1892,7 @@ void trackmenu_open(lv_obj_t *anchor) {
 	static const popover_item_t ITEMS[] = {
 		{"trackmenu_queue", open_queue_cb, NULL},
 		{"add_to_playlist", add_to_playlist_cb, NULL},
+		{"rating_menu", rate_cb, NULL},
 		{"show_album", open_album_cb, NULL},
 		{"details", open_details_cb, NULL},
 		{"tags_find", find_tags_cb, NULL},
@@ -1888,6 +1902,7 @@ void trackmenu_open(lv_obj_t *anchor) {
 	static const popover_item_t ITEMS_PODCAST[] = {
 		{"trackmenu_queue", open_queue_cb, NULL},
 		{"add_to_playlist", add_to_playlist_cb, NULL},
+		{"rating_menu", rate_cb, NULL},
 		{"trackmenu_show_podcast", open_album_cb, NULL},
 		{"details", open_details_cb, NULL},
 		{"tags_find", find_tags_cb, NULL},
@@ -1917,8 +1932,8 @@ void trackmenu_open(lv_obj_t *anchor) {
 		if (source[i].action == similar_cb && !has_artist) {
 			continue;
 		}
-		// Only a file on the card has tags to correct.
-		if (source[i].action == find_tags_cb && !player_playing_local_file()) {
+		// Only a file on the card has tags to correct, or stars kept for it.
+		if ((source[i].action == find_tags_cb || source[i].action == rate_cb) && !player_playing_local_file()) {
 			continue;
 		}
 		items[n++] = source[i];

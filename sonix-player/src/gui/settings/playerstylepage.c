@@ -36,6 +36,7 @@ static lv_obj_t *dtap_pill[4];
 static lv_obj_t *cover_accent_toggle;
 static lv_obj_t *format_toggle;
 static lv_obj_t *queue_pos_toggle;
+static lv_obj_t *hide_back_toggle;
 
 static const int RADIUS_VALUES[4] = {0, 8, 14, 24};
 
@@ -118,6 +119,11 @@ static void format_cb(lv_event_t *e) {
 	player_show_format_set(lv_obj_has_state(format_toggle, LV_STATE_CHECKED));
 }
 
+static void hide_back_cb(lv_event_t *e) {
+	(void)e;
+	back_btn_invisible_in_player_set(lv_obj_has_state(hide_back_toggle, LV_STATE_CHECKED));
+}
+
 static void queue_pos_cb(lv_event_t *e) {
 	(void)e;
 	player_show_queue_pos_set(lv_obj_has_state(queue_pos_toggle, LV_STATE_CHECKED));
@@ -135,12 +141,14 @@ void playerstylepage_reset_defaults(void) {
 	player_show_format_set(true);
 	player_show_queue_pos_set(true);
 	player_double_tap_set(PLAYER_DOUBLE_TAP_NEXT);
+	back_btn_invisible_in_player_set(false);
 	if (!cover_accent_toggle) {
 		return;
 	}
 	lv_obj_remove_state(cover_accent_toggle, LV_STATE_CHECKED);
 	lv_obj_add_state(format_toggle, LV_STATE_CHECKED);
 	lv_obj_add_state(queue_pos_toggle, LV_STATE_CHECKED);
+	lv_obj_remove_state(hide_back_toggle, LV_STATE_CHECKED);
 	refresh_pills();
 }
 
@@ -197,6 +205,11 @@ void playerstylepage_init(gui_config_t *cfg) {
 	settingsrow_toggle(container, "Show queue position", &queue_pos_toggle, queue_pos_cb);
 	if (player_show_queue_pos_get()) {
 		lv_obj_add_state(queue_pos_toggle, LV_STATE_CHECKED);
+	}
+
+	settingsrow_toggle(container, "playerstyle_hide_back", &hide_back_toggle, hide_back_cb);
+	if (back_btn_invisible_in_player()) {
+		lv_obj_add_state(hide_back_toggle, LV_STATE_CHECKED);
 	}
 
 	lv_obj_t *dtap_pills;

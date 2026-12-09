@@ -96,6 +96,9 @@ static const char *const SCHEMA[] = {
 	// rule Last.fm counts a play by, and when last. Keyed by path and kept apart
 	// from MEDIA_TABLE like the favourites, so a rescan does not forget it.
 	"CREATE TABLE IF NOT EXISTS PLAY_COUNTS(path TEXT PRIMARY KEY, plays INT NOT NULL, last_played INT)",
+	// The stars a track was given, 1 to 5; an unrated track has no row. Keyed
+	// by path and apart from MEDIA_TABLE for the same reason as the two above.
+	"CREATE TABLE IF NOT EXISTS RATINGS(path TEXT PRIMARY KEY, stars INT NOT NULL, rated_at INT)",
 	// Listening time and counted plays per track and local day, for the
 	// listening statistics page (adapted from the Rage-os fork of Sonix).
 	// Kept apart from the scan tables, so a rescan never loses them, and the
@@ -1830,7 +1833,7 @@ static int playlist_names_locked(const char *prefix, char ***names_out);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY",			"LISTENING_DAYS",
+	"PLAY_HISTORY",			"LISTENING_DAYS",		"RATINGS",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -2612,6 +2615,51 @@ bool library_fav_toggle(const char *path, const char *name, const char *artist) 
 	return now_favourite;
 }
 
+int library_rating(const char *path) {
+	if (!path || !path[0]) {
+		return 0;
+	}
+	int stars = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT stars FROM RATINGS WHERE path = ?1", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			stars = sqlite3_column_int(stmt, 0);
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return stars < 0 ? 0 : stars > LIBRARY_RATING_MAX ? LIBRARY_RATING_MAX : stars;
+}
+
+void library_rating_set(const char *path, int stars) {
+	if (!path || !path[0]) {
+		return;
+	}
+	if (stars < 0) {
+		stars = 0;
+	} else if (stars > LIBRARY_RATING_MAX) {
+		stars = LIBRARY_RATING_MAX;
+	}
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	const char *sql = stars > 0 ? "INSERT INTO RATINGS(path, stars, rated_at) VALUES(?1, ?2, strftime('%s','now'))"
+								  " ON CONFLICT(path) DO UPDATE SET stars = excluded.stars, rated_at = excluded.rated_at"
+								: "DELETE FROM RATINGS WHERE path = ?1";
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		if (stars > 0) {
+			sqlite3_bind_int(stmt, 2, stars);
+		}
+		if (sqlite3_step(stmt) != SQLITE_DONE) {
+			fprintf(stderr, "library: rating of '%s' not saved: %s\n", path, sqlite3_errmsg(db));
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+}
+
 void library_note_play(const char *path) {
 	if (!path || !path[0]) {
 		return;
@@ -2856,12 +2904,16 @@ int library_for_each(library_list_t kind, library_filter_t filter, const char *v
 // which would instead be called for every comparison of the sort -- and the
 // album key, so two records of one name do not mix their tracks.
 #define ALBUM_ORDER_KEY "sortkey(album), album_key"
+// Most stars first, the unrated last; each number of stars by title.
+#define TRACK_ORDER_RATING "COALESCE((SELECT r.stars FROM RATINGS r WHERE r.path = MEDIA_TABLE.path), 0) DESC"
 
 static void track_order_sql(char *out, size_t size, library_order_t order, bool in_album, const char *by_name) {
 	if (order == LIBRARY_ORDER_ALBUM) {
 		snprintf(out, size, ALBUM_ORDER_KEY ", " TRACK_ORDER_IN_ALBUM ", %s", by_name);
 	} else if (order == LIBRARY_ORDER_ADDED) {
 		snprintf(out, size, TRACK_ORDER_ADDED ", %s", by_name);
+	} else if (order == LIBRARY_ORDER_RATING) {
+		snprintf(out, size, TRACK_ORDER_RATING ", %s", by_name);
 	} else if (order == LIBRARY_ORDER_YEAR || order == LIBRARY_ORDER_YEAR_DESC) {
 		snprintf(out, size, "%s, " ALBUM_ORDER_KEY ", " TRACK_ORDER_IN_ALBUM ", %s",
 				 order == LIBRARY_ORDER_YEAR ? YEAR_KEY_UP(TRACK_YEAR) : YEAR_KEY_DOWN(TRACK_YEAR), by_name);
@@ -3567,7 +3619,7 @@ library_index_t *library_index_open_filtered(library_list_t kind, library_filter
 		bool by_name = kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST && kind != LIBRARY_LIST_YEARS &&
 					   kind != LIBRARY_LIST_MOST_PLAYED &&
 					   order != LIBRARY_ORDER_ALBUM && order != LIBRARY_ORDER_ADDED && order != LIBRARY_ORDER_YEAR &&
-					   order != LIBRARY_ORDER_YEAR_DESC &&
+					   order != LIBRARY_ORDER_YEAR_DESC && order != LIBRARY_ORDER_RATING &&
 					   !(kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM);
 		ix->buckets_valid = by_name && ix->count > 0;
 	}
@@ -6702,7 +6754,7 @@ static void card_names_fold(const char *db_path) {
 
 	// Rows whose path is the key: moved where the new name is free, dropped
 	// where it is taken.
-	static const char *const KEYED[] = {"FAVOURITES", "PLAY_COUNTS", "LYRICS_OFFSETS", "LISTENING_DAYS"};
+	static const char *const KEYED[] = {"FAVOURITES", "PLAY_COUNTS", "LYRICS_OFFSETS", "LISTENING_DAYS", "RATINGS"};
 	// Rows that only remember a path.
 	static const char *const HOLDING[] = {"PLAYBACK_STATE", "PLAYBACK_QUEUE", "PLAY_HISTORY",
 										  "ARTIST_LINK",	"ALBUM_ARTIST_LINK", "GENRE_LINK"};
@@ -6823,11 +6875,12 @@ int library_forget_deleted(const char *const *paths, int count) {
 		" OR (path >= ?1 || '/' AND path < ?1 || '0')";
 	int removed = 0, unfavoured = 0;
 	bool in_transaction = exec("BEGIN");
-	sqlite3_stmt *select = NULL, *del = NULL, *fav = NULL, *plays = NULL;
+	sqlite3_stmt *select = NULL, *del = NULL, *fav = NULL, *plays = NULL, *stars = NULL;
 	sqlite3_prepare_v2(db, SELECT_SQL, -1, &select, NULL);
 	sqlite3_prepare_v2(db, "DELETE FROM MEDIA_TABLE WHERE rowid = ?1", -1, &del, NULL);
 	sqlite3_prepare_v2(db, "DELETE FROM FAVOURITES WHERE path = ?1", -1, &fav, NULL);
 	sqlite3_prepare_v2(db, "DELETE FROM PLAY_COUNTS WHERE path = ?1", -1, &plays, NULL);
+	sqlite3_prepare_v2(db, "DELETE FROM RATINGS WHERE path = ?1", -1, &stars, NULL);
 	for (int i = 0; select && del && i < count; i++) {
 		if (!paths[i] || !paths[i][0]) {
 			continue;
@@ -6849,7 +6902,7 @@ int library_forget_deleted(const char *const *paths, int count) {
 			removed += sqlite3_changes(db);
 			// A favourite or a count of plays of a file deleted on purpose has
 			// nothing left to point at.
-			sqlite3_stmt *const owned[] = {fav, plays};
+			sqlite3_stmt *const owned[] = {fav, plays, stars};
 			for (size_t k = 0; k < sizeof(owned) / sizeof(owned[0]); k++) {
 				if (!owned[k]) {
 					continue;
@@ -6867,6 +6920,7 @@ int library_forget_deleted(const char *const *paths, int count) {
 	sqlite3_finalize(del);
 	sqlite3_finalize(fav);
 	sqlite3_finalize(plays);
+	sqlite3_finalize(stars);
 
 	// A folder that is gone takes what the walk wrote down about it too, so the
 	// next look for changes does not go looking for it.
