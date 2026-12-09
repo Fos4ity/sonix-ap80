@@ -257,6 +257,10 @@ int player_speed_permille(void);
 void player_open_speed_menu(lv_obj_t *anchor);
 bool player_book_has_chapters(void);
 void player_book_chapters(void);
+// Adds the chapter line -- previous chapter, "3/12 · name" (a tap opens the
+// chapter list), next chapter -- centred in `parent`, hidden unless a book
+// with chapters plays. Returns it so a page can recolour it.
+lv_obj_t *player_chapter_bar_add(lv_obj_t *parent, const lv_font_t *font, int32_t width);
 void player_book_add_bookmark(void);
 bool player_cover_tone(uint32_t *tone);
 

@@ -964,6 +964,13 @@ void podplayer_init(lv_obj_t *sheet, gui_config_t *cfg) {
 	lv_obj_set_style_text_color(remaining_label, lv_color_white(), 0);
 	lv_obj_set_style_text_opa(remaining_label, LV_OPA_80, 0);
 	lv_obj_align(remaining_label, LV_ALIGN_RIGHT_MID, 0, 0);
+	// On a book with chapters: the chapter between the clocks, with a
+	// previous and a next chapter button. Light on the glass, as the clocks.
+	lv_obj_t *chapters = player_chapter_bar_add(time_row, &font_ui_16, inner_w * 58 / 100);
+	if (chapters) {
+		lv_obj_set_style_text_color(chapters, lv_color_white(), 0);
+		lv_obj_set_style_image_recolor(chapters, lv_color_white(), 0);
+	}
 	y += TIME_ROW_H + 10;
 
 	// Transport row: [left utility] [prev / -10] [play/pause] [next / +10] [right utility]

@@ -104,7 +104,11 @@ static lv_obj_t *remaining_label; // end of the track, under the right end
 static lv_obj_t *queue_position_label;
 // On a book with chapters, in the place of the queue position: "3/12 · name"
 // of the chapter playing, a tap away from the chapter list.
-static lv_obj_t *chapter_line;
+// One per player look that shows it: the usual page and the Glass card.
+#define CHAPTER_BARS 2
+static lv_obj_t *chapter_line[CHAPTER_BARS];
+static lv_obj_t *chapter_bar[CHAPTER_BARS]; // the line with a previous and a next chapter button either side
+static int chapter_bar_count;
 static int chapter_line_index = -2; // what it says now; -2 before the first
 static bool chapter_hold_fired;		// the arrows' hold went to a chapter: no click after it
 static lv_obj_t *repeat_btn_icon;
@@ -1188,7 +1192,7 @@ bool player_queue_position(int *position, int *count) {
 // The chapter (or, in a folder book, the part) at `position`, written only
 // when it changes: this runs on every poll.
 static void update_chapter_line(double position) {
-	if (!chapter_line) {
+	if (chapter_bar_count == 0) {
 		return;
 	}
 	bool parts = audiobook_part_count() > 1;
@@ -1200,7 +1204,9 @@ static void update_chapter_line(double position) {
 	if (index < 0 || count <= 1) {
 		if (chapter_line_index != -1) {
 			chapter_line_index = -1;
-			lv_obj_set_hidden(chapter_line, true);
+			for (int i = 0; i < chapter_bar_count; i++) {
+				lv_obj_set_hidden(chapter_bar[i], true);
+			}
 		}
 		return;
 	}
@@ -1214,14 +1220,51 @@ static void update_chapter_line(double position) {
 	} else {
 		audiobook_chapter(index, name, sizeof(name), NULL);
 	}
+	// The title above often already is the chapter's name (one file per
+	// chapter): then the number alone says where we are.
+	const char *title = song_title_label ? lv_label_get_text(song_title_label) : NULL;
+	if (title && strcmp(title, name) == 0) {
+		name[0] = '\0';
+	}
 	char text[320];
 	if (name[0]) {
 		snprintf(text, sizeof(text), "%d/%d \xc2\xb7 %s", index + 1, count, name);
 	} else {
-		snprintf(text, sizeof(text), "%s %d/%d", tr("chapter"), index + 1, count);
+		snprintf(text, sizeof(text), "%d / %d", index + 1, count);
 	}
-	scrolltext_set(chapter_line, text);
-	lv_obj_set_hidden(chapter_line, false);
+	for (int i = 0; i < chapter_bar_count; i++) {
+		scrolltext_set(chapter_line[i], text);
+		lv_obj_set_hidden(chapter_bar[i], false);
+	}
+}
+
+static void chapter_step_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || !audiobook_mode || !audiobook_has_chapters) {
+		return;
+	}
+	if (lv_event_get_user_data(e)) {
+		player_key_next_chapter();
+	} else {
+		player_key_prev_chapter();
+	}
+}
+
+static lv_obj_t *chapter_step_button(lv_obj_t *parent, bool next) {
+	lv_obj_t *btn = lv_btn_create(parent);
+	lv_obj_set_size(btn, 32, 32);
+	lv_obj_set_style_bg_opa(btn, 0, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+	lv_obj_set_style_border_width(btn, 0, 0);
+	lv_obj_set_style_pad_all(btn, 0, 0);
+	lv_obj_set_ext_click_area(btn, 10);
+	lv_obj_add_event_cb(btn, chapter_step_cb, LV_EVENT_CLICKED, next ? (void *)1 : NULL);
+	lv_obj_t *icon = lv_image_create(btn);
+	lv_image_set_src(icon, next ? &icon_skip_forward : &icon_skip_back);
+	lv_obj_add_style(icon, &theme_style_icon, 0);
+	// The transport glyphs, smaller: a second, quieter pair of steps.
+	lv_image_set_scale(icon, LV_SCALE_NONE * 3 / 5);
+	lv_obj_center(icon);
+	return btn;
 }
 
 static void chapter_line_cb(lv_event_t *e) {
@@ -1232,6 +1275,39 @@ static void chapter_line_cb(lv_event_t *e) {
 	if (audiobook_mode && audiobook_has_chapters) {
 		chapters_open();
 	}
+}
+
+lv_obj_t *player_chapter_bar_add(lv_obj_t *parent, const lv_font_t *font, int32_t width) {
+	if (chapter_bar_count >= CHAPTER_BARS) {
+		return NULL;
+	}
+	lv_obj_t *bar = lv_obj_create(parent);
+	lv_obj_remove_style_all(bar);
+	lv_obj_set_size(bar, width, 32);
+	lv_obj_set_align(bar, LV_ALIGN_CENTER);
+	lv_obj_set_scrollable(bar, false);
+	lv_obj_set_clickable(bar, false);
+	lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(bar, 2, 0);
+	chapter_step_button(bar, false);
+	lv_obj_t *line = lv_label_create(bar);
+	lv_label_set_text(line, "");
+	lv_obj_add_style(line, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(line, font, 0);
+	lv_obj_set_flex_grow(line, 1);
+	lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
+	scrolltext_apply(line);
+	lv_obj_set_clickable(line, true);
+	lv_obj_set_ext_click_area(line, 16);
+	lv_obj_add_event_cb(line, chapter_line_cb, LV_EVENT_CLICKED, NULL);
+	chapter_step_button(bar, true);
+	lv_obj_set_hidden(bar, true);
+	chapter_bar[chapter_bar_count] = bar;
+	chapter_line[chapter_bar_count] = line;
+	chapter_bar_count++;
+	chapter_line_index = -2; // the new one is written on the next poll
+	return bar;
 }
 
 static void update_queue_position(void) {
@@ -6944,18 +7020,8 @@ void player_init(gui_config_t *cfg) {
 	// The same middle on a book: which chapter, by number and name, between
 	// the two clocks; a tap opens the chapter list. Room is left for the
 	// clocks at both ends, and a longer name travels.
-	chapter_line = lv_label_create(below_slider_group);
-	lv_label_set_text(chapter_line, "");
-	lv_obj_add_style(chapter_line, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(chapter_line, &font_ui_18, 0);
-	lv_obj_set_width(chapter_line, lv_pct(50));
-	lv_obj_set_style_text_align(chapter_line, LV_TEXT_ALIGN_CENTER, 0);
-	scrolltext_apply(chapter_line);
-	lv_obj_set_align(chapter_line, LV_ALIGN_CENTER);
-	lv_obj_set_clickable(chapter_line, true);
-	lv_obj_set_ext_click_area(chapter_line, 16);
-	lv_obj_add_event_cb(chapter_line, chapter_line_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_set_hidden(chapter_line, true);
+	// A previous and a next chapter button sit either side of it.
+	player_chapter_bar_add(below_slider_group, &font_ui_18, lv_pct(56));
 
 	// Transport: prev, play/pause, next -- with the repeat toggle parked on
 	// the left, out of the way of the transport controls.
