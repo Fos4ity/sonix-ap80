@@ -143,7 +143,19 @@ static bool api_get(json_doc_t *doc, char **body, char *why, size_t why_size, bo
 // A picture address that names a picture: the catalogue answers an artist or
 // album without one with an address whose picture name is empty
 // (".../images/cover//500x500..."), which serves a grey placeholder.
+// Only https addresses without spaces or control characters are fetched: the
+// address comes from the network and goes straight to the picture loader.
 static bool real_picture(const char *url) {
+	for (const unsigned char *p = (const unsigned char *)url; *p; p++) {
+		if (*p <= ' ' || *p == 0x7F) {
+			return false;
+		}
+	}
+#ifndef HOST_BUILD // the simulator's stand-in service serves plain http
+	if (strncasecmp(url, "https://", 8) != 0) {
+		return false;
+	}
+#endif
 	const char *rest = strstr(url, "://");
 	return rest && rest[3] && !strstr(rest + 3, "//");
 }
@@ -468,7 +480,9 @@ static void cache_load(void) {
 				snprintf(r->artist, sizeof(r->artist), "%.127s", fields[0]);
 				snprintf(r->track, sizeof(r->track), "%.191s", fields[1]);
 				snprintf(r->album, sizeof(r->album), "%.191s", fields[2]);
-				snprintf(r->image, sizeof(r->image), "%.511s", fields[3]);
+				if (real_picture(fields[3])) {
+					snprintf(r->image, sizeof(r->image), "%.511s", fields[3]);
+				}
 				r->listeners = atol(fields[4]);
 				r->duration = atoi(fields[5]);
 				char *s;

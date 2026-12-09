@@ -2118,7 +2118,10 @@ static int marks_read(namelist_t *out) {
 	char line[PATH_MAX];
 	while (out->count < MARKS_MAX && fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = '\0';
-		if (line[0]) {
+		// Only folders on the card: no absolute paths and no step up out of it.
+		bool inside = line[0] && line[0] != '/' && strcmp(line, "..") != 0 && strncmp(line, "../", 3) != 0 &&
+					  !strstr(line, "/../") && !(strlen(line) >= 3 && strcmp(line + strlen(line) - 3, "/..") == 0);
+		if (inside) {
 			namelist_add(out, line);
 		}
 	}
