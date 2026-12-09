@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 #define CVS_PULL_PX 56	   // a press carried this far up (and twice more up than sideways)
-#define CVS_SHADE_H 230	   // the darkening behind the title, from the bottom edge
+#define CVS_SHADE_H 300	   // the darkening behind the title, from the bottom edge
 #define CVS_TEXT_BOTTOM 46 // the artist line's bottom, above the handle
 #define CVS_PILL_H 72	   // the controls pill
 #define CVS_PILL_BOTTOM 36 // its gap to the bottom edge
@@ -35,6 +35,7 @@ static bool cvs_have;	  // pictures for the track playing are in place
 static bool cvs_up;		  // the cover is over the player
 static bool cvs_dragged;  // this press became the pull up: no tap follows
 static bool cvs_dismissed; // pushed away since Now Playing last opened
+static bool cvs_in_words;  // stepped aside for the words, comes back when they close
 static lv_point_t cvs_from;
 static unsigned cvs_generation;
 static int cvs_built_mode; // the look the pictures in place were made for
@@ -349,7 +350,7 @@ static void cvs_set_line(lv_obj_t *label, const char *text) {
 	}
 	buf[n] = '\0';
 	lv_obj_set_height(label, lv_font_get_line_height(lv_obj_get_style_text_font(label, 0)));
-	lv_label_set_text(label, buf);
+	scrolltext_set(label, buf);
 }
 
 // The same sleeve stays on screen, but the words under it may have changed.
@@ -641,6 +642,41 @@ static void cvs_show(void) {
 	cvs_hint();
 }
 
+// A swipe to the left on the cover: the words, as on every other Now Playing
+// page. The cover steps aside for the page that shows them -- the player's
+// own, or the skin's -- and comes back when they are put away.
+static void cvs_words_open(void) {
+	if (!(lyrics_loaded && lyrics_cur.count > 0)) {
+		if (lyrics_available()) {
+			lyrics_offer_download(); // none yet: the same offer as everywhere
+		} else {
+			toast_plain(tr("lyrics_none"));
+		}
+		return;
+	}
+	cvs_in_words = true;
+	cvs_dismissed = true;
+	cvs_hide_now();
+	if (tnp_on()) {
+		tnp_words_set(true, true);
+	} else if (ntp_page_on()) {
+		ntp_words_set(true);
+	} else {
+		lyrics_commit(true);
+	}
+}
+
+static void cvs_words_closed(void) {
+	if (!cvs_in_words) {
+		return;
+	}
+	cvs_in_words = false;
+	cvs_dismissed = false;
+	if (sheet_open && cvs_mode() != PLAYER_COVER_SCREEN_OFF) {
+		cvs_show();
+	}
+}
+
 static void cvs_press_cb(lv_event_t *e) {
 	lv_indev_t *indev = lv_indev_active();
 	if (!indev) {
@@ -672,6 +708,12 @@ static void cvs_press_cb(lv_event_t *e) {
 	if (LV_ABS(dx) > 12 || LV_ABS(dy) > 12) {
 		cvs_dragged = true; // moved: not a tap, whatever it turns into
 	}
+	// Left: the words.
+	if (-dx >= CVS_PULL_PX && -dx >= 2 * LV_ABS(dy)) {
+		lv_indev_wait_release(indev);
+		cvs_words_open();
+		return;
+	}
 	// Down, with the pill out: the pill goes away.
 	if (cvs_pill_up && -dy >= CVS_PULL_PX && -dy >= 2 * LV_ABS(dx)) {
 		lv_indev_wait_release(indev);
@@ -695,6 +737,7 @@ static void cvs_press_cb(lv_event_t *e) {
 // The player sheet opened from closed.
 static void cvs_on_open(void) {
 	cvs_dismissed = false;
+	cvs_in_words = false;
 	if (cvs_mode() == PLAYER_COVER_SCREEN_OFF || !cvs_root) {
 		cvs_hide_now();
 		return;
@@ -769,15 +812,20 @@ static void cvs_init(void) {
 	lv_obj_set_style_bg_color(cvs_shade, lv_color_black(), 0);
 	lv_obj_set_style_bg_grad_color(cvs_shade, lv_color_black(), 0);
 	lv_obj_set_style_bg_grad_dir(cvs_shade, LV_GRAD_DIR_VER, 0);
+	// Dark enough under the words to read white on a white sleeve too: the
+	// fade is done about half way down, above the title even when the pill
+	// lifts it, and stays there to the edge.
 	lv_obj_set_style_bg_main_opa(cvs_shade, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_bg_grad_opa(cvs_shade, LV_OPA_70, 0);
+	lv_obj_set_style_bg_grad_opa(cvs_shade, LV_OPA_80, 0);
+	lv_obj_set_style_bg_main_stop(cvs_shade, 0, 0);
+	lv_obj_set_style_bg_grad_stop(cvs_shade, 130, 0);
 	lv_obj_set_clickable(cvs_shade, false);
 
 	int pad = 22;
 	cvs_artist = lv_label_create(cvs_root);
 	lv_obj_set_width(cvs_artist, w - 2 * pad);
-	lv_label_set_long_mode(cvs_artist, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_font(cvs_artist, &font_ui_20, 0);
+	scrolltext_apply(cvs_artist); // one line; a long name runs past rather than being cut
 	lv_obj_set_style_text_color(cvs_artist, lv_color_white(), 0);
 	lv_obj_set_style_text_opa(cvs_artist, LV_OPA_80, 0);
 	lv_obj_align(cvs_artist, LV_ALIGN_BOTTOM_LEFT, pad, -CVS_TEXT_BOTTOM);
@@ -785,8 +833,8 @@ static void cvs_init(void) {
 
 	cvs_title = lv_label_create(cvs_root);
 	lv_obj_set_width(cvs_title, w - 2 * pad - 34);
-	lv_label_set_long_mode(cvs_title, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_font(cvs_title, &font_ui_28, 0);
+	scrolltext_apply(cvs_title);
 	lv_obj_set_style_text_color(cvs_title, lv_color_white(), 0);
 	lv_obj_align_to(cvs_title, cvs_artist, LV_ALIGN_OUT_TOP_LEFT, 0, -2);
 	lv_label_set_text(cvs_title, "");

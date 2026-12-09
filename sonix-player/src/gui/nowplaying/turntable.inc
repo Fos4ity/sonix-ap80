@@ -372,7 +372,11 @@ static lv_obj_t *ntp_label(int y, const lv_font_t *font, lv_color_t color) {
 
 static void ntp_set_text(lv_obj_t *l, const char *text) {
 	if (l && strcmp(lv_label_get_text(l), text ? text : "") != 0) {
-		lv_label_set_text(l, text ? text : "");
+		if (l == ntp_title || l == ntp_artist) {
+			scrolltext_set(l, text ? text : ""); // a long name runs past, as everywhere
+		} else {
+			lv_label_set_text(l, text ? text : "");
+		}
 	}
 }
 
@@ -844,6 +848,9 @@ static void ntp_words_set(bool on) {
 		return;
 	}
 	ntp_words = on;
+	if (!on) {
+		cvs_words_closed();
+	}
 	lv_obj_set_hidden(ntp_lyr, !on);
 	lv_obj_set_hidden(ntp_aa, !on);
 	lv_obj_set_hidden(ntp_lyr_strip, !on);
@@ -1156,6 +1163,8 @@ static void ntp_build(void) {
 	ntp_title = ntp_label(title_y, f_title, ntp_ink());
 	int artist_y = title_y + lv_font_get_line_height(f_title) + N(4);
 	ntp_artist = ntp_label(artist_y, f_small, ntp_red_soft());
+	scrolltext_apply(ntp_title);
+	scrolltext_apply(ntp_artist);
 
 	// The bar: red as far as the song has come, grey after, a white knob.
 	int bar_y = artist_y + lv_font_get_line_height(f_small) + N(22);

@@ -168,6 +168,7 @@ static lv_obj_t *ntp_lyrics_anchor(void);
 static void ntp_lyrics_changed(void);
 static void ntp_words_wanted(void);
 static bool ntp_page_on(void);
+static void cvs_words_closed(void);
 // The cover screen over Now Playing (coverscreen.inc, included beside them).
 static void cvs_init(void);
 static void cvs_cover_landed(const char *path);
@@ -2590,6 +2591,7 @@ static void lyrics_commit(bool on) {
 		lyrics_follow(state.progress_current_secs);
 	} else {
 		lyrics_slide_to(0);
+		cvs_words_closed();
 	}
 }
 
@@ -6676,6 +6678,12 @@ static void sheet_drag_cb(lv_event_t *e) {
 				return;
 			}
 			if (LV_ABS(dx) < DRAG_COMMIT_PX || LV_ABS(dx) < 2 * LV_ABS(dy)) {
+				return;
+			}
+			if (opening ? dx > 0 : dx < 0) {
+				// The other way: not the sheet's gesture (on the cover layout a
+				// swipe to the left brings the words).
+				dragging = false;
 				return;
 			}
 			drag_committed = true;
