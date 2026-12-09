@@ -381,7 +381,8 @@ static void row_bind(row_t *row, int index) {
 
 	lv_obj_set_hidden(row->button, false);
 	lv_obj_set_y(row->button, index * ROW_PITCH);
-	scrolltext_auto_lines(row->label, theme_text_menu()); // the text look cuts no name short
+	// One line that travels when the name is longer, as in the music lists.
+	scrolltext_auto_lines(row->label, true);
 	lv_label_set_text(row->label, name);
 	row_show_glyph(row);
 	row_update_playmark(row);
@@ -817,9 +818,8 @@ static void build_books_page(gui_config_t *cfg) {
 		lv_obj_set_flex_grow(row->label, 1);
 		lv_obj_add_style(row->label, &theme_style_text, 0);
 		lv_obj_set_style_text_font(row->label, &font_ui_24, 0);
-		// Two lines at most: the cap on the height is what makes LV_LABEL_LONG_DOT
-		// cut the name there, with the ellipsis. A cap and not a height, so a
-		// one-line name stays centred.
+		// Made one travelling line when the row is bound (scrolltext_auto_lines);
+		// the cap keeps a name to two lines should it ever be shown still.
 		lv_obj_set_style_max_height(row->label, 2 * lv_font_get_line_height(&font_ui_24) + lv_obj_get_style_text_line_space(row->label, LV_PART_MAIN), 0);
 
 		// Out of the flex layout: it sits in the row's own left padding.
