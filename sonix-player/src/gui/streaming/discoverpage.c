@@ -1,10 +1,9 @@
-#include "lastfmrecspage.h"
+#include "discoverpage.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "src/gui/fonts/fonts.h"
-#include "src/gui/library/medialist.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
@@ -14,10 +13,8 @@
 #include "src/gui/streaming/qobuzart.h"
 #include "src/gui/streaming/ytmpage.h"
 #include "src/system/core/lang.h"
-#include "src/system/lastfm/lastfmrecs.h"
-#include "src/system/library/library.h"
+#include "src/system/discover/discover.h"
 #include "src/system/playback/device_state.h"
-#include "src/system/streaming/ytm.h"
 
 #define POLL_MS 150
 #define CARD_RADIUS 14
@@ -38,11 +35,12 @@ typedef struct {
 } card_t;
 
 static lv_obj_t *screen;
+static lv_obj_t *body; // the scrolling column the cards are in
 static lv_obj_t *status_label;
 static lv_obj_t *refresh_row;
 static lv_obj_t *source_pill[2];
-static card_t cards[LASTFMRECS_MAX];
-static lastfm_rec_t shown[LASTFMRECS_MAX];
+static card_t cards[DISCOVER_MAX];
+static discover_rec_t shown[DISCOVER_MAX];
 static int shown_count;
 static unsigned seen_serial;
 static bool like_playing;
@@ -52,7 +50,7 @@ static lv_timer_t *poll_timer;
 // The token claiming the shared art slots: only its address matters.
 static const char art_owner;
 
-lv_obj_t *lastfmrecspage_screen(void) { return screen; }
+lv_obj_t *discoverpage_screen(void) { return screen; }
 
 // ---------------------------------------------------------------------------
 // text
@@ -75,13 +73,13 @@ static void group_digits(long n, char *out, size_t size) {
 }
 
 // "A, B and C".
-static void join_names(const lastfm_rec_t *r, char *out, size_t size) {
+static void join_names(const discover_rec_t *r, char *out, size_t size) {
 	out[0] = '\0';
 	size_t used = 0;
 	for (int i = 0; i < r->similar_count; i++) {
 		const char *sep = "";
 		if (i > 0) {
-			sep = i == r->similar_count - 1 ? tr("lastfm_recs_and") : ", ";
+			sep = i == r->similar_count - 1 ? tr("discover_and") : ", ";
 		}
 		int wrote = i > 0 && i == r->similar_count - 1
 						? snprintf(out + used, size - used, " %s %s", sep, r->similar_to[i])
@@ -125,7 +123,7 @@ static void request_covers(void) {
 }
 
 static void collect_covers(void) {
-	for (int i = 0; i < LASTFMRECS_MAX; i++) {
+	for (int i = 0; i < DISCOVER_MAX; i++) {
 		card_t *c = &cards[i];
 		if (!c->waiting) {
 			continue;
@@ -148,7 +146,7 @@ static void collect_covers(void) {
 // the cards
 // ---------------------------------------------------------------------------
 
-static void fill_card(int i, const lastfm_rec_t *r) {
+static void fill_card(int i, const discover_rec_t *r) {
 	card_t *c = &cards[i];
 	char text[320];
 	if (r->track[0] && r->duration > 0) {
@@ -162,7 +160,7 @@ static void fill_card(int i, const lastfm_rec_t *r) {
 	if (r->listeners > 0) {
 		char number[40];
 		group_digits(r->listeners, number, sizeof(number));
-		lv_label_set_text_fmt(c->listeners, tr("lastfm_recs_listeners"), number);
+		lv_label_set_text_fmt(c->listeners, tr("discover_fans"), number);
 		lv_obj_set_hidden(c->listeners, false);
 	} else {
 		lv_obj_set_hidden(c->listeners, true);
@@ -170,7 +168,7 @@ static void fill_card(int i, const lastfm_rec_t *r) {
 	if (r->similar_count > 0) {
 		char names[400];
 		join_names(r, names, sizeof(names));
-		lv_label_set_text_fmt(c->similar, tr("lastfm_recs_similar_to"), names);
+		lv_label_set_text_fmt(c->similar, tr("discover_similar_to"), names);
 		lv_obj_set_hidden(c->similar, false);
 	} else {
 		lv_obj_set_hidden(c->similar, true);
@@ -190,12 +188,12 @@ static void paint_pills(void) {
 }
 
 static void refresh(void) {
-	lastfmrecs_state_t state;
+	discover_state_t state;
 	char why[160], seed[128];
-	static lastfm_rec_t now[LASTFMRECS_MAX];
-	int n = lastfmrecs_get(now, LASTFMRECS_MAX, &state, why, sizeof(why), seed, sizeof(seed));
+	static discover_rec_t now[DISCOVER_MAX];
+	int n = discover_get(now, DISCOVER_MAX, &state, why, sizeof(why), seed, sizeof(seed));
 
-	for (int i = 0; i < LASTFMRECS_MAX; i++) {
+	for (int i = 0; i < DISCOVER_MAX; i++) {
 		if (i < n) {
 			if (i >= shown_count || memcmp(&shown[i], &now[i], sizeof(now[i])) != 0) {
 				shown[i] = now[i];
@@ -214,38 +212,35 @@ static void refresh(void) {
 
 	char text[256] = "";
 	switch (state) {
-	case LASTFMRECS_LOADING:
+	case DISCOVER_LOADING:
 		if (seed[0]) {
-			snprintf(text, sizeof(text), tr("lastfm_recs_loading_like"), seed);
+			snprintf(text, sizeof(text), tr("discover_loading_like"), seed);
 		} else {
-			snprintf(text, sizeof(text), "%s", tr("lastfm_recs_loading"));
+			snprintf(text, sizeof(text), "%s", tr("discover_loading"));
 		}
 		break;
-	case LASTFMRECS_NO_ACCOUNT:
-		snprintf(text, sizeof(text), "%s", tr("lastfm_recs_no_account"));
+	case DISCOVER_NO_HISTORY:
+		snprintf(text, sizeof(text), "%s", tr("discover_no_history"));
 		break;
-	case LASTFMRECS_NO_HISTORY:
-		snprintf(text, sizeof(text), "%s", tr("lastfm_recs_no_history"));
-		break;
-	case LASTFMRECS_FAILED:
+	case DISCOVER_FAILED:
 		if (strcmp(why, "Wi-Fi") == 0) {
-			snprintf(text, sizeof(text), "%s", tr("lastfm_recs_no_wifi"));
+			snprintf(text, sizeof(text), "%s", tr("discover_no_wifi"));
 		} else {
-			snprintf(text, sizeof(text), tr("lastfm_recs_failed"), why);
+			snprintf(text, sizeof(text), tr("discover_failed"), why);
 		}
 		break;
-	case LASTFMRECS_READY:
+	case DISCOVER_READY:
 		if (n == 0) {
-			snprintf(text, sizeof(text), "%s", tr("lastfm_recs_none"));
+			snprintf(text, sizeof(text), "%s", tr("discover_none"));
 		} else if (seed[0]) {
-			snprintf(text, sizeof(text), tr("lastfm_recs_like_artist"), seed);
+			snprintf(text, sizeof(text), tr("discover_like_artist"), seed);
 		}
 		break;
 	default:
 		break;
 	}
 	show_status(text);
-	lv_obj_set_hidden(refresh_row, state == LASTFMRECS_LOADING);
+	lv_obj_set_hidden(refresh_row, state == DISCOVER_LOADING);
 }
 
 static void poll_cb(lv_timer_t *t) {
@@ -253,7 +248,7 @@ static void poll_cb(lv_timer_t *t) {
 	if (lv_screen_active() != screen) {
 		return;
 	}
-	unsigned s = lastfmrecs_serial();
+	unsigned s = discover_serial();
 	if (s != seen_serial) {
 		seen_serial = s;
 		refresh();
@@ -265,23 +260,6 @@ static void poll_cb(lv_timer_t *t) {
 // actions
 // ---------------------------------------------------------------------------
 
-static bool stop_at_first(const char *name, const char *path, const char *artist, void *user) {
-	(void)name;
-	(void)path;
-	(void)artist;
-	*(bool *)user = true;
-	return false;
-}
-
-static bool artist_on_card(const char *artist) {
-	bool found = false;
-	library_for_each(LIBRARY_LIST_TRACKS, LIBRARY_FILTER_ARTIST, artist, stop_at_first, &found);
-	if (!found) {
-		library_for_each(LIBRARY_LIST_TRACKS, LIBRARY_FILTER_ALBUM_ARTIST, artist, stop_at_first, &found);
-	}
-	return found;
-}
-
 static void card_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) {
 		return;
@@ -290,20 +268,14 @@ static void card_cb(lv_event_t *e) {
 	if (i < 0 || i >= shown_count) {
 		return;
 	}
-	const lastfm_rec_t *r = &shown[i];
-	if (ytm_logged_in()) {
-		char query[400];
-		snprintf(query, sizeof(query), "%s %s", r->artist, r->track);
-		if (ytmpage_play_search(query)) {
-			toast_plain("lastfm_recs_starting");
-			return;
-		}
+	// The track straight from YouTube Music, which needs no sign-in to search
+	// and play; what it would play after it follows as the queue.
+	const discover_rec_t *r = &shown[i];
+	char query[400];
+	snprintf(query, sizeof(query), "%s %s", r->artist, r->track);
+	if (ytmpage_play_search(query)) {
+		toast_plain("discover_starting");
 	}
-	if (artist_on_card(r->artist)) {
-		medialist_open_artist(r->artist);
-		return;
-	}
-	toast_error("lastfm_recs_no_ytm");
 }
 
 static bool playing_artist(char *out, size_t size) {
@@ -318,23 +290,26 @@ static bool playing_artist(char *out, size_t size) {
 }
 
 static void load(bool force) {
+	// A new list starts at its top: the one before may have been longer, and
+	// the old scroll position would then show nothing at all.
+	lv_obj_scroll_to_y(body, 0, LV_ANIM_OFF);
 	if (like_playing) {
 		char artist[128];
 		if (!playing_artist(artist, sizeof(artist))) {
-			for (int i = 0; i < LASTFMRECS_MAX; i++) {
+			for (int i = 0; i < DISCOVER_MAX; i++) {
 				lv_obj_set_hidden(cards[i].card, true);
 				card_clear_cover(i);
 			}
 			shown_count = 0;
-			show_status(tr("lastfm_recs_nothing_playing"));
+			show_status(tr("discover_nothing_playing"));
 			lv_obj_set_hidden(refresh_row, true);
 			return;
 		}
-		lastfmrecs_request(artist, force);
+		discover_request(artist, force);
 	} else {
-		lastfmrecs_request(NULL, force);
+		discover_request(NULL, force);
 	}
-	seen_serial = lastfmrecs_serial() - 1;
+	seen_serial = discover_serial() - 1;
 	poll_cb(NULL);
 }
 
@@ -359,7 +334,7 @@ static void refresh_cb(lv_event_t *e) {
 	load(true);
 }
 
-void lastfmrecspage_open(bool from_playing) {
+void discoverpage_open(bool from_playing) {
 	if (!screen) {
 		return;
 	}
@@ -467,13 +442,14 @@ static void build_card(int i, lv_obj_t *parent, int width) {
 
 static void loaded_cb(lv_event_t *e) {
 	(void)e;
-	seen_serial = lastfmrecs_serial() - 1;
+	seen_serial = discover_serial() - 1;
 	poll_cb(NULL);
 }
 
-void lastfmrecspage_init(gui_config_t *cfg) {
+void discoverpage_init(gui_config_t *cfg) {
 	screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(screen, cfg, "lastfm_recs");
+	lv_obj_t *container = settingsrow_page(screen, cfg, "discover");
+	body = container;
 	lv_obj_set_style_pad_bottom(container, 24, 0);
 
 	// The two sources side by side above the cards, without a card of their
@@ -486,8 +462,8 @@ void lastfmrecspage_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_row(pills, 8, 0);
 	lv_obj_set_scrollable(pills, false);
 	lv_obj_set_event_bubble(pills, true);
-	source_pill[0] = settingsrow_pill(pills, "lastfm_recs_for_you", 0, source_cb);
-	source_pill[1] = settingsrow_pill(pills, "lastfm_recs_like_playing", 1, source_cb);
+	source_pill[0] = settingsrow_pill(pills, "discover_for_you", 0, source_cb);
+	source_pill[1] = settingsrow_pill(pills, "discover_like_playing", 1, source_cb);
 	paint_pills();
 
 	status_label = lv_label_create(container);
@@ -504,11 +480,11 @@ void lastfmrecspage_init(gui_config_t *cfg) {
 
 	int width = (int)cfg->screen_width - 2 * cfg->padding;
 	art_size = width;
-	for (int i = 0; i < LASTFMRECS_MAX; i++) {
+	for (int i = 0; i < DISCOVER_MAX; i++) {
 		build_card(i, container, width);
 	}
 
-	refresh_row = settingsrow_action(container, "lastfm_recs_refresh", refresh_cb, NULL);
+	refresh_row = settingsrow_action(container, "discover_refresh", refresh_cb, NULL);
 
 	lv_obj_add_event_cb(screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);

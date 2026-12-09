@@ -10,7 +10,6 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
-#include "src/gui/streaming/lastfmrecspage.h"
 #include "src/gui/shell/toast.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/power.h"
@@ -28,7 +27,6 @@ static lv_obj_t *status_value;
 static lv_obj_t *queued_value;
 static lv_obj_t *note_label;
 static lv_obj_t *setting_rows[5]; // hidden while the guide is shown
-static lv_obj_t *recs_row;		 // only while signed in
 static lv_obj_t *keys_row;
 static lv_obj_t *keys_value;
 static lv_obj_t *guide_box;
@@ -128,7 +126,6 @@ static void refresh(void) {
 			lv_obj_remove_flag(setting_rows[i], LV_OBJ_FLAG_HIDDEN);
 		}
 	}
-	lv_obj_set_hidden(recs_row, guide || !st.user[0]);
 	if (guide || lastfm_keys_from_file()) {
 		lv_obj_add_flag(keys_row, LV_OBJ_FLAG_HIDDEN);
 	} else {
@@ -561,19 +558,9 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *label, lv_event_cb_t 
 	return btn;
 }
 
-static void recs_row_cb(lv_event_t *e) {
-	(void)e;
-	if (switcher_back_drag_active()) {
-		return;
-	}
-	lastfmrecspage_open(false);
-}
-
 static void build_page(gui_config_t *cfg) {
 	page_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(page_screen, cfg, "lastfm");
-
-	recs_row = settingsrow_add(container, "lastfm_recs", NULL, recs_row_cb, NULL);
 
 	setting_rows[0] = settingsrow_toggle(container, "lastfm_scrobble", &enabled_switch, enabled_cb);
 	setting_rows[1] = settingsrow_add(container, "lastfm_account", &account_value, account_cb, NULL);

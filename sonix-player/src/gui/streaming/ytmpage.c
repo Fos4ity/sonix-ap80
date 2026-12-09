@@ -3193,7 +3193,7 @@ void ytmpage_test_open_search(void) { open_search_cb(NULL); }
 #endif
 
 bool ytmpage_play_search(const char *query) {
-	if (!query || !query[0] || !ytm_logged_in()) {
+	if (!query || !query[0] || !ytm_configured()) {
 		return false;
 	}
 	job_t job = {0};

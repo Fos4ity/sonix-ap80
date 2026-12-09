@@ -40,6 +40,7 @@
 #include "src/system/streaming/radio.h"
 #include "src/system/net/wifi.h"
 #include "src/system/net/wifitransfer.h"
+#include "src/system/discover/discover.h"
 #include "src/system/lastfm/lastfm.h"
 #include "src/system/listenbrainz/listenbrainz.h"
 #include "src/system/bluetooth/bluetooth.h"
@@ -658,7 +659,8 @@ static bool wifi_in_use(void) {
 		   ytmcache_downloading_id() > 0 || ytmcache_network_wanted() ||
 		   podcastcache_downloading_id() > 0 || podcastcache_network_wanted() || podcastdl_busy() ||
 		   subsoniccache_fetching() || subsoniccache_network_wanted() ||
-		   lastfm_network_wanted() || listenbrainz_network_wanted() || ota_busy() || abs_download_busy();
+		   lastfm_network_wanted() || listenbrainz_network_wanted() || ota_busy() || abs_download_busy() ||
+		   discover_busy();
 }
 
 // Pushes the next suspend attempt out by the anti-hammer delay. A radio that has

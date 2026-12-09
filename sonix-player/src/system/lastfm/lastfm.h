@@ -2,7 +2,6 @@
 #define LASTFM_H
 
 #include <stdbool.h>
-#include <stddef.h>
 
 #include "src/system/library/playcount.h"
 
@@ -67,10 +66,6 @@ typedef struct {
 void lastfm_init(void);
 
 bool lastfm_available(void);
-
-// The API key and the signed-in user name, for the reading calls that need no
-// signature (recommendations). False while either is missing.
-bool lastfm_read_account(char *key_out, size_t key_size, char *user_out, size_t user_size);
 
 // Keys typed in on the player, for whoever has no keys file. Checked for the
 // shape of a Last.fm key (32 hexadecimal digits), stored in the configuration
