@@ -1214,24 +1214,9 @@ static void update_chapter_line(double position) {
 		return;
 	}
 	chapter_line_index = index;
-	char name[256] = "";
-	if (parts) {
-		audiobook_part(index, name, sizeof(name), NULL, 0);
-	} else {
-		audiobook_chapter(index, name, sizeof(name), NULL);
-	}
-	// The title above often already is the chapter's name (one file per
-	// chapter): then the number alone says where we are.
-	const char *title = song_title_label ? lv_label_get_text(song_title_label) : NULL;
-	if (title && strcmp(title, name) == 0) {
-		name[0] = '\0';
-	}
-	char text[320];
-	if (name[0]) {
-		snprintf(text, sizeof(text), "%d/%d \xc2\xb7 %s", index + 1, count, name);
-	} else {
-		snprintf(text, sizeof(text), "%d / %d", index + 1, count);
-	}
+	// Only "Chapter 3/12": the name is in the title or in the chapter list.
+	char text[96];
+	snprintf(text, sizeof(text), "%s %d/%d", tr("chapter"), index + 1, count);
 	for (int i = 0; i < chapter_bar_count; i++) {
 		scrolltext_set(chapter_line[i], text);
 		lv_obj_set_hidden(chapter_bar[i], false);
