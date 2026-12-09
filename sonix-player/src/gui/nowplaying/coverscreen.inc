@@ -365,6 +365,9 @@ static void cvs_set_line(lv_obj_t *label, const char *text) {
 // Each is placed against the screen, not against the line under it: a line
 // placed next to another takes that line's position as it is right then,
 // lift for the pill included, and stays there when the lift goes.
+static void cvs_lyr_draw(int line);
+static int cvs_lyr_line_now(void);
+
 static void cvs_place_texts(void) {
 	if (!cvs_artist || !cvs_title) {
 		return;
@@ -379,6 +382,21 @@ static void cvs_place_texts(void) {
 	y += title_h + 2;
 	if (cvs_chapters) {
 		lv_obj_align(cvs_chapters, LV_ALIGN_BOTTOM_LEFT, pad - 6, -y);
+		if (audiobook_mode && audiobook_has_chapters) {
+			lv_obj_update_layout(cvs_chapters);
+			y += lv_obj_get_height(cvs_chapters) + 2;
+		}
+	}
+	// The words end above these lines where the pill has lifted them, so
+	// neither the lines nor the pill ever sit over the words.
+	if (cvs_lyr) {
+		int32_t room = lv_obj_get_height(player_screen) - y - (CVS_PILL_H + 14) - 10;
+		if (room != lv_obj_get_height(cvs_lyr)) {
+			lv_obj_set_height(cvs_lyr, room);
+			if (cvs_words) {
+				cvs_lyr_draw(cvs_lyr_line_now());
+			}
+		}
 	}
 }
 
@@ -1031,7 +1049,7 @@ static void cvs_lyr_build(int w, int h) {
 	lv_obj_set_style_pad_top(cvs_lyr, 84, 0);
 	lv_obj_set_style_pad_hor(cvs_lyr, 22, 0);
 	lv_obj_set_style_bg_color(cvs_lyr, lv_color_black(), 0);
-	lv_obj_set_style_bg_opa(cvs_lyr, LV_OPA_60, 0);
+	lv_obj_set_style_bg_opa(cvs_lyr, LV_OPA_70, 0);
 	lv_obj_set_scrollbar_mode(cvs_lyr, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_set_scroll_dir(cvs_lyr, LV_DIR_VER);
 	lv_obj_set_scrollable(cvs_lyr, false);
