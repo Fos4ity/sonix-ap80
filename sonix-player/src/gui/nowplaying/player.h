@@ -261,6 +261,8 @@ void player_book_chapters(void);
 // chapter list), next chapter -- centred in `parent`, hidden unless a book
 // with chapters plays. Returns it so a page can recolour it.
 lv_obj_t *player_chapter_bar_add(lv_obj_t *parent, const lv_font_t *font, int32_t width);
+// The line and both steps in one colour, for a page with its own ink.
+void player_chapter_bar_color(lv_obj_t *bar, lv_color_t color);
 void player_book_add_bookmark(void);
 bool player_cover_tone(uint32_t *tone);
 

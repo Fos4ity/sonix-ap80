@@ -104,8 +104,9 @@ static lv_obj_t *remaining_label; // end of the track, under the right end
 static lv_obj_t *queue_position_label;
 // On a book with chapters, in the place of the queue position: "3/12 · name"
 // of the chapter playing, a tap away from the chapter list.
-// One per player look that shows it: the usual page and the Glass card.
-#define CHAPTER_BARS 2
+// One per player look that shows it: the usual page, the Glass card and the
+// pages a whole skin brings (the Not a Thing record or cassette, the text look).
+#define CHAPTER_BARS 4
 static lv_obj_t *chapter_line[CHAPTER_BARS];
 static lv_obj_t *chapter_bar[CHAPTER_BARS]; // the line with a previous and a next chapter button either side
 static int chapter_bar_count;
@@ -1262,6 +1263,35 @@ static void chapter_line_cb(lv_event_t *e) {
 	}
 }
 
+void player_chapter_bar_color(lv_obj_t *bar, lv_color_t color) {
+	if (!bar) {
+		return;
+	}
+	lv_obj_set_style_text_color(lv_obj_get_child(bar, 1), color, 0);
+	for (int i = 0; i < 2; i++) {
+		lv_obj_t *icon = lv_obj_get_child(lv_obj_get_child(bar, i ? -1 : 0), 0);
+		if (icon) {
+			lv_obj_set_style_image_recolor(icon, color, 0);
+			lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+		}
+	}
+}
+
+// A skin's page is built again when the look changes: its bar goes with it.
+static void chapter_bar_deleted_cb(lv_event_t *e) {
+	lv_obj_t *bar = lv_event_get_target(e);
+	for (int i = 0; i < chapter_bar_count; i++) {
+		if (chapter_bar[i] == bar) {
+			for (int j = i + 1; j < chapter_bar_count; j++) {
+				chapter_bar[j - 1] = chapter_bar[j];
+				chapter_line[j - 1] = chapter_line[j];
+			}
+			chapter_bar_count--;
+			break;
+		}
+	}
+}
+
 lv_obj_t *player_chapter_bar_add(lv_obj_t *parent, const lv_font_t *font, int32_t width) {
 	if (chapter_bar_count >= CHAPTER_BARS) {
 		return NULL;
@@ -1288,6 +1318,7 @@ lv_obj_t *player_chapter_bar_add(lv_obj_t *parent, const lv_font_t *font, int32_
 	lv_obj_add_event_cb(line, chapter_line_cb, LV_EVENT_CLICKED, NULL);
 	chapter_step_button(bar, true);
 	lv_obj_set_hidden(bar, true);
+	lv_obj_add_event_cb(bar, chapter_bar_deleted_cb, LV_EVENT_DELETE, NULL);
 	chapter_bar[chapter_bar_count] = bar;
 	chapter_line[chapter_bar_count] = line;
 	chapter_bar_count++;

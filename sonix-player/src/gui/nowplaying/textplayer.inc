@@ -97,6 +97,7 @@ static const struct {
 };
 
 static lv_obj_t *tnp_root;
+static lv_obj_t *tnp_chapters; // the chapter line of a book, see player_chapter_bar_add()
 static lv_obj_t *tnp_bg;
 static lv_obj_t *tnp_art, *tnp_art_note, *tnp_pause;
 static lv_obj_t *tnp_bar_fill, *tnp_seek;
@@ -391,6 +392,7 @@ static void tnp_paint(void) {
 	}
 	lv_obj_set_style_text_color(tnp_lyr, ink, 0);
 	lv_obj_set_style_text_color(tnp_lyr_note, ink, 0);
+	player_chapter_bar_color(tnp_chapters, ink);
 	tnp_ctl_paint();
 }
 
@@ -1494,6 +1496,7 @@ static void tnp_destroy(void) {
 	memset(tnp_ctl_glyphs, 0, sizeof(tnp_ctl_glyphs));
 	lv_obj_delete(tnp_root);
 	tnp_root = NULL;
+	tnp_chapters = NULL;
 	memset(tnp_parts, 0, sizeof(tnp_parts));
 	for (int i = 0; i < TG_COUNT; i++) {
 		iconpack_preview_free(tnp_glyphs[i]);
@@ -1646,6 +1649,22 @@ static void tnp_build(void) {
 		lv_obj_set_clickable(l, true);
 		lv_obj_set_ext_click_area(l, T(4));
 		lv_obj_add_event_cb(l, tnp_next_cb, LV_EVENT_CLICKED, NULL);
+	}
+
+	// On a book with chapters, in the place of what comes next (a book has
+	// nothing listed there): the chapter, with a step either side.
+	lv_obj_t *chapters = tnp_chapters = player_chapter_bar_add(tnp_root, &font_ui_18, art);
+	if (chapters) {
+		lv_obj_set_align(chapters, LV_ALIGN_TOP_LEFT);
+		lv_obj_set_pos(chapters, x - T(4), next_y);
+		lv_obj_set_flex_align(chapters, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		player_chapter_bar_color(chapters, tnp_ink());
+		lv_obj_t *line = lv_obj_get_child(chapters, 1);
+		lv_obj_set_flex_grow(line, 0);
+		lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_LEFT, 0);
+		lv_obj_set_width(line, LV_SIZE_CONTENT);
+		lv_obj_set_style_max_width(line, art - 2 * 36, 0);
+		lv_obj_set_style_pad_hor(line, T(6), 0);
 	}
 
 	int ring_y = sh - T(60);

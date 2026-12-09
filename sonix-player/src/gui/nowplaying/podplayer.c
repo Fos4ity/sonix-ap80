@@ -968,8 +968,8 @@ void podplayer_init(lv_obj_t *sheet, gui_config_t *cfg) {
 	// previous and a next chapter button. Light on the glass, as the clocks.
 	lv_obj_t *chapters = player_chapter_bar_add(time_row, &font_ui_16, inner_w * 58 / 100);
 	if (chapters) {
-		lv_obj_set_style_text_color(chapters, lv_color_white(), 0);
-		lv_obj_set_style_image_recolor(chapters, lv_color_white(), 0);
+		player_chapter_bar_color(chapters, lv_color_white());
+		lv_obj_set_style_text_opa(lv_obj_get_child(chapters, 1), LV_OPA_80, 0);
 	}
 	y += TIME_ROW_H + 10;
 
