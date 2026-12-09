@@ -3,6 +3,7 @@
 
 #include <limits.h>
 
+#include "src/system/library/audiobookdb.h"
 #include "src/system/library/playlists.h"
 #include "src/system/library/library.h"
 
@@ -4043,6 +4044,18 @@ static void menu_tags_action(void *user) {
 	tagsearch_open_album(menu_path);
 }
 
+// The album folder this track is in, listed with the audiobooks or taken off
+// that list; the audiobook index is read again so the change shows at once.
+static void menu_audiobook_action(void *user) {
+	bool mark = user != NULL;
+	if (!menu_path[0] || !audiobookdb_folder_mark(menu_path, mark)) {
+		toast_plain("audiobook_mark_failed");
+		return;
+	}
+	audiobookdb_scan_start(audiobookdb_books_root());
+	toast_success(mark ? "audiobook_marked" : "audiobook_unmarked");
+}
+
 static void menu_btn_cb(lv_event_t *e) {
 	lv_event_stop_bubbling(e);
 
@@ -4078,7 +4091,7 @@ static void menu_btn_cb(lv_event_t *e) {
 		menu_album[0] = '\0';
 	}
 
-	popover_item_t items[6];
+	popover_item_t items[7];
 	int n = 0;
 	// The two "add to" lines stay next to each other: they are the same kind
 	// of thing, and reading past one to reach the other is friction with no
@@ -4109,6 +4122,12 @@ static void menu_btn_cb(lv_event_t *e) {
 	items[n++] = (popover_item_t){"details", menu_details_action, NULL};
 	if (!strstr(menu_path, "?track=")) {
 		items[n++] = (popover_item_t){"tags_find", menu_tags_action, NULL};
+		int book = audiobookdb_folder_state(menu_path);
+		if (book == 0) {
+			items[n++] = (popover_item_t){"audiobook_mark_album", menu_audiobook_action, (void *)1};
+		} else if (book == 1) {
+			items[n++] = (popover_item_t){"audiobook_unmark_album", menu_audiobook_action, NULL};
+		}
 	}
 	popover_show(button, items, n);
 }

@@ -10,6 +10,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -122,6 +123,46 @@ static int user_version(void) {
 	return version;
 }
 
+// The card the index sits on, and its Audiobooks folder; both "" until the
+// index opens on a card. marks_lock also guards the marked-folders file.
+static pthread_mutex_t marks_lock = PTHREAD_MUTEX_INITIALIZER;
+static char card_root[PATH_MAX];
+static char books_root[PATH_MAX + 16];
+
+// The Audiobooks folder beside the index's .local folder, made when the card
+// has none, so the place the scan reads from is there to be found from a
+// computer. Only for a card: with no card the index sits under /tmp.
+static void make_books_folder(const char *db_path) {
+	char root[PATH_MAX];
+	snprintf(root, sizeof(root), "%s", db_path);
+	char *slash = strrchr(root, '/');
+	if (!slash) {
+		return;
+	}
+	*slash = '\0';
+	slash = strrchr(root, '/');
+	if (!slash || strcmp(slash + 1, ".local") != 0) {
+		return;
+	}
+	*slash = '\0';
+	if (!root[0] || strcmp(root, "/tmp") == 0) {
+		return;
+	}
+	char folder[PATH_MAX + 16];
+	snprintf(folder, sizeof(folder), "%s/%s", root, AUDIOBOOKDB_FOLDER);
+	pthread_mutex_lock(&marks_lock);
+	snprintf(card_root, sizeof(card_root), "%s", root);
+	snprintf(books_root, sizeof(books_root), "%s", folder);
+	pthread_mutex_unlock(&marks_lock);
+	struct stat st;
+	if (stat(folder, &st) == 0) {
+		return;
+	}
+	if (mkdir(folder, 0777) == 0) {
+		printf("audiobooks: made %s\n", folder);
+	}
+}
+
 bool audiobookdb_open(const char *db_path) {
 	if (db) {
 		return true;
@@ -138,6 +179,7 @@ bool audiobookdb_open(const char *db_path) {
 	}
 
 	sqlite3_create_collation(db, "listorder", SQLITE_UTF8, NULL, library_collate_listorder);
+	make_books_folder(db_path);
 
 	// Same journal choices as the music library: a slow card that may be
 	// pulled at any moment.
@@ -2022,6 +2064,150 @@ static void scan_directory(const char *path, int depth) {
 	namelist_free(&walk);
 }
 
+// ---------------------------------------------------------------------------
+// album folders marked as audiobooks
+// ---------------------------------------------------------------------------
+
+#define MARKS_FILE ".local/audiobook_folders.txt"
+#define MARKS_MAX 256
+
+const char *audiobookdb_books_root(void) { return books_root; }
+
+// `path` as the marked folder's path under the card root, into `out`: the
+// folder of a file, the album folder of a disc folder. Call with marks_lock.
+static bool mark_key(const char *path, char *out, size_t size) {
+	size_t root = strlen(card_root);
+	if (!root || !path || strncmp(path, card_root, root) != 0 || path[root] != '/') {
+		return false;
+	}
+	char rel[PATH_MAX];
+	snprintf(rel, sizeof(rel), "%s", path + root + 1);
+	size_t len = strlen(rel);
+	while (len > 0 && rel[len - 1] == '/') {
+		rel[--len] = '\0';
+	}
+	struct stat st;
+	if (stat(path, &st) == 0 && !S_ISDIR(st.st_mode)) {
+		char *slash = strrchr(rel, '/');
+		if (!slash) {
+			return false; // a file at the card root: no album folder
+		}
+		*slash = '\0';
+	}
+	char *slash = strrchr(rel, '/');
+	if (slash && is_disc_folder(slash + 1)) {
+		*slash = '\0';
+	}
+	// Not the Audiobooks folder or anything in it: those are books already.
+	size_t books = strlen(AUDIOBOOKDB_FOLDER);
+	if (!rel[0] || (strncasecmp(rel, AUDIOBOOKDB_FOLDER, books) == 0 && (rel[books] == '\0' || rel[books] == '/'))) {
+		return false;
+	}
+	snprintf(out, size, "%s", rel);
+	return true;
+}
+
+// The marked folders, as paths under the card root. Call with marks_lock.
+static int marks_read(namelist_t *out) {
+	char file[PATH_MAX + 32];
+	snprintf(file, sizeof(file), "%s/%s", card_root, MARKS_FILE);
+	FILE *f = card_root[0] ? fopen(file, "r") : NULL;
+	if (!f) {
+		return 0;
+	}
+	char line[PATH_MAX];
+	while (out->count < MARKS_MAX && fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\r\n")] = '\0';
+		if (line[0]) {
+			namelist_add(out, line);
+		}
+	}
+	fclose(f);
+	return out->count;
+}
+
+int audiobookdb_folder_state(const char *path) {
+	int found = -1;
+	pthread_mutex_lock(&marks_lock);
+	char key[PATH_MAX];
+	if (mark_key(path, key, sizeof(key))) {
+		found = 0;
+		namelist_t marks = {0};
+		marks_read(&marks);
+		for (int i = 0; i < marks.count && found == 0; i++) {
+			found = strcmp(marks.items[i], key) == 0;
+		}
+		namelist_free(&marks);
+	}
+	pthread_mutex_unlock(&marks_lock);
+	return found;
+}
+
+bool audiobookdb_folder_mark(const char *path, bool marked) {
+	bool ok = false;
+	pthread_mutex_lock(&marks_lock);
+	char key[PATH_MAX];
+	if (mark_key(path, key, sizeof(key))) {
+		namelist_t marks = {0};
+		marks_read(&marks);
+		char file[PATH_MAX + 32];
+		char tmp[PATH_MAX + 40];
+		snprintf(file, sizeof(file), "%s/%s", card_root, MARKS_FILE);
+		snprintf(tmp, sizeof(tmp), "%s.tmp", file);
+		FILE *f = fopen(tmp, "w");
+		if (f) {
+			bool listed = false;
+			for (int i = 0; i < marks.count; i++) {
+				if (strcmp(marks.items[i], key) == 0) {
+					listed = true;
+					if (!marked) {
+						continue;
+					}
+				}
+				fprintf(f, "%s\n", marks.items[i]);
+			}
+			if (marked && !listed && marks.count < MARKS_MAX) {
+				fprintf(f, "%s\n", key);
+			}
+			ok = fflush(f) == 0;
+			ok = fsync(fileno(f)) == 0 && ok;
+			ok = fclose(f) == 0 && ok;
+			ok = ok && rename(tmp, file) == 0;
+			if (!ok) {
+				unlink(tmp);
+			}
+		}
+		namelist_free(&marks);
+		printf("audiobooks: %s %s as an audiobook%s\n", key, marked ? "marked" : "unmarked", ok ? "" : " (not saved)");
+	}
+	pthread_mutex_unlock(&marks_lock);
+	return ok;
+}
+
+// The marked folders, read as books after the Audiobooks folder. Each is read
+// with its disc folders only: a marked album is one book, and whatever other
+// folders sit inside it are not walked.
+static void scan_marked(void) {
+	namelist_t marks = {0};
+	char root[PATH_MAX];
+	pthread_mutex_lock(&marks_lock);
+	marks_read(&marks);
+	snprintf(root, sizeof(root), "%s", card_root);
+	pthread_mutex_unlock(&marks_lock);
+	for (int i = 0; i < marks.count && !scan_cancel; i++) {
+		char dir[PATH_MAX + 8];
+		if (snprintf(dir, sizeof(dir), "%s/%s", root, marks.items[i]) >= 768) {
+			continue;
+		}
+		struct stat st;
+		if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+			continue;
+		}
+		scan_directory(dir, SCAN_MAX_DEPTH);
+	}
+	namelist_free(&marks);
+}
+
 static void *scan_thread_func(void *arg) {
 	(void)arg;
 	thread_be_background("audiobook scan");
@@ -2049,6 +2235,7 @@ static void *scan_thread_func(void *arg) {
 	pthread_mutex_unlock(&db_lock);
 
 	scan_directory(scan_root, 0);
+	scan_marked();
 
 	pthread_mutex_lock(&db_lock);
 	exec("COMMIT");

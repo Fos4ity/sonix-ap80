@@ -49,6 +49,18 @@ bool audiobookdb_needs_rescan(void);
 // scan leaves it out.
 #define AUDIOBOOKDB_FOLDER "Audiobooks"
 
+// Album folders elsewhere on the card that the user marked as audiobooks:
+// the scan reads them as books too, beside the Audiobooks folder. Kept by
+// their path under the card root in .local/audiobook_folders.txt. A path is
+// a file or folder: a file stands for the folder it is in, and a "CD 1"
+// folder for the one above it. The state is -1 for a path that cannot be
+// marked (not on the card, at its root, or in the Audiobooks folder), else
+// 0 or 1.
+int audiobookdb_folder_state(const char *path);
+bool audiobookdb_folder_mark(const char *path, bool marked);
+// The Audiobooks folder of the card the index belongs to, "" before it opens.
+const char *audiobookdb_books_root(void);
+
 bool audiobookdb_scan_start(const char *root);
 bool audiobookdb_scan_running(void);
 int audiobookdb_scan_found(void);
