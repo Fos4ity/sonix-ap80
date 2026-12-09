@@ -5,6 +5,7 @@
 
 #include "lvgl/lvgl.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/medialist.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
@@ -47,6 +48,7 @@ static void star_cb(lv_event_t *e) {
 	stars_now = n == stars_now ? 0 : n;
 	library_rating_set(track_path, stars_now);
 	paint();
+	medialist_ratings_changed();
 }
 
 static void done_cb(lv_event_t *e) {

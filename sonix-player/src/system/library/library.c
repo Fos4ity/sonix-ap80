@@ -2068,6 +2068,8 @@ static const char *filter_column(library_filter_t filter) {
 		return "genre";
 	case LIBRARY_FILTER_YEAR:
 		return "year";
+	case LIBRARY_FILTER_RATED:
+		return "stars"; // not a column of the tracks: only says a value is bound
 	default:
 		return NULL;
 	}
@@ -2094,6 +2096,8 @@ static const char *filter_where(library_filter_t filter) {
 		// the track's own, so the tracks are those of the records listed.
 		return "(album, album_key) IN (SELECT g.album, g.album_key FROM ALBUM_GROUP_TABLE g WHERE " ALBUM_GROUP_YEAR
 			   " = CAST(?1 AS INTEGER))";
+	case LIBRARY_FILTER_RATED:
+		return "path IN (SELECT path FROM RATINGS WHERE stars >= CAST(?1 AS INTEGER))";
 	default:
 		return NULL;
 	}
@@ -2668,6 +2672,24 @@ void library_rating_set(const char *path, int stars) {
 		sqlite3_finalize(stmt);
 	}
 	pthread_mutex_unlock(&db_lock);
+}
+
+int library_rated_count(int stars) {
+	int count = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db,
+								 "SELECT COUNT(*) FROM MEDIA_TABLE WHERE path IN"
+								 " (SELECT path FROM RATINGS WHERE stars >= ?1)",
+								 -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int(stmt, 1, stars);
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			count = sqlite3_column_int(stmt, 0);
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return count;
 }
 
 void library_note_play(const char *path) {

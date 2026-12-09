@@ -74,6 +74,11 @@ static void layout_cb(lv_event_t *e) {
 	int which = (int)(intptr_t)lv_event_get_user_data(e);
 	if (which == LAYOUT_COVER) {
 		player_cover_screen_set(PLAYER_COVER_SCREEN_FILL);
+		// The last choice wins: a skin's own player (turntable, cassette)
+		// gives Now Playing up to the cover layout.
+		if (theme_nothing_player() != THEME_NOTHING_BASIC) {
+			theme_set_nothing_player(THEME_NOTHING_BASIC);
+		}
 	} else {
 		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
 		player_layout_set((player_layout_t)which);

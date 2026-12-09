@@ -124,6 +124,12 @@ bool medialist_show_artist(void);
 int medialist_artist_lists(void);
 void medialist_set_show_artist(bool on, int lists);
 
+// The stars given to each track, on its row in the track lists. Off by default.
+bool medialist_show_ratings(void);
+void medialist_set_show_ratings(bool on);
+// A track's stars changed: the rows on screen show them again.
+void medialist_ratings_changed(void);
+
 // How the player's own list of `kind` narrowed by `filter` is ordered right now:
 // by name or by date, which way round, and an artist's tracks grouped by
 // record or not. What SonixLink follows, so a list on the phone reads in the

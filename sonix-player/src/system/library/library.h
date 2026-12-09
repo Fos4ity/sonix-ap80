@@ -287,6 +287,9 @@ typedef enum {
 	// those albums: an album whose tracks carry different years is filed under
 	// the latest of them, here as in LIBRARY_ORDER_YEAR. For the handles only.
 	LIBRARY_FILTER_YEAR,
+	// The tracks given at least the value's number of stars (library_rating),
+	// for the tracks' lists only.
+	LIBRARY_FILTER_RATED,
 } library_filter_t;
 
 // Streams the whole result set, sorted by the collation, one row per call:
@@ -452,6 +455,8 @@ bool library_fav_toggle(const char *path, const char *name, const char *artist);
 int library_rating(const char *path);
 // 0 takes the rating away.
 void library_rating_set(const char *path, int stars);
+// How many tracks in the index have at least `stars` stars.
+int library_rated_count(int stars);
 
 // One more play of `path`, counted for the Most played list. Called once a
 // play has gone on long enough to count (playcount.h).

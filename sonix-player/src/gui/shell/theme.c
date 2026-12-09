@@ -1246,6 +1246,13 @@ int theme_nothing_player(void) {
 		if (nothing_player < THEME_NOTHING_BASIC || nothing_player > THEME_NOTHING_CASSETTE) {
 			nothing_player = THEME_NOTHING_BASIC;
 		}
+		// The cover layout and the skin's own player are one choice now, the
+		// later one winning. A setup made before that, with both on, keeps the
+		// cover layout, which is what it opened on.
+		if (nothing_player != THEME_NOTHING_BASIC && config_get_int("player", "cover_screen", 0) != 0) {
+			nothing_player = THEME_NOTHING_BASIC;
+			config_set_int("ui", "nothing_player", THEME_NOTHING_BASIC);
+		}
 	}
 	return nothing_player;
 }

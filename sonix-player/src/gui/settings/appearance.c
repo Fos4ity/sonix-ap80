@@ -382,7 +382,13 @@ static void nplayer_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) {
 		return;
 	}
-	theme_set_nothing_player((int)(intptr_t)lv_event_get_user_data(e));
+	int style = (int)(intptr_t)lv_event_get_user_data(e);
+	theme_set_nothing_player(style);
+	// The last choice wins: the skin's own player takes Now Playing back from
+	// the cover layout, as picking the cover layout gives up this one.
+	if (style != THEME_NOTHING_BASIC && player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF) {
+		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
+	}
 	nplayer_refresh();
 }
 

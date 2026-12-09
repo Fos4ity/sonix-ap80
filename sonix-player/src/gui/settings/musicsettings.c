@@ -1858,6 +1858,12 @@ static void artist_pick_cb(lv_event_t *e) {
 	artist_refresh();
 }
 
+static lv_obj_t *ratings_switch;
+
+static void ratings_cb(lv_event_t *e) {
+	medialist_set_show_ratings(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static lv_obj_t *track_artist_switch;
 
 static void track_artist_cb(lv_event_t *e) {
@@ -1951,6 +1957,13 @@ static void build_library_page(gui_config_t *cfg) {
 	option_note(container, "musicsettings_show_artist_note");
 	artist_refresh();
 	theme_register_refresh(artist_refresh);
+
+	// The stars given to a track, under its title. Off by default.
+	settingsrow_toggle(container, "musicsettings_show_ratings", &ratings_switch, ratings_cb);
+	option_note(container, "musicsettings_show_ratings_note");
+	if (medialist_show_ratings()) {
+		lv_obj_add_state(ratings_switch, LV_STATE_CHECKED);
+	}
 
 	// What a track's file is, under its title, as much of it as the pills pick.
 	// It comes from what the scan wrote down, so a library indexed by an older

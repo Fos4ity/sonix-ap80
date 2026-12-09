@@ -231,6 +231,7 @@ typedef struct {
 	lv_obj_t *quality;	// ...the badge, on track rows; NULL elsewhere
 	lv_obj_t *format;	// ...what the file is, in the colour the LED shows for its rate; NULL elsewhere
 	lv_obj_t *spec;		// ...its bit depth and rate, and its bitrate; NULL elsewhere
+	lv_obj_t *stars;	// ...the track's stars, where "Show ratings" asks for them; NULL elsewhere
 	lv_obj_t *artist;	// ...and the artist, where "Show artist" asks for it
 	lv_obj_t *duration; // the track's length, before the menu; NULL on name rows
 	lv_obj_t *menu_btn; // the ellipsis on track rows; NULL on name lists
@@ -513,6 +514,7 @@ static bool allow_delete;
 // artist_lists (MEDIALIST_ARTIST_* bits). Off by default, with all of them
 // picked so that switching it on shows something at once.
 static bool show_artist;
+static bool show_ratings; // the stars given to a track, on its row
 static int artist_lists = MEDIALIST_ARTIST_ALL;
 
 // "Alternative album view": an album's tracks open under a head with its cover,
@@ -548,6 +550,7 @@ static void load_view_settings(void) {
 		quality_parts = MEDIALIST_QUALITY_FORMAT | MEDIALIST_QUALITY_DETAILS;
 	}
 	show_artist = config_get_int("library", "show_artist", 0) != 0;
+	show_ratings = config_get_int("library", "show_ratings", 0) != 0;
 	go_to_current = config_get_int("library", "go_to_current", 0) != 0;
 	album_head = config_get_int("library", "album_head", 0) != 0;
 	// "grid_view" replaced the old on/off "album_grid", which covered both
@@ -687,6 +690,11 @@ static bool sort_can_rating(library_list_t kind, library_filter_t filter) {
 
 static void sort_order_for(library_list_t kind, library_filter_t filter, library_order_t *order, bool *desc) {
 	bool reversed = sort_is_desc(kind);
+	if (kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_RATED) {
+		*order = LIBRARY_ORDER_RATING; // the best first, always
+		*desc = false;
+		return;
+	}
 	if (sort_can_rating(kind, filter) && sort_is_rating(kind)) {
 		*order = LIBRARY_ORDER_RATING;
 		*desc = false;
@@ -1562,7 +1570,8 @@ static bool panel_shows_artist(const panel_t *p) {
 	if (!show_artist || p->from_paths) {
 		return false;
 	}
-	if ((p->kind == LIBRARY_LIST_TRACKS && p->filter == LIBRARY_FILTER_NONE) || p->kind == LIBRARY_LIST_MOST_PLAYED) {
+	if ((p->kind == LIBRARY_LIST_TRACKS && (p->filter == LIBRARY_FILTER_NONE || p->filter == LIBRARY_FILTER_RATED)) ||
+		p->kind == LIBRARY_LIST_MOST_PLAYED) {
 		return (artist_lists & MEDIALIST_ARTIST_TRACKS) != 0;
 	}
 	if ((p->kind == LIBRARY_LIST_ALBUMS && (p->filter == LIBRARY_FILTER_NONE || p->filter == LIBRARY_FILTER_YEAR)) ||
@@ -1607,8 +1616,19 @@ static void row_update_detail(panel_t *p, row_t *row, int index, const char *pat
 		lv_obj_set_hidden(row->artist, true);
 	}
 
+	int stars = 0;
+	if (row->stars) {
+		stars = show_ratings && path ? library_rating(path) : 0;
+		for (int i = 0; i < LIBRARY_RATING_MAX; i++) {
+			lv_obj_t *star = lv_obj_get_child(row->stars, i);
+			lv_obj_set_hidden(star, i >= stars);
+			lv_obj_set_style_image_recolor(star, theme()->accent, 0);
+		}
+		lv_obj_set_hidden(row->stars, stars == 0);
+	}
+
 	bool badge = row->quality && (!lv_obj_is_hidden(row->quality) || !lv_obj_is_hidden(row->format) || !lv_obj_is_hidden(row->spec));
-	if (badge || artist) {
+	if (badge || artist || stars > 0) {
 		lv_obj_set_hidden(row->detail, false);
 	} else {
 		lv_obj_set_hidden(row->detail, true);
@@ -2571,6 +2591,28 @@ void medialist_set_quality(bool on, int parts) {
 bool medialist_show_artist(void) {
 	load_view_settings();
 	return show_artist;
+}
+
+bool medialist_show_ratings(void) {
+	load_view_settings();
+	return show_ratings;
+}
+
+void medialist_set_show_ratings(bool on) {
+	load_view_settings();
+	if (show_ratings == on) {
+		return;
+	}
+	show_ratings = on;
+	config_set_int("library", "show_ratings", on ? 1 : 0);
+	config_save();
+	rebind_all_panels();
+}
+
+void medialist_ratings_changed(void) {
+	if (show_ratings) {
+		rebind_all_panels();
+	}
 }
 
 int medialist_artist_lists(void) {
@@ -4437,6 +4479,31 @@ static void row_build(panel_t *p, row_t *row) {
 		lv_obj_set_style_text_font(row->spec, &font_ui_18, 0);
 		lv_obj_set_hidden(row->spec, true);
 		lv_obj_set_clickable(row->spec, false);
+	}
+
+	// The stars, small and in the accent, before the artist.
+	row->stars = NULL;
+	if (p->is_tracks) {
+		row->stars = lv_obj_create(row->detail);
+		lv_obj_remove_style_all(row->stars);
+		lv_obj_set_size(row->stars, LV_SIZE_CONTENT, 16);
+		lv_obj_set_flex_flow(row->stars, LV_FLEX_FLOW_ROW);
+		lv_obj_set_style_pad_column(row->stars, 1, 0);
+		lv_obj_set_scrollable(row->stars, false);
+		lv_obj_set_clickable(row->stars, false);
+		lv_obj_set_event_bubble(row->stars, true);
+		for (int i = 0; i < LIBRARY_RATING_MAX; i++) {
+			lv_obj_t *star = lv_image_create(row->stars);
+			lv_image_set_src(star, &icon_star_filled);
+			lv_obj_set_size(star, 16, 16);
+			lv_image_set_inner_align(star, LV_IMAGE_ALIGN_CENTER);
+			lv_image_set_scale(star, 128);
+			lv_obj_add_style(star, &theme_style_icon, 0);
+			lv_obj_set_style_image_recolor(star, theme()->accent, 0);
+			lv_obj_set_style_image_recolor_opa(star, LV_OPA_COVER, 0);
+			lv_obj_set_clickable(star, false);
+		}
+		lv_obj_set_hidden(row->stars, true);
 	}
 
 	// One line like the title, cut with dots, in the quieter colour.
