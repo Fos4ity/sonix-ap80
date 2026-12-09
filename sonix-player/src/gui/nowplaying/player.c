@@ -4205,6 +4205,7 @@ static void apply_cover_id_result(void) {
 	// fade-out/fade-in pulse so the track switch still feels tactile.
 	if (id != 0 && id == cover_shown_id) {
 		cover_pulse_same_art();
+		cvs_cover_landed(cover_shown_path); // the cover layout keeps its pictures too
 		return;
 	}
 

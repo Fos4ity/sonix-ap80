@@ -2190,6 +2190,46 @@ bool audiobookdb_folder_mark(const char *path, bool marked) {
 // The marked folders, read as books after the Audiobooks folder. Each is read
 // with its disc folders only: a marked album is one book, and whatever other
 // folders sit inside it are not walked.
+// A folder marked as a book is one book, whatever its files say: all of its
+// audio, then that of its disc folders, in name order, are the book's parts.
+// Left to the tags, files that each carry a chapter mark or an album name of
+// their own would split it into as many one-file books.
+static void scan_marked_folder(const char *dir) {
+	namelist_t files = {0};
+	namelist_t dirs = {0};
+	if (!read_folder(dir, &files, &dirs)) {
+		return;
+	}
+	namelist_t parts = {0};
+	collect(dir, &files, &parts, &parts);
+	for (int i = 0; i < dirs.count && !scan_cancel; i++) {
+		if (!is_disc_folder(dirs.items[i])) {
+			continue;
+		}
+		char child[768];
+		if (snprintf(child, sizeof(child), "%s/%s", dir, dirs.items[i]) >= (int)sizeof(child)) {
+			continue;
+		}
+		namelist_t disc_files = {0};
+		namelist_t disc_dirs = {0};
+		if (read_folder(child, &disc_files, &disc_dirs)) {
+			collect(child, &disc_files, &parts, &parts);
+		}
+		namelist_free(&disc_files);
+		namelist_free(&disc_dirs);
+	}
+	namelist_free(&files);
+	namelist_free(&dirs);
+
+	if (parts.count >= 2) {
+		index_folder(dir, dir, &parts, true);
+	} else if (parts.count == 1) {
+		const char *base = strrchr(parts.items[0], '/');
+		index_single(parts.items[0], base ? base + 1 : parts.items[0], relative(dir), true);
+	}
+	namelist_free(&parts);
+}
+
 static void scan_marked(void) {
 	namelist_t marks = {0};
 	char root[PATH_MAX];
@@ -2206,7 +2246,7 @@ static void scan_marked(void) {
 		if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
 			continue;
 		}
-		scan_directory(dir, SCAN_MAX_DEPTH);
+		scan_marked_folder(dir);
 	}
 	namelist_free(&marks);
 }

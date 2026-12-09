@@ -39,12 +39,21 @@ static lv_point_t cvs_from;
 static unsigned cvs_generation;
 static int cvs_built_mode; // the look the pictures in place were made for
 static char cvs_path[512]; // the file they were made from
+static uint32_t cvs_key;   // the sleeve they were made from, see cvs_cover_key()
+// The pictures shown before the ones in place, kept so that going back to
+// them -- a book and the music beside it, a track without a sleeve between
+// two with -- is a swap rather than another decode of the sleeve.
+static cover_image_t cvs_spare_bg, cvs_spare_art;
+static int cvs_spare_mode = -1;
+static bool cvs_quick; // the picture in place is the player's sleeve, stretched, until the real one is made
+static uint32_t cvs_spare_key;
 static lv_timer_t *cvs_top_timer;
 static lv_obj_t *cvs_pill;
 static lv_obj_t *cvs_pill_play; // the play / pause glyph in it
 static bool cvs_pill_up;
 static lv_timer_t *cvs_pill_timer;
 static void cvs_show(void);
+static void cvs_place(void);
 static void cvs_pill_hide(void);
 static const void *cvs_glyph(const lv_image_dsc_t *icon);
 static void cvs_pill_build(void);
@@ -81,20 +90,92 @@ typedef struct {
 	int mode;
 	int w, h;
 	char path[512];
+	uint32_t key;
 	cover_image_t src; // the player's own cover, should the file give nothing
 	cover_image_t art, bg;
 } cvs_job_t;
 
-static void cvs_free_pics(void) {
+static void cvs_unset_images(void) {
 	if (cvs_bg) {
 		lv_image_set_src(cvs_bg, NULL);
 	}
 	if (cvs_art) {
 		lv_image_set_src(cvs_art, NULL);
 	}
+}
+
+static void cvs_free_pics(void) {
+	cvs_unset_images();
 	cover_free(&cvs_bg_pic);
 	cover_free(&cvs_art_pic);
+	cover_free(&cvs_spare_bg);
+	cover_free(&cvs_spare_art);
+	cvs_spare_mode = -1;
+	cvs_quick = false;
 	cvs_have = false;
+}
+
+// The pictures in place become the spare, and the spare before them goes.
+static void cvs_stash_pics(void) {
+	cvs_unset_images();
+	if (cvs_quick) {
+		// A stand-in is not worth keeping.
+		cover_free(&cvs_bg_pic);
+		cover_free(&cvs_art_pic);
+		cvs_quick = false;
+		cvs_have = false;
+		return;
+	}
+	if (!cvs_bg_pic.pixels && !cvs_art_pic.pixels) {
+		return; // nothing worth keeping: the spare stays
+	}
+	cover_free(&cvs_spare_bg);
+	cover_free(&cvs_spare_art);
+	cvs_spare_bg = cvs_bg_pic;
+	cvs_spare_art = cvs_art_pic;
+	cvs_spare_mode = cvs_built_mode;
+	cvs_spare_key = cvs_key;
+	memset(&cvs_bg_pic, 0, sizeof(cvs_bg_pic));
+	memset(&cvs_art_pic, 0, sizeof(cvs_art_pic));
+	cvs_have = false;
+}
+
+// Which sleeve the player has decoded, by its pixels: the tracks of one album
+// share it, so moving between them is not a new picture, whatever the file.
+static uint32_t cvs_cover_key(void) {
+	const uint8_t *px = current_cover.pixels;
+	uint32_t size = current_cover.dsc.data_size;
+	uint32_t h = 2166136261u ^ size ^ ((uint32_t)current_cover.dsc.header.w << 16) ^ current_cover.dsc.header.h;
+	for (uint32_t i = 0; px && i < size; i++) {
+		h = (h ^ px[i]) * 16777619u;
+	}
+	return h;
+}
+
+static void cvs_put_in_place(void) {
+	cvs_bg_pic.dsc.data = cvs_bg_pic.pixels; // struct moved, buffer didn't
+	cvs_art_pic.dsc.data = cvs_art_pic.pixels;
+	// A stand-in is the small sleeve, blown up to fill the screen; a made
+	// picture is the screen's own size.
+	if (cvs_bg_pic.pixels) {
+		lv_image_set_src(cvs_bg, &cvs_bg_pic.dsc);
+	}
+	// COVER works out a zoom and leaves it behind: going back to CENTER has
+	// to put the zoom back by hand.
+	lv_image_set_inner_align(cvs_bg, cvs_quick ? LV_IMAGE_ALIGN_COVER : LV_IMAGE_ALIGN_CENTER);
+	if (!cvs_quick) {
+		lv_image_set_scale(cvs_bg, LV_SCALE_NONE);
+	}
+	if (cvs_art_pic.pixels) {
+		lv_image_set_src(cvs_art, &cvs_art_pic.dsc);
+	}
+	cvs_have = true;
+	cvs_place();
+	// Now Playing already open and the cover not pushed away yet (it opened
+	// before the picture was ready): it comes up now.
+	if (sheet_open && !cvs_dismissed && !cvs_up) {
+		cvs_show();
+	}
 }
 
 static void cvs_hide_now(void) {
@@ -132,27 +213,15 @@ static void cvs_arrived(void *user) {
 		free(job);
 		return;
 	}
-	cvs_free_pics();
+	cvs_stash_pics();
 	cvs_bg_pic = job->bg;
-	cvs_bg_pic.dsc.data = cvs_bg_pic.pixels; // struct moved, buffer didn't
 	cvs_art_pic = job->art;
-	cvs_art_pic.dsc.data = cvs_art_pic.pixels;
+	cvs_quick = false;
 	cvs_built_mode = job->mode;
+	cvs_key = job->key;
 	snprintf(cvs_path, sizeof(cvs_path), "%s", job->path);
 	free(job);
-	if (cvs_bg_pic.pixels) {
-		lv_image_set_src(cvs_bg, &cvs_bg_pic.dsc);
-	}
-	if (cvs_art_pic.pixels) {
-		lv_image_set_src(cvs_art, &cvs_art_pic.dsc);
-	}
-	cvs_have = true;
-	cvs_place();
-	// Now Playing already open and the cover not pushed away yet (it opened
-	// before the picture was ready): it comes up now.
-	if (sheet_open && !cvs_dismissed && !cvs_up) {
-		cvs_show();
-	}
+	cvs_put_in_place();
 }
 
 static void *cvs_worker(void *arg) {
@@ -194,21 +263,58 @@ static void cvs_cover_landed(const char *path) {
 	}
 	if (!path || !path[0] || !current_cover.pixels) {
 		cvs_generation++;
-		cvs_free_pics();
+		cvs_stash_pics();
 		cvs_path[0] = '\0';
 		if (cvs_up) {
 			cvs_hide_now(); // nothing to show: the player itself
 		}
 		return;
 	}
-	if (cvs_have && (int)mode == cvs_built_mode && strcmp(path, cvs_path) == 0) {
+	uint32_t key = cvs_cover_key();
+	if (cvs_have && (cvs_bg_pic.pixels || cvs_art_pic.pixels) && (int)mode == cvs_built_mode && key == cvs_key) {
+		snprintf(cvs_path, sizeof(cvs_path), "%s", path);
+		return;
+	}
+	if ((int)mode == cvs_spare_mode && key == cvs_spare_key && (cvs_spare_bg.pixels || cvs_spare_art.pixels)) {
+		// Back to the pictures shown before these: swapped in at once, and
+		// whatever is still being made for another track is dropped.
+		cvs_generation++;
+		cover_image_t bg = cvs_spare_bg, art = cvs_spare_art;
+		memset(&cvs_spare_bg, 0, sizeof(cvs_spare_bg));
+		memset(&cvs_spare_art, 0, sizeof(cvs_spare_art));
+		cvs_spare_mode = -1;
+		cvs_stash_pics();
+		cvs_bg_pic = bg;
+		cvs_art_pic = art;
+		cvs_built_mode = (int)mode;
+		cvs_key = key;
+		snprintf(cvs_path, sizeof(cvs_path), "%s", path);
+		printf("cover screen: earlier pictures back for %s\n", path);
+		cvs_put_in_place();
 		return;
 	}
 	cvs_job_t *job = calloc(1, sizeof(*job));
 	if (!job) {
 		return;
 	}
+	// Until the picture is made, the player's sleeve stretched over the
+	// screen: the cover layout straight away, never the player under it or the
+	// last track's picture.
+	if (!cvs_quick || key != cvs_key) {
+		cover_image_t quick = current_cover;
+		quick.pixels = malloc(current_cover.dsc.data_size);
+		if (quick.pixels) {
+			memcpy(quick.pixels, current_cover.pixels, current_cover.dsc.data_size);
+			cvs_stash_pics();
+			cvs_bg_pic = quick;
+			cvs_quick = true;
+			cvs_built_mode = (int)mode;
+			cvs_key = key;
+			cvs_put_in_place();
+		}
+	}
 	job->generation = ++cvs_generation;
+	job->key = key;
 	job->mode = (int)mode;
 	job->w = (int)lv_obj_get_width(player_screen);
 	job->h = (int)lv_obj_get_height(player_screen);
@@ -589,11 +695,27 @@ static void cvs_press_cb(lv_event_t *e) {
 // The player sheet opened from closed.
 static void cvs_on_open(void) {
 	cvs_dismissed = false;
-	if (cvs_mode() != PLAYER_COVER_SCREEN_OFF && cvs_have) {
-		cvs_show();
-	} else {
+	if (cvs_mode() == PLAYER_COVER_SCREEN_OFF || !cvs_root) {
 		cvs_hide_now();
+		return;
 	}
+	bool pending = cover_request_outstanding || cover_id_state != COVER_ID_IDLE;
+	if (pending && strcmp(cvs_path, cover_shown_path) != 0) {
+		cvs_stash_pics(); // another track's picture: kept aside, not shown
+	}
+	bool pics = cvs_bg_pic.pixels || cvs_art_pic.pixels;
+	if (!pics) {
+		if (!pending) {
+			cvs_hide_now(); // the track has no sleeve: the player itself
+			return;
+		}
+		// The sleeve is still on its way: the cover layout opens dark with the
+		// names rather than on the player under it, and the picture comes in
+		// when it lands. A track that turns out to have none gives the player
+		// back then.
+		cvs_have = true;
+	}
+	cvs_show();
 }
 
 void player_cover_screen_set(player_cover_screen_t mode) {
