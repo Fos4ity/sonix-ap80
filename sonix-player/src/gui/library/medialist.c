@@ -118,7 +118,7 @@ static int list_row_pitch(void) { return theme_text_menu() ? TEXT_ROW_HEIGHT + T
 // list shows -- see build_panel() for what happens when it is not.
 #define CORNER_BUTTON_SIZE 56
 #define CORNER_GAP 4
-#define CORNER_MAX_BUTTONS 4
+#define CORNER_MAX_BUTTONS 5
 
 // How often finished artwork is collected while any is pending.
 #define THUMB_POLL_MS 150
@@ -431,6 +431,7 @@ typedef struct {
 	lv_obj_t *sel_queue_btn;
 	lv_obj_t *sel_fav_btn;
 	lv_obj_t *sel_add_btn;
+	lv_obj_t *sel_book_btn;   // the albums list only
 	lv_obj_t *sel_unfav_btn;  // favourites only
 	lv_obj_t *sel_unlist_btn; // a playlist only
 	lv_obj_t *sel_close_btn;
@@ -1733,6 +1734,7 @@ static void sel_buttons_show(panel_t *p, bool on) {
 	show_if(p->sel_queue_btn, on);
 	show_if(p->sel_fav_btn, on && !favourites);
 	show_if(p->sel_add_btn, on && !playlist && !read_only);
+	show_if(p->sel_book_btn, on && p->kind == LIBRARY_LIST_ALBUMS && !p->is_tracks && !p->from_paths);
 	show_if(p->sel_unfav_btn, on && favourites);
 	show_if(p->sel_unlist_btn, on && playlist && !read_only);
 	show_if(p->sel_close_btn, on);
@@ -2072,38 +2074,16 @@ static void sel_audiobook_mark(panel_t *p) {
 	}
 }
 
-static panel_t *sel_menu_panel;
-
-static void sel_menu_playlist_action(void *user) {
-	(void)user;
-	if (sel_menu_panel && sel_menu_panel->selecting && sel_menu_panel->sel_count > 0) {
-		sel_add_playlist(sel_menu_panel);
+static void sel_book_cb(lv_event_t *e) {
+	panel_t *p = lv_event_get_user_data(e);
+	if (p && p->selecting && p->sel_count > 0) {
+		sel_audiobook_mark(p);
 	}
 }
 
-static void sel_menu_audiobook_action(void *user) {
-	(void)user;
-	if (sel_menu_panel && sel_menu_panel->selecting && sel_menu_panel->sel_count > 0) {
-		sel_audiobook_mark(sel_menu_panel);
-	}
-}
-
-// On the albums list the "add" button also offers the chosen albums to the
-// audiobooks; everywhere else it goes straight to a playlist.
 static void sel_add_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
 	if (!p || !p->selecting || p->sel_count == 0 || playlists_card_folder_mode()) {
-		return;
-	}
-	if (p->kind == LIBRARY_LIST_ALBUMS && !p->is_tracks && !p->from_paths) {
-		sel_menu_panel = p;
-		popover_item_t items[2];
-		memset(items, 0, sizeof(items));
-		items[0].label = "add_to_playlist";
-		items[0].action = sel_menu_playlist_action;
-		items[1].label = "audiobook_mark_album";
-		items[1].action = sel_menu_audiobook_action;
-		popover_show(lv_event_get_current_target(e), items, 2);
 		return;
 	}
 	sel_add_playlist(p);
@@ -4685,6 +4665,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// sel_buttons_show() picks four of them.
 	p->sel_queue_btn = corner_button(p->corner, &icon_list_queue, sel_queue_cb, p);
 	p->sel_fav_btn = corner_button(p->corner, &icon_star_plus, sel_fav_cb, p);
+	p->sel_book_btn = corner_button(p->corner, &icon_files_audiobook, sel_book_cb, p);
 	p->sel_add_btn = corner_button(p->corner, &icon_list_plus, sel_add_cb, p);
 	p->sel_unfav_btn = corner_button(p->corner, &icon_star_x, sel_unfav_cb, p);
 	p->sel_unlist_btn = corner_button(p->corner, &icon_list_x, sel_unlist_cb, p);
