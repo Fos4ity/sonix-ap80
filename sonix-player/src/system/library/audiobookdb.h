@@ -58,6 +58,11 @@ bool audiobookdb_needs_rescan(void);
 // 0 or 1.
 int audiobookdb_folder_state(const char *path);
 bool audiobookdb_folder_mark(const char *path, bool marked);
+// The marked folders of the card at `root`, as paths under it, read from its
+// marks file whether or not the index is open. Free with
+// audiobookdb_marked_folders_free().
+int audiobookdb_marked_folders(const char *root, char ***out);
+void audiobookdb_marked_folders_free(char **folders, int count);
 // The Audiobooks folder of the card the index belongs to, "" before it opens.
 const char *audiobookdb_books_root(void);
 

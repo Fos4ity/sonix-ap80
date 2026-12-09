@@ -2075,6 +2075,7 @@ static void sel_audiobook_mark(panel_t *p) {
 		// Read again even when every album was listed already, so a book that
 		// went missing from the index comes back.
 		audiobookdb_scan_start(audiobookdb_books_root());
+		library_audiobook_marks_changed();
 	}
 	if (failed && marked == 0) {
 		toast_plain("audiobook_mark_failed");
@@ -4171,6 +4172,7 @@ static void menu_audiobook_action(void *user) {
 		return;
 	}
 	audiobookdb_scan_start(audiobookdb_books_root());
+	library_audiobook_marks_changed();
 	toast_success(mark ? "audiobook_marked" : "audiobook_unmarked");
 }
 

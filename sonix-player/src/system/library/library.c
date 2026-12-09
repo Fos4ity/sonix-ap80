@@ -1208,6 +1208,11 @@ static void albumkey_sql(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
 // A row of ALBUM_GROUP_TABLE as an album value: the name, the separator and the key.
 #define ALBUM_GROUP_VALUE "album || char(31) || album_key"
 
+// A row of ALBUM_GROUP_TABLE the album lists show: one with a name, and not a
+// record whose folder is marked as an audiobook while those are kept to the
+// Audiobooks page (temp.HIDDEN_ALBUMS, filled by hidden_albums_fill()).
+#define ALBUM_LISTED "album <> '' AND (album, album_key) NOT IN (SELECT album, album_key FROM temp.HIDDEN_ALBUMS)"
+
 // When the newest file of the ALBUM_GROUP_TABLE row `g` arrived: how new the
 // album is, for the lists that run by date.
 #define ALBUM_GROUP_NEWEST                                                                                            \
@@ -1763,6 +1768,10 @@ static bool db_open_file(const char *db_path) {
 
 	album_groups_fill();
 	album_keys_fill();
+	// Per connection and never on the card: filled from the marks file each
+	// time the index opens or changes (hidden_albums_fill()).
+	exec("CREATE TEMP TABLE IF NOT EXISTS HIDDEN_ALBUMS(album TEXT COLLATE NOCASE, album_key TEXT,"
+		 " PRIMARY KEY(album, album_key))");
 	return true;
 }
 
@@ -1785,6 +1794,7 @@ bool library_open(const char *db_path) {
 
 	snprintf(db_file, sizeof(db_file), "%s", db_path);
 	file_identity_read(db_path, &db_identity);
+	library_audiobook_marks_changed();
 
 	printf("library: %s open, %d tracks indexed\n", db_path, library_track_count());
 
@@ -2969,7 +2979,7 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 			// caller one representative track per album to load the art from.
 			snprintf(sql, sizeof(sql),
 					 "SELECT " ALBUM_GROUP_VALUE ", " ALBUM_GROUP_FIRST("m.path") ", NULL FROM ALBUM_GROUP_TABLE g"
-					 " WHERE album <> '' ORDER BY %s",
+					 " WHERE " ALBUM_LISTED " ORDER BY %s",
 					 list_uses_sortkey(kind) ? "sortkey" : "album COLLATE listorder");
 		} else if (list_uses_sortkey(kind)) {
 			snprintf(sql, sizeof(sql), "SELECT %s, NULL, NULL FROM %s WHERE %s <> '' ORDER BY sortkey",
@@ -3149,10 +3159,11 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 			library_list_t kind;
 			const char *table;
 			const char *column;
+			const char *also;
 		} SEARCHED[] = {
-			{LIBRARY_LIST_TRACKS, "MEDIA_TABLE", "name"},
-			{LIBRARY_LIST_ALBUMS, "ALBUM_GROUP_TABLE", "album"},
-			{LIBRARY_LIST_ARTISTS, "ARTIST_TABLE", "artist"},
+			{LIBRARY_LIST_TRACKS, "MEDIA_TABLE", "name", ""},
+			{LIBRARY_LIST_ALBUMS, "ALBUM_GROUP_TABLE", "album", " AND " ALBUM_LISTED},
+			{LIBRARY_LIST_ARTISTS, "ARTIST_TABLE", "artist", ""},
 		};
 		sql[0] = '\0';
 		for (size_t i = 0; i < sizeof(SEARCHED) / sizeof(SEARCHED[0]); i++) {
@@ -3160,13 +3171,15 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 				continue;
 			}
 			if (list_uses_sortkey(kind)) {
-				snprintf(sql, size, "SELECT %s FROM %s WHERE %s <> '' AND foldcase(%s) LIKE ?1 ESCAPE '\\' ORDER BY sortkey",
-						 select, SEARCHED[i].table, SEARCHED[i].column, SEARCHED[i].column);
+				snprintf(sql, size,
+						 "SELECT %s FROM %s WHERE %s <> ''%s AND foldcase(%s) LIKE ?1 ESCAPE '\\' ORDER BY sortkey",
+						 select, SEARCHED[i].table, SEARCHED[i].column, SEARCHED[i].also, SEARCHED[i].column);
 			} else {
 				snprintf(sql, size,
-						 "SELECT %s FROM %s WHERE %s <> '' AND foldcase(%s) LIKE ?1 ESCAPE '\\'"
+						 "SELECT %s FROM %s WHERE %s <> ''%s AND foldcase(%s) LIKE ?1 ESCAPE '\\'"
 						 " ORDER BY %s COLLATE listorder",
-						 select, SEARCHED[i].table, SEARCHED[i].column, SEARCHED[i].column, SEARCHED[i].column);
+						 select, SEARCHED[i].table, SEARCHED[i].column, SEARCHED[i].also, SEARCHED[i].column,
+						 SEARCHED[i].column);
 			}
 		}
 		return;
@@ -3222,7 +3235,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 	// as the distinct years, since there is no table of them to count.
 	if (kind == LIBRARY_LIST_YEARS) {
 		const char *years =
-			"SELECT g.rowid AS rid, " ALBUM_GROUP_YEAR " AS y FROM ALBUM_GROUP_TABLE g WHERE g.album <> ''";
+			"SELECT g.rowid AS rid, " ALBUM_GROUP_YEAR " AS y FROM ALBUM_GROUP_TABLE g WHERE " ALBUM_LISTED;
 		if (strncmp(select, "COUNT(", 6) == 0) {
 			snprintf(sql, size, "SELECT COUNT(DISTINCT y) FROM (%s) WHERE y IS NOT NULL", years);
 		} else {
@@ -3234,7 +3247,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 	// One year's records, by name.
 	if (kind == LIBRARY_LIST_ALBUMS && filter == LIBRARY_FILTER_YEAR && value) {
 		snprintf(sql, size,
-				 "SELECT %s FROM ALBUM_GROUP_TABLE g WHERE album <> '' AND " ALBUM_GROUP_YEAR
+				 "SELECT %s FROM ALBUM_GROUP_TABLE g WHERE " ALBUM_LISTED " AND " ALBUM_GROUP_YEAR
 				 " = CAST(?1 AS INTEGER) ORDER BY %s",
 				 select, list_uses_sortkey(kind) ? "sortkey" : "album COLLATE listorder");
 		return;
@@ -3249,7 +3262,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 	if (kind == LIBRARY_LIST_ALBUMS && col && value &&
 		(filter == LIBRARY_FILTER_ARTIST || filter == LIBRARY_FILTER_ALBUM_ARTIST || filter == LIBRARY_FILTER_GENRE)) {
 		snprintf(sql, size,
-				 "SELECT %s FROM ALBUM_GROUP_TABLE WHERE album <> ''"
+				 "SELECT %s FROM ALBUM_GROUP_TABLE WHERE " ALBUM_LISTED
 				 " AND (album, album_key) IN (SELECT album, album_key FROM MEDIA_TABLE WHERE %s)"
 				 " ORDER BY %s",
 				 select, filter_where(filter), list_uses_sortkey(kind) ? "sortkey" : "album COLLATE listorder");
@@ -3263,14 +3276,14 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 	// media_artist_ctime_idx or media_album_artist_ctime_idx, read from the
 	// index alone.
 	if (order == LIBRARY_ORDER_ADDED && kind == LIBRARY_LIST_ALBUMS) {
-		snprintf(sql, size, "SELECT %s FROM ALBUM_GROUP_TABLE g WHERE album <> '' ORDER BY " ALBUM_GROUP_NEWEST
+		snprintf(sql, size, "SELECT %s FROM ALBUM_GROUP_TABLE g WHERE " ALBUM_LISTED " ORDER BY " ALBUM_GROUP_NEWEST
 				 ", %s",
 				 select, list_uses_sortkey(kind) ? "sortkey" : "album COLLATE listorder");
 		return;
 	}
 	// Every record by year, the albums of one year by name.
 	if ((order == LIBRARY_ORDER_YEAR || order == LIBRARY_ORDER_YEAR_DESC) && kind == LIBRARY_LIST_ALBUMS) {
-		snprintf(sql, size, "SELECT %s FROM ALBUM_GROUP_TABLE g WHERE album <> '' ORDER BY %s, %s", select,
+		snprintf(sql, size, "SELECT %s FROM ALBUM_GROUP_TABLE g WHERE " ALBUM_LISTED " ORDER BY %s, %s", select,
 				 order == LIBRARY_ORDER_YEAR ? YEAR_KEY_UP(ALBUM_GROUP_YEAR) : YEAR_KEY_DOWN(ALBUM_GROUP_YEAR),
 				 list_uses_sortkey(kind) ? "sortkey" : "album COLLATE listorder");
 		return;
@@ -3311,12 +3324,13 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 		sql[0] = '\0';
 		return;
 	}
+	const char *also = kind == LIBRARY_LIST_ALBUMS ? " AND " ALBUM_LISTED : "";
 	if (list_uses_sortkey(kind)) {
-		snprintf(sql, size, "SELECT %s FROM %s WHERE %s <> '' ORDER BY sortkey", select, SOURCES[kind].table,
-				 SOURCES[kind].column);
+		snprintf(sql, size, "SELECT %s FROM %s WHERE %s <> ''%s ORDER BY sortkey", select, SOURCES[kind].table,
+				 SOURCES[kind].column, also);
 	} else {
-		snprintf(sql, size, "SELECT %s FROM %s WHERE %s <> '' ORDER BY %s COLLATE listorder", select,
-				 SOURCES[kind].table, SOURCES[kind].column, SOURCES[kind].column);
+		snprintf(sql, size, "SELECT %s FROM %s WHERE %s <> ''%s ORDER BY %s COLLATE listorder", select,
+				 SOURCES[kind].table, SOURCES[kind].column, also, SOURCES[kind].column);
 	}
 }
 
@@ -4370,6 +4384,70 @@ bool library_join_albums(void) { return config_get_bool("library", "join_albums"
 void library_set_join_albums(bool on) {
 	config_set_bool("library", "join_albums", on);
 	config_save();
+}
+
+bool library_hide_audiobook_albums(void) { return config_get_bool("library", "hide_audiobook_albums", true); }
+
+void library_set_hide_audiobook_albums(bool on) {
+	config_set_bool("library", "hide_audiobook_albums", on);
+	library_audiobook_marks_changed();
+}
+
+// The records in a folder marked as an audiobook, into temp.HIDDEN_ALBUMS,
+// which the album lists leave out (ALBUM_LISTED); emptied while the switch is
+// off. The marks file sits on the card beside this index: <card>/.local.
+// Call with db_lock.
+static void hidden_albums_fill(void) {
+	if (!db || !exec("DELETE FROM temp.HIDDEN_ALBUMS") || !library_hide_audiobook_albums()) {
+		return;
+	}
+	static const char TAIL[] = "/.local/library.db";
+	size_t len = strlen(db_file);
+	if (len <= sizeof(TAIL) - 1 || strcmp(db_file + len - (sizeof(TAIL) - 1), TAIL) != 0) {
+		return;
+	}
+	char root[sizeof(db_file)];
+	snprintf(root, sizeof(root), "%.*s", (int)(len - (sizeof(TAIL) - 1)), db_file);
+
+	char **folders = NULL;
+	int count = audiobookdb_marked_folders(root, &folders);
+	sqlite3_stmt *stmt = NULL;
+	if (count > 0 && sqlite3_prepare_v2(db,
+										"INSERT OR IGNORE INTO temp.HIDDEN_ALBUMS(album, album_key)"
+										" SELECT DISTINCT album, album_key FROM MEDIA_TABLE"
+										" WHERE album <> '' AND path >= ?1 AND path < ?2",
+										-1, &stmt, NULL) == SQLITE_OK) {
+		for (int i = 0; i < count; i++) {
+			// Every path under the folder: from "<folder>/" up to "<folder>0",
+			// '0' being the character after '/'.
+			char low[1024];
+			char high[1024];
+			if (snprintf(low, sizeof(low), "%s/%s/", root, folders[i]) >= (int)sizeof(low)) {
+				continue;
+			}
+			snprintf(high, sizeof(high), "%s", low);
+			high[strlen(high) - 1] = '0';
+			sqlite3_bind_text(stmt, 1, low, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_text(stmt, 2, high, -1, SQLITE_TRANSIENT);
+			sqlite3_step(stmt);
+			sqlite3_reset(stmt);
+		}
+		sqlite3_finalize(stmt);
+	}
+	audiobookdb_marked_folders_free(folders, count);
+	int hidden = count > 0 ? count_rows("SELECT COUNT(*) FROM temp.HIDDEN_ALBUMS") : 0;
+	if (hidden > 0) {
+		printf("library: %d album(s) listed under Audiobooks only\n", hidden);
+	}
+}
+
+void library_audiobook_marks_changed(void) {
+	pthread_mutex_lock(&db_lock);
+	if (db) {
+		hidden_albums_fill();
+		bump_generation(GEN_MEDIA);
+	}
+	pthread_mutex_unlock(&db_lock);
 }
 
 bool library_detect_retagged(void) { return config_get_bool("library", "detect_retagged", true); }
@@ -5883,6 +5961,7 @@ static void full_scan_run(void) {
 	if (!scan_cancel && !scan_db_failed) {
 		organize_state_put(&rules);
 	}
+	hidden_albums_fill();
 	bump_generation(GEN_MEDIA); // and again at the end, so a list opened mid-scan reloads
 	pthread_mutex_unlock(&db_lock);
 
@@ -7286,6 +7365,7 @@ static void update_run(void) {
 		exec(sql);
 		// The open lists hold the row ids they were built over: the new rows
 		// are not among them, and the removed ones still are.
+		hidden_albums_fill();
 		bump_generation(GEN_MEDIA);
 	}
 	cue_claimed_rows = false;
@@ -7362,6 +7442,7 @@ static void retag_run(void) {
 		}
 		prune_names();
 		links_check();
+		hidden_albums_fill();
 		bump_generation(GEN_MEDIA);
 	}
 	cue_claimed_rows = false;
@@ -7534,6 +7615,7 @@ static bool reorganize_run(void) {
 		if (done) {
 			organize_state_put(&rules);
 		}
+		hidden_albums_fill();
 		sqlite3_db_release_memory(db);
 	}
 	bump_generation(GEN_MEDIA);
@@ -9101,7 +9183,7 @@ int library_search(const char *query, int per_category, library_search_cb_t cb, 
 		// can load its artwork the same way the album list does.
 		if (sqlite3_prepare_v2(db,
 							   "SELECT " ALBUM_GROUP_VALUE ", " ALBUM_GROUP_FIRST("m.path")
-							   " FROM ALBUM_GROUP_TABLE g WHERE foldcase(album) LIKE ?"
+							   " FROM ALBUM_GROUP_TABLE g WHERE " ALBUM_LISTED " AND foldcase(album) LIKE ?"
 							   " ESCAPE '\\' ORDER BY album LIMIT ?",
 							   -1, &stmt, NULL) == SQLITE_OK) {
 			sqlite3_bind_text(stmt, 1, like, -1, SQLITE_TRANSIENT);

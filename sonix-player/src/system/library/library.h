@@ -143,6 +143,14 @@ void library_set_artist_exceptions(const char *const *names, int count);
 bool library_join_albums(void);
 void library_set_join_albums(bool on);
 
+// [library] hide_audiobook_albums, on by default: an album folder marked as an
+// audiobook is listed on the Audiobooks page only, not among the albums. Its
+// tracks stay in the index.
+bool library_hide_audiobook_albums(void);
+void library_set_hide_audiobook_albums(bool on);
+// Reads the marked folders again: call after a folder is marked or unmarked.
+void library_audiobook_marks_changed(void);
+
 // Files the index again under the settings above, on the scan thread, without
 // reading the card: the artist and genre lists and the album keys are worked
 // out anew from the tags already indexed. The listener hears REORGANIZING

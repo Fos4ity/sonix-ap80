@@ -2119,6 +2119,14 @@ static bool mark_key(const char *path, char *out, size_t size) {
 	return true;
 }
 
+// A line of the marks file names a folder on the card: no absolute path and
+// no step up out of it.
+static bool mark_line_inside(const char *line) {
+	size_t len = strlen(line);
+	return line[0] && line[0] != '/' && strcmp(line, "..") != 0 && strncmp(line, "../", 3) != 0 &&
+		   !strstr(line, "/../") && !(len >= 3 && strcmp(line + len - 3, "/..") == 0);
+}
+
 // The marked folders, as paths under the card root. Call with marks_lock.
 static int marks_read(namelist_t *out) {
 	char file[PATH_MAX + 32];
@@ -2130,15 +2138,46 @@ static int marks_read(namelist_t *out) {
 	char line[PATH_MAX];
 	while (out->count < MARKS_MAX && fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = '\0';
-		// Only folders on the card: no absolute paths and no step up out of it.
-		bool inside = line[0] && line[0] != '/' && strcmp(line, "..") != 0 && strncmp(line, "../", 3) != 0 &&
-					  !strstr(line, "/../") && !(strlen(line) >= 3 && strcmp(line + strlen(line) - 3, "/..") == 0);
-		if (inside) {
+		if (mark_line_inside(line)) {
 			namelist_add(out, line);
 		}
 	}
 	fclose(f);
 	return out->count;
+}
+
+int audiobookdb_marked_folders(const char *root, char ***out) {
+	*out = NULL;
+	if (!root || !root[0]) {
+		return 0;
+	}
+	char file[PATH_MAX + 32];
+	snprintf(file, sizeof(file), "%s/%s", root, MARKS_FILE);
+	pthread_mutex_lock(&marks_lock);
+	FILE *f = fopen(file, "r");
+	int count = 0;
+	char **items = NULL;
+	if (f) {
+		items = calloc(MARKS_MAX, sizeof(char *));
+		char line[PATH_MAX];
+		while (items && count < MARKS_MAX && fgets(line, sizeof(line), f)) {
+			line[strcspn(line, "\r\n")] = '\0';
+			if (mark_line_inside(line) && (items[count] = strdup(line)) != NULL) {
+				count++;
+			}
+		}
+		fclose(f);
+	}
+	pthread_mutex_unlock(&marks_lock);
+	*out = items;
+	return count;
+}
+
+void audiobookdb_marked_folders_free(char **folders, int count) {
+	for (int i = 0; folders && i < count; i++) {
+		free(folders[i]);
+	}
+	free(folders);
 }
 
 int audiobookdb_folder_state(const char *path) {
