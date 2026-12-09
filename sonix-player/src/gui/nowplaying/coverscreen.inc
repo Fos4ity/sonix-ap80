@@ -700,6 +700,9 @@ static void cvs_show(void) {
 	cvs_hint();
 }
 
+#define CVS_DOUBLE_TAP_MS 400 // the second tap of a double tap comes within this
+static uint32_t cvs_tap_at; // when the last lone tap was, 0 for none
+
 static void cvs_press_cb(lv_event_t *e) {
 	lv_indev_t *indev = lv_indev_active();
 	if (!indev) {
@@ -714,12 +717,20 @@ static void cvs_press_cb(lv_event_t *e) {
 		return;
 	}
 	if (code == LV_EVENT_CLICKED) {
-		// A tap is play / pause; a drag of any kind is not a tap.
+		// Two quick taps are play / pause; one tap alone does nothing, so a
+		// touch while holding the player never stops the music. The pill
+		// comes up with a swipe. A drag of any kind is not a tap.
 		if (!cvs_dragged && !player_sheet_drag_active() && !switcher_back_drag_active()) {
-			play_btn_event_cb(e);
-			cvs_status(audio_get_status());
-			if (cvs_pill_up) {
-				lv_timer_reset(cvs_pill_timer);
+			uint32_t now = lv_tick_get();
+			if (cvs_tap_at && lv_tick_diff(now, cvs_tap_at) <= CVS_DOUBLE_TAP_MS) {
+				cvs_tap_at = 0; // a third tap starts a new pair
+				play_btn_event_cb(e);
+				cvs_status(audio_get_status());
+				if (cvs_pill_up) {
+					lv_timer_reset(cvs_pill_timer);
+				}
+			} else {
+				cvs_tap_at = now ? now : 1;
 			}
 		}
 		return;
