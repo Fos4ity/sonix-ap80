@@ -20,6 +20,7 @@
 #define CVS_PILL_H 72	   // the controls pill
 #define CVS_PILL_BOTTOM 36 // its gap to the bottom edge
 #define CVS_PILL_IDLE_MS 6000 // it goes away by itself after this long untouched
+#define CVS_PILL_HINT_MS 2500 // how long it stays up when the cover opens
 
 static lv_obj_t *cvs_root;
 static lv_obj_t *cvs_bg;
@@ -312,6 +313,7 @@ static void cvs_pill_hide(void) {
 	cvs_pill_up = false;
 	if (cvs_pill_timer) {
 		lv_timer_pause(cvs_pill_timer);
+		lv_timer_set_period(cvs_pill_timer, CVS_PILL_IDLE_MS);
 	}
 	if (cvs_up) {
 		cvs_pill_fade(false);
@@ -505,22 +507,16 @@ static void cvs_pill_build(void) {
 	lv_obj_set_hidden(cvs_pill, !cvs_pill_up);
 }
 
-// The first time the cover is ever shown, the pill comes up by itself and
+// Each time the cover opens the pill comes up by itself for a moment and
 // then slides down out of sight, so it is clear where to swipe it back from.
-static void cvs_hint_cb(lv_timer_t *t) {
-	(void)t;
-	cvs_pill_hide();
-}
-
-static void cvs_hint_once(void) {
-	if (config_get_bool("player", "cover_hint_seen", false)) {
+static void cvs_hint(void) {
+	if (!cvs_pill || !cvs_pill_timer) {
 		return;
 	}
-	config_set_bool("player", "cover_hint_seen", true);
-	config_save();
 	cvs_pill_show();
-	lv_timer_t *t = lv_timer_create(cvs_hint_cb, 1800, NULL);
-	lv_timer_set_repeat_count(t, 1);
+	lv_timer_set_period(cvs_pill_timer, CVS_PILL_HINT_MS);
+	lv_timer_reset(cvs_pill_timer);
+	lv_timer_resume(cvs_pill_timer);
 }
 
 // Puts the cover over the player, as Now Playing opens.
@@ -536,7 +532,7 @@ static void cvs_show(void) {
 	lv_obj_move_foreground(cvs_root);
 	cvs_up = true;
 	lv_timer_resume(cvs_top_timer);
-	cvs_hint_once();
+	cvs_hint();
 }
 
 static void cvs_press_cb(lv_event_t *e) {

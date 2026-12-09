@@ -1773,6 +1773,7 @@ static void selection_stop(panel_t *p) {
 	}
 	sel_buttons_show(p, false);
 	settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
+	lv_obj_set_hidden(p->title_label, false);
 	pivot_sync(p);
 	rows_update_selection(p);
 	head_bar_update(p);
@@ -1796,6 +1797,9 @@ static void selection_start(panel_t *p) {
 	}
 	sel_buttons_show(p, true);
 	settingsrow_title_corner_slots(p->title_label, p->cfg, 4);
+	// Four buttons beside the back arrow leave the title room for a letter
+	// at most; the buttons say what the page is doing.
+	lv_obj_set_hidden(p->title_label, true);
 	pivot_sync(p);
 	lv_obj_move_foreground(p->corner);
 	rows_update_selection(p);
@@ -2018,11 +2022,7 @@ static void sel_gather(panel_t *p, path_list_t *list) {
 	selection_stop(p);
 }
 
-static void sel_add_cb(lv_event_t *e) {
-	panel_t *p = lv_event_get_user_data(e);
-	if (!p || !p->selecting || p->sel_count == 0 || playlists_card_folder_mode()) {
-		return;
-	}
+static void sel_add_playlist(panel_t *p) {
 	path_list_t list = {NULL, 0, 0};
 	sel_gather(p, &list);
 	if (list.count == 0) {
@@ -2031,6 +2031,82 @@ static void sel_add_cb(lv_event_t *e) {
 		playlistpage_add_tracks((const char *const *)list.paths, list.count);
 	}
 	path_list_free(&list);
+}
+
+// The chosen albums listed with the audiobooks: each album's folder is marked
+// once, whatever number of tracks it holds, and the audiobook index is read
+// again so the books show at once.
+static void sel_audiobook_mark(panel_t *p) {
+	path_list_t list = {NULL, 0, 0};
+	sel_gather(p, &list);
+	int marked = 0;
+	bool failed = list.count == 0;
+	char last_dir[512] = "";
+	for (int i = 0; i < list.count; i++) {
+		const char *path = list.paths[i];
+		const char *slash = strrchr(path, '/');
+		size_t len = slash ? (size_t)(slash - path) : strlen(path);
+		if (len < sizeof(last_dir) && strncmp(last_dir, path, len) == 0 && last_dir[len] == '\0') {
+			continue;
+		}
+		snprintf(last_dir, sizeof(last_dir), "%.*s", (int)len, path);
+		int state = audiobookdb_folder_state(path);
+		if (state == 0) {
+			if (audiobookdb_folder_mark(path, true)) {
+				marked++;
+			} else {
+				failed = true;
+			}
+		} else if (state < 0) {
+			failed = true;
+		}
+	}
+	path_list_free(&list);
+	if (marked > 0) {
+		audiobookdb_scan_start(audiobookdb_books_root());
+	}
+	if (failed && marked == 0) {
+		toast_plain("audiobook_mark_failed");
+	} else {
+		toast_success("audiobook_marked");
+	}
+}
+
+static panel_t *sel_menu_panel;
+
+static void sel_menu_playlist_action(void *user) {
+	(void)user;
+	if (sel_menu_panel && sel_menu_panel->selecting && sel_menu_panel->sel_count > 0) {
+		sel_add_playlist(sel_menu_panel);
+	}
+}
+
+static void sel_menu_audiobook_action(void *user) {
+	(void)user;
+	if (sel_menu_panel && sel_menu_panel->selecting && sel_menu_panel->sel_count > 0) {
+		sel_audiobook_mark(sel_menu_panel);
+	}
+}
+
+// On the albums list the "add" button also offers the chosen albums to the
+// audiobooks; everywhere else it goes straight to a playlist.
+static void sel_add_cb(lv_event_t *e) {
+	panel_t *p = lv_event_get_user_data(e);
+	if (!p || !p->selecting || p->sel_count == 0 || playlists_card_folder_mode()) {
+		return;
+	}
+	if (p->kind == LIBRARY_LIST_ALBUMS && !p->is_tracks && !p->from_paths) {
+		sel_menu_panel = p;
+		popover_item_t items[2];
+		memset(items, 0, sizeof(items));
+		items[0].label = "add_to_playlist";
+		items[0].action = sel_menu_playlist_action;
+		items[1].label = "audiobook_mark_album";
+		items[1].action = sel_menu_audiobook_action;
+		popover_show(lv_event_get_current_target(e), items, 2);
+		return;
+	}
+	sel_add_playlist(p);
 }
 
 // Each track where "add to queue" puts it, the first chosen first -- see
@@ -4144,7 +4220,7 @@ static void menu_btn_cb(lv_event_t *e) {
 		menu_album[0] = '\0';
 	}
 
-	popover_item_t items[7];
+	popover_item_t items[10];
 	int n = 0;
 	// The two "add to" lines stay next to each other: they are the same kind
 	// of thing, and reading past one to reach the other is friction with no
