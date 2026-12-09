@@ -361,6 +361,27 @@ static void cvs_set_line(lv_obj_t *label, const char *text) {
 	scrolltext_set(label, buf);
 }
 
+// The artist, the title and the chapter line stacked up from the bottom edge.
+// Each is placed against the screen, not against the line under it: a line
+// placed next to another takes that line's position as it is right then,
+// lift for the pill included, and stays there when the lift goes.
+static void cvs_place_texts(void) {
+	if (!cvs_artist || !cvs_title) {
+		return;
+	}
+	const int32_t pad = 22;
+	int32_t artist_h = lv_font_get_line_height(lv_obj_get_style_text_font(cvs_artist, 0));
+	int32_t title_h = lv_font_get_line_height(lv_obj_get_style_text_font(cvs_title, 0));
+	int32_t y = CVS_TEXT_BOTTOM;
+	lv_obj_align(cvs_artist, LV_ALIGN_BOTTOM_LEFT, pad, -y);
+	y += artist_h + 2;
+	lv_obj_align(cvs_title, LV_ALIGN_BOTTOM_LEFT, pad, -y);
+	y += title_h + 2;
+	if (cvs_chapters) {
+		lv_obj_align(cvs_chapters, LV_ALIGN_BOTTOM_LEFT, pad - 6, -y);
+	}
+}
+
 // The same sleeve stays on screen, but the words under it may have changed.
 static void cvs_sync_texts(void) {
 	if (!cvs_root || !song_title_label || !song_artist_label) {
@@ -369,11 +390,7 @@ static void cvs_sync_texts(void) {
 	cvs_set_line(cvs_title, lv_label_get_text(song_title_label));
 	cvs_set_line(cvs_artist, lv_label_get_text(song_artist_label));
 	// The heights follow the skin's font; the title sits on the artist line.
-	lv_obj_align(cvs_artist, LV_ALIGN_BOTTOM_LEFT, 22, -CVS_TEXT_BOTTOM);
-	lv_obj_align_to(cvs_title, cvs_artist, LV_ALIGN_OUT_TOP_LEFT, 0, -2);
-	if (cvs_chapters) {
-		lv_obj_align_to(cvs_chapters, cvs_title, LV_ALIGN_OUT_TOP_LEFT, -6, -2);
-	}
+	cvs_place_texts();
 }
 
 static void cvs_status(audio_status_t status) {
@@ -1106,7 +1123,6 @@ static void cvs_init(void) {
 	lv_obj_set_style_text_font(cvs_title, &font_ui_28, 0);
 	scrolltext_apply(cvs_title);
 	lv_obj_set_style_text_color(cvs_title, lv_color_white(), 0);
-	lv_obj_align_to(cvs_title, cvs_artist, LV_ALIGN_OUT_TOP_LEFT, 0, -2);
 	lv_label_set_text(cvs_title, "");
 
 	// A book with chapters: which one, with a step either side (the pill's
@@ -1122,8 +1138,8 @@ static void cvs_init(void) {
 		lv_obj_set_style_max_width(line, w - 2 * pad - 80, 0);
 		lv_obj_set_style_pad_hor(line, 6, 0);
 		lv_obj_set_style_text_opa(line, LV_OPA_90, 0);
-		lv_obj_align_to(cvs_chapters, cvs_title, LV_ALIGN_OUT_TOP_LEFT, -6, -2);
 	}
+	cvs_place_texts();
 
 	cvs_state = lv_image_create(cvs_root);
 	lv_image_set_src(cvs_state, &icon_pause_status);
