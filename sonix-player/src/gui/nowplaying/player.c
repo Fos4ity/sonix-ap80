@@ -102,6 +102,11 @@ static lv_obj_t *remaining_label; // end of the track, under the right end
 // bar had an empty middle and the question -- how much of this is left -- is the
 // same one the clocks answer.
 static lv_obj_t *queue_position_label;
+// On a book with chapters, in the place of the queue position: "3/12 · name"
+// of the chapter playing, a tap away from the chapter list.
+static lv_obj_t *chapter_line;
+static int chapter_line_index = -2; // what it says now; -2 before the first
+static bool chapter_hold_fired;		// the arrows' hold went to a chapter: no click after it
 static lv_obj_t *repeat_btn_icon;
 static lv_obj_t *prev_icon; // static so the over-cover recolor can reach them
 static lv_obj_t *next_icon;
@@ -1180,6 +1185,55 @@ bool player_queue_position(int *position, int *count) {
 	return true;
 }
 
+// The chapter (or, in a folder book, the part) at `position`, written only
+// when it changes: this runs on every poll.
+static void update_chapter_line(double position) {
+	if (!chapter_line) {
+		return;
+	}
+	bool parts = audiobook_part_count() > 1;
+	int count = parts ? audiobook_part_count() : audiobook_chapter_count();
+	int index = -1;
+	if (audiobook_mode && audiobook_has_chapters && !dlna_owns_playback()) {
+		index = parts ? audiobook_part_current() : audiobook_chapter_at(position);
+	}
+	if (index < 0 || count <= 1) {
+		if (chapter_line_index != -1) {
+			chapter_line_index = -1;
+			lv_obj_set_hidden(chapter_line, true);
+		}
+		return;
+	}
+	if (index == chapter_line_index) {
+		return;
+	}
+	chapter_line_index = index;
+	char name[256] = "";
+	if (parts) {
+		audiobook_part(index, name, sizeof(name), NULL, 0);
+	} else {
+		audiobook_chapter(index, name, sizeof(name), NULL);
+	}
+	char text[320];
+	if (name[0]) {
+		snprintf(text, sizeof(text), "%d/%d \xc2\xb7 %s", index + 1, count, name);
+	} else {
+		snprintf(text, sizeof(text), "%s %d/%d", tr("chapter"), index + 1, count);
+	}
+	scrolltext_set(chapter_line, text);
+	lv_obj_set_hidden(chapter_line, false);
+}
+
+static void chapter_line_cb(lv_event_t *e) {
+	(void)e;
+	if (player_sheet_drag_active()) {
+		return;
+	}
+	if (audiobook_mode && audiobook_has_chapters) {
+		chapters_open();
+	}
+}
+
 static void update_queue_position(void) {
 	if (!queue_position_label) {
 		return;
@@ -1276,6 +1330,7 @@ static void set_progress_label(double current_secs, double total_secs) {
 	// Written from here because this is the one place that runs on every poll
 	// and on every track change, which is exactly when the answer can move.
 	update_queue_position();
+	update_chapter_line(current_secs);
 }
 
 // True while a decode is in flight at the worker.
@@ -4412,6 +4467,7 @@ static void update_qobuz_badge(void);
 // picks a file and when playback auto-advances to a new track.
 static void refresh_now_playing(void) {
 	current_total_length = 0; // unknown until the playback thread reports it
+	chapter_line_index = -2; // another book may have a chapter of the same number
 
 	// The library lists carry an accent mark on the playing track (and on the
 	// album and artist it belongs to). This is the one place every track
@@ -5316,13 +5372,40 @@ void player_screen_next(void) {
 static void prev_btn_event_cb(lv_event_t *e) {
 	(void)e;
 	if (player_sheet_drag_active()) return;
+	if (chapter_hold_fired) {
+		chapter_hold_fired = false;
+		return;
+	}
 	player_screen_prev();
 }
 
 static void next_btn_event_cb(lv_event_t *e) {
 	(void)e;
 	if (player_sheet_drag_active()) return;
+	if (chapter_hold_fired) {
+		chapter_hold_fired = false;
+		return;
+	}
 	player_screen_next();
+}
+
+// On a book with chapters, holding an arrow goes to the previous or next
+// chapter (a tap still jumps by seconds); elsewhere a hold is a tap.
+static void arrow_pressed_cb(lv_event_t *e) {
+	(void)e;
+	chapter_hold_fired = false;
+}
+
+static void arrow_long_pressed_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || !audiobook_mode || !audiobook_has_chapters) {
+		return;
+	}
+	chapter_hold_fired = true;
+	if (lv_event_get_user_data(e)) {
+		player_key_next_chapter();
+	} else {
+		player_key_prev_chapter();
+	}
 }
 
 static void cover_double_tap_cb(lv_event_t *e) {
@@ -6858,6 +6941,22 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(queue_position_label, &font_ui_18, 0);
 	lv_obj_set_align(queue_position_label, LV_ALIGN_CENTER);
 
+	// The same middle on a book: which chapter, by number and name, between
+	// the two clocks; a tap opens the chapter list. Room is left for the
+	// clocks at both ends, and a longer name travels.
+	chapter_line = lv_label_create(below_slider_group);
+	lv_label_set_text(chapter_line, "");
+	lv_obj_add_style(chapter_line, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(chapter_line, &font_ui_18, 0);
+	lv_obj_set_width(chapter_line, lv_pct(50));
+	lv_obj_set_style_text_align(chapter_line, LV_TEXT_ALIGN_CENTER, 0);
+	scrolltext_apply(chapter_line);
+	lv_obj_set_align(chapter_line, LV_ALIGN_CENTER);
+	lv_obj_set_clickable(chapter_line, true);
+	lv_obj_set_ext_click_area(chapter_line, 16);
+	lv_obj_add_event_cb(chapter_line, chapter_line_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(chapter_line, true);
+
 	// Transport: prev, play/pause, next -- with the repeat toggle parked on
 	// the left, out of the way of the transport controls.
 	lv_obj_t *player_controls_buttons = lv_obj_create(player_menu);
@@ -6943,6 +7042,8 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_center(prev_icon);
 
 	lv_obj_add_event_cb(prev_btn, prev_btn_event_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(prev_btn, arrow_pressed_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(prev_btn, arrow_long_pressed_cb, LV_EVENT_LONG_PRESSED, NULL);
 	lv_obj_set_style_opa(prev_btn, LV_OPA_40, LV_STATE_DISABLED); // see apply_connecting()
 
 	// Play/pause: a white disc, with the glyph carrying the colour.
@@ -6970,6 +7071,8 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_center(next_icon);
 
 	lv_obj_add_event_cb(next_btn, next_btn_event_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(next_btn, arrow_pressed_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(next_btn, arrow_long_pressed_cb, LV_EVENT_LONG_PRESSED, (void *)1);
 	lv_obj_set_style_opa(next_btn, LV_OPA_40, LV_STATE_DISABLED);
 
 	// Album art: a square as wide as the screen, flush against the top edge

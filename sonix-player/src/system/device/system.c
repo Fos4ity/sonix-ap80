@@ -1821,11 +1821,14 @@ static void run_mapped_action(keymap_button_t button) {
 	case KEYMAP_ACTION_PLAY_PAUSE:
 		gui_notify_key(GUI_KEY_PLAY_PAUSE);
 		break;
+	// The chapter keys: on a book with chapters they step a chapter (a hold
+	// still seeks, see repeat_held()), and anywhere else they are plain
+	// previous and next.
 	case KEYMAP_ACTION_PREV:
-		gui_notify_key(GUI_KEY_PREV);
+		gui_notify_key(GUI_KEY_PREV_CHAPTER);
 		break;
 	case KEYMAP_ACTION_NEXT:
-		gui_notify_key(GUI_KEY_NEXT);
+		gui_notify_key(GUI_KEY_NEXT_CHAPTER);
 		break;
 	case KEYMAP_ACTION_VOLUME_UP:
 		apply_volume_step(KEY_VOLUMEUP);
