@@ -2076,18 +2076,30 @@ const char *audiobookdb_books_root(void) { return books_root; }
 // `path` as the marked folder's path under the card root, into `out`: the
 // folder of a file, the album folder of a disc folder. Call with marks_lock.
 static bool mark_key(const char *path, char *out, size_t size) {
-	size_t root = strlen(card_root);
-	if (!root || !path || strncmp(path, card_root, root) != 0 || path[root] != '/') {
+	// The card is one directory reached by several names (/mnt/sd_0,
+	// /data/mnt/sd_0, /usr/data/mnt/sd_0, which one is real varies by
+	// firmware), and the music library may know a file by another of them
+	// than the one this index was opened under.
+	static const char *const ROOTS[] = {"/mnt/sd_0", "/data/mnt/sd_0", "/usr/data/mnt/sd_0"};
+	const char *under = NULL;
+	for (int i = -1; path && !under && i < (int)(sizeof(ROOTS) / sizeof(ROOTS[0])); i++) {
+		const char *root = i < 0 ? card_root : ROOTS[i];
+		size_t length = strlen(root);
+		if (length > 0 && card_root[0] && strncmp(path, root, length) == 0 && path[length] == '/') {
+			under = path + length + 1;
+		}
+	}
+	if (!under) {
 		return false;
 	}
 	char rel[PATH_MAX];
-	snprintf(rel, sizeof(rel), "%s", path + root + 1);
+	snprintf(rel, sizeof(rel), "%s", under);
 	size_t len = strlen(rel);
 	while (len > 0 && rel[len - 1] == '/') {
 		rel[--len] = '\0';
 	}
 	struct stat st;
-	if (stat(path, &st) == 0 && !S_ISDIR(st.st_mode)) {
+	if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
 		char *slash = strrchr(rel, '/');
 		if (!slash) {
 			return false; // a file at the card root: no album folder
@@ -2190,37 +2202,33 @@ bool audiobookdb_folder_mark(const char *path, bool marked) {
 // The marked folders, read as books after the Audiobooks folder. Each is read
 // with its disc folders only: a marked album is one book, and whatever other
 // folders sit inside it are not walked.
-// A folder marked as a book is one book, whatever its files say: all of its
-// audio, then that of its disc folders, in name order, are the book's parts.
-// Left to the tags, files that each carry a chapter mark or an album name of
-// their own would split it into as many one-file books.
-static void scan_marked_folder(const char *dir) {
+// Every audio file in `dir` and the folders under it, `depth` levels down at
+// most: the folder's own files first, then each subfolder's, in name order.
+static void collect_all(const char *dir, int depth, namelist_t *parts) {
 	namelist_t files = {0};
 	namelist_t dirs = {0};
-	if (!read_folder(dir, &files, &dirs)) {
+	if (scan_cancel || !read_folder(dir, &files, &dirs)) {
 		return;
 	}
-	namelist_t parts = {0};
-	collect(dir, &files, &parts, &parts);
-	for (int i = 0; i < dirs.count && !scan_cancel; i++) {
-		if (!is_disc_folder(dirs.items[i])) {
-			continue;
-		}
+	collect(dir, &files, parts, parts);
+	for (int i = 0; i < dirs.count && depth > 0 && !scan_cancel; i++) {
 		char child[768];
-		if (snprintf(child, sizeof(child), "%s/%s", dir, dirs.items[i]) >= (int)sizeof(child)) {
-			continue;
+		if (snprintf(child, sizeof(child), "%s/%s", dir, dirs.items[i]) < (int)sizeof(child)) {
+			collect_all(child, depth - 1, parts);
 		}
-		namelist_t disc_files = {0};
-		namelist_t disc_dirs = {0};
-		if (read_folder(child, &disc_files, &disc_dirs)) {
-			collect(child, &disc_files, &parts, &parts);
-		}
-		namelist_free(&disc_files);
-		namelist_free(&disc_dirs);
 	}
 	namelist_free(&files);
 	namelist_free(&dirs);
+}
 
+// A folder marked as a book is one book, whatever its files say: all of its
+// audio and that of the folders under it (discs, parts), in name order. Left
+// to the tags, files that each carry a chapter mark or an album name of their
+// own would split it into as many one-file books.
+static void scan_marked_folder(const char *dir) {
+	namelist_t parts = {0};
+	collect_all(dir, 3, &parts);
+	printf("audiobooks: marked folder %s, %d files\n", dir, parts.count);
 	if (parts.count >= 2) {
 		index_folder(dir, dir, &parts, true);
 	} else if (parts.count == 1) {
@@ -2244,6 +2252,7 @@ static void scan_marked(void) {
 		}
 		struct stat st;
 		if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+			printf("audiobooks: marked folder %s is not on the card\n", dir);
 			continue;
 		}
 		scan_marked_folder(dir);

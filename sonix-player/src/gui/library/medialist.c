@@ -2063,12 +2063,17 @@ static void sel_audiobook_mark(panel_t *p) {
 			} else {
 				failed = true;
 			}
-		} else if (state < 0) {
+		} else if (state == 1) {
+			marked++; // listed already: read again below all the same
+		} else {
+			printf("medialist: %s cannot be marked as an audiobook\n", path);
 			failed = true;
 		}
 	}
 	path_list_free(&list);
 	if (marked > 0) {
+		// Read again even when every album was listed already, so a book that
+		// went missing from the index comes back.
 		audiobookdb_scan_start(audiobookdb_books_root());
 	}
 	if (failed && marked == 0) {
