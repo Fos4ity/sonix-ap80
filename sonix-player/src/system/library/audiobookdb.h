@@ -29,6 +29,11 @@
 
 // Opens (creating if needed) the database. Safe to call again; false when the
 // file cannot be opened, in which case everything below is a no-op.
+// The card the marked album folders are read from. Taken from the index's
+// own path when it sits on the card; given here as well, because a read-only
+// card keeps its index in /tmp and the marks are still on the card.
+void audiobookdb_set_card_root(const char *root);
+const char *audiobookdb_card_root(void);
 bool audiobookdb_open(const char *db_path);
 void audiobookdb_close(void);
 

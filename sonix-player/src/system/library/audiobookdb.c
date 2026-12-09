@@ -10,6 +10,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -146,6 +147,9 @@ static void make_books_folder(const char *db_path) {
 	}
 	*slash = '\0';
 	if (!root[0] || strcmp(root, "/tmp") == 0) {
+		// A read-only card: the index is in /tmp, but the card is still the
+		// card, and its marked folders are still on it -- see
+		// audiobookdb_set_card_root().
 		return;
 	}
 	char folder[PATH_MAX + 16];
@@ -162,6 +166,20 @@ static void make_books_folder(const char *db_path) {
 		printf("audiobooks: made %s\n", folder);
 	}
 }
+
+void audiobookdb_set_card_root(const char *root) {
+	if (!root || !root[0]) {
+		return;
+	}
+	pthread_mutex_lock(&marks_lock);
+	snprintf(card_root, sizeof(card_root), "%s", root);
+	if (!books_root[0]) {
+		snprintf(books_root, sizeof(books_root), "%s/%s", root, AUDIOBOOKDB_FOLDER);
+	}
+	pthread_mutex_unlock(&marks_lock);
+}
+
+const char *audiobookdb_card_root(void) { return card_root; }
 
 bool audiobookdb_open(const char *db_path) {
 	if (db) {
@@ -2069,6 +2087,9 @@ static void scan_directory(const char *path, int depth) {
 // ---------------------------------------------------------------------------
 
 #define MARKS_FILE ".local/audiobook_folders.txt"
+// A second copy in another folder of the card: a power cut that leaves the
+// .local folder damaged on a FAT card must not lose which albums are books.
+#define MARKS_BACKUP "sonix/audiobook_folders.txt"
 #define MARKS_MAX 256
 
 const char *audiobookdb_books_root(void) { return books_root; }
@@ -2127,11 +2148,68 @@ static bool mark_line_inside(const char *line) {
 		   !strstr(line, "/../") && !(len >= 3 && strcmp(line + len - 3, "/..") == 0);
 }
 
+// The marks file of the card at `root`, or its backup copy when the file
+// itself cannot be read. NULL when neither is there.
+static FILE *marks_open(const char *root) {
+	if (!root || !root[0]) {
+		return NULL;
+	}
+	char file[PATH_MAX + 32];
+	snprintf(file, sizeof(file), "%s/%s", root, MARKS_FILE);
+	FILE *f = fopen(file, "r");
+	if (!f) {
+		snprintf(file, sizeof(file), "%s/%s", root, MARKS_BACKUP);
+		f = fopen(file, "r");
+		if (f) {
+			printf("audiobooks: marked folders read from the backup copy %s\n", file);
+		}
+	}
+	return f;
+}
+
+// Writes the marks to `file` through a temporary file, flushed to the card
+// before it takes the name: the old list or the new one, never half of one.
+static bool marks_write(const char *file, const namelist_t *marks, const char *skip, const char *add) {
+	char tmp[PATH_MAX + 48];
+	snprintf(tmp, sizeof(tmp), "%s.tmp", file);
+	FILE *f = fopen(tmp, "w");
+	if (!f) {
+		return false;
+	}
+	for (int i = 0; i < marks->count; i++) {
+		if (!skip || strcmp(marks->items[i], skip) != 0) {
+			fprintf(f, "%s\n", marks->items[i]);
+		}
+	}
+	if (add) {
+		fprintf(f, "%s\n", add);
+	}
+	bool ok = fflush(f) == 0;
+	ok = fsync(fileno(f)) == 0 && ok;
+	ok = fclose(f) == 0 && ok;
+	ok = ok && rename(tmp, file) == 0;
+	if (!ok) {
+		unlink(tmp);
+		return false;
+	}
+	// And the folder entry that now names it.
+	char dir[PATH_MAX + 48];
+	snprintf(dir, sizeof(dir), "%s", file);
+	char *slash = strrchr(dir, '/');
+	if (slash) {
+		*slash = '\0';
+		int fd = open(dir, O_RDONLY);
+		if (fd >= 0) {
+			fsync(fd);
+			close(fd);
+		}
+	}
+	return true;
+}
+
 // The marked folders, as paths under the card root. Call with marks_lock.
 static int marks_read(namelist_t *out) {
-	char file[PATH_MAX + 32];
-	snprintf(file, sizeof(file), "%s/%s", card_root, MARKS_FILE);
-	FILE *f = card_root[0] ? fopen(file, "r") : NULL;
+	FILE *f = marks_open(card_root);
 	if (!f) {
 		return 0;
 	}
@@ -2143,6 +2221,17 @@ static int marks_read(namelist_t *out) {
 		}
 	}
 	fclose(f);
+	// Marks saved before there was a backup copy get one now.
+	char backup[PATH_MAX + 32];
+	snprintf(backup, sizeof(backup), "%s/%s", card_root, MARKS_BACKUP);
+	struct stat st;
+	if (out->count > 0 && stat(backup, &st) != 0) {
+		char dir[PATH_MAX + 16];
+		snprintf(dir, sizeof(dir), "%s/sonix", card_root);
+		if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+			marks_write(backup, out, NULL, NULL);
+		}
+	}
 	return out->count;
 }
 
@@ -2151,10 +2240,8 @@ int audiobookdb_marked_folders(const char *root, char ***out) {
 	if (!root || !root[0]) {
 		return 0;
 	}
-	char file[PATH_MAX + 32];
-	snprintf(file, sizeof(file), "%s/%s", root, MARKS_FILE);
 	pthread_mutex_lock(&marks_lock);
-	FILE *f = fopen(file, "r");
+	FILE *f = marks_open(root);
 	int count = 0;
 	char **items = NULL;
 	if (f) {
@@ -2204,31 +2291,24 @@ bool audiobookdb_folder_mark(const char *path, bool marked) {
 	if (mark_key(path, key, sizeof(key))) {
 		namelist_t marks = {0};
 		marks_read(&marks);
+		bool listed = false;
+		for (int i = 0; i < marks.count; i++) {
+			listed = listed || strcmp(marks.items[i], key) == 0;
+		}
+		const char *skip = marked ? NULL : key;
+		const char *add = marked && !listed && marks.count < MARKS_MAX ? key : NULL;
 		char file[PATH_MAX + 32];
-		char tmp[PATH_MAX + 40];
 		snprintf(file, sizeof(file), "%s/%s", card_root, MARKS_FILE);
-		snprintf(tmp, sizeof(tmp), "%s.tmp", file);
-		FILE *f = fopen(tmp, "w");
-		if (f) {
-			bool listed = false;
-			for (int i = 0; i < marks.count; i++) {
-				if (strcmp(marks.items[i], key) == 0) {
-					listed = true;
-					if (!marked) {
-						continue;
-					}
-				}
-				fprintf(f, "%s\n", marks.items[i]);
-			}
-			if (marked && !listed && marks.count < MARKS_MAX) {
-				fprintf(f, "%s\n", key);
-			}
-			ok = fflush(f) == 0;
-			ok = fsync(fileno(f)) == 0 && ok;
-			ok = fclose(f) == 0 && ok;
-			ok = ok && rename(tmp, file) == 0;
-			if (!ok) {
-				unlink(tmp);
+		ok = marks_write(file, &marks, skip, add);
+		// The backup copy only where its folder is there already: the program's
+		// own folder on the card.
+		char backup[PATH_MAX + 32];
+		snprintf(backup, sizeof(backup), "%s/sonix", card_root);
+		struct stat st;
+		if (ok && stat(backup, &st) == 0 && S_ISDIR(st.st_mode)) {
+			snprintf(backup, sizeof(backup), "%s/%s", card_root, MARKS_BACKUP);
+			if (!marks_write(backup, &marks, skip, add)) {
+				printf("audiobooks: the backup copy of the marked folders could not be written\n");
 			}
 		}
 		namelist_free(&marks);

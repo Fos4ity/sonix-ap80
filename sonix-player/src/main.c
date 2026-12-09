@@ -2643,6 +2643,9 @@ int main(int argc, char **argv) {
 
 		char db_path[600];
 		snprintf(db_path, sizeof(db_path), "%s/.local/library.db", db_root);
+		// The marked audiobook folders are on the card even when the indexes
+		// are not: the album lists leave those albums out from the first query.
+		audiobookdb_set_card_root(gui_cfg.sd_root_path);
 		fprintf(stderr, "MARK library_open\n");
 		library_open(db_path);
 		fprintf(stderr, "MARK library_open done\n");

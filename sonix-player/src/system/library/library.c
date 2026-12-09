@@ -4408,6 +4408,12 @@ static void hidden_albums_fill(void) {
 	}
 	char root[sizeof(db_file)];
 	snprintf(root, sizeof(root), "%.*s", (int)(len - (sizeof(TAIL) - 1)), db_file);
+	// A read-only card keeps this index in /tmp; the marks and the tracks are
+	// still the card's.
+	const char *card = audiobookdb_card_root();
+	if (card && card[0]) {
+		snprintf(root, sizeof(root), "%s", card);
+	}
 
 	char **folders = NULL;
 	int count = audiobookdb_marked_folders(root, &folders);
