@@ -307,6 +307,7 @@ typedef enum {
 							   // that have no year last -- which is why it is an
 							   // order of its own and not the one above read
 							   // backwards
+	LIBRARY_ORDER_RATING,	   // most stars first, unrated tracks last; tracks only
 } library_order_t;
 int library_for_each_ordered(library_list_t kind, library_filter_t filter, const char *value, library_order_t order,
 							 library_row_cb cb, void *user);
@@ -434,6 +435,15 @@ long library_track_duration(const char *path);
 
 // Stars/unstars a track. Returns the new state (true = it is now a favourite).
 bool library_fav_toggle(const char *path, const char *name, const char *artist);
+
+// --- Ratings ---
+//
+// 1 to 5 stars per track, kept by path like the favourites so a rescan keeps
+// them. 0 means not rated.
+#define LIBRARY_RATING_MAX 5
+int library_rating(const char *path);
+// 0 takes the rating away.
+void library_rating_set(const char *path, int stars);
 
 // One more play of `path`, counted for the Most played list. Called once a
 // play has gone on long enough to count (playcount.h).
