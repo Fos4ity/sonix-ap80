@@ -2138,6 +2138,33 @@ static void limit_realtime_share(void) {
 }
 #endif
 
+// The card came up read-only: its databases are read from copies in /tmp.
+// One that is too big for memory is left out rather than filling it.
+static bool read_only_card;
+
+static void read_only_copy(const char *from, const char *to) {
+	struct stat st;
+	if (stat(from, &st) != 0 || st.st_size <= 0 || st.st_size > 48L * 1024 * 1024) {
+		return;
+	}
+	FILE *in = fopen(from, "rb");
+	FILE *out = in ? fopen(to, "wb") : NULL;
+	if (in && out) {
+		char buf[64 * 1024];
+		size_t n;
+		while ((n = fread(buf, 1, sizeof(buf), in)) > 0 && fwrite(buf, 1, n, out) == n) {
+		}
+		fprintf(stderr, "main: read-only card, %s copied to %s\n", from, to);
+	}
+	if (in) fclose(in);
+	if (out) fclose(out);
+}
+
+static void read_only_note_cb(lv_timer_t *t) {
+	(void)t;
+	gui_notify_popup("card_read_only_session");
+}
+
 #ifdef HOST_BUILD
 #include "src/gui/flappybird/flappybird.h"
 #include "src/gui/shell/switcher.h"
@@ -2635,6 +2662,17 @@ int main(int argc, char **argv) {
 		if (!storage_sd_writable()) {
 			db_root = "/tmp";
 			mkdir("/tmp/.local", 0755);
+			// Copies of the card's own, not empty ones: the tracks, the play
+			// counts and the statistics stay in view. Nothing done in this
+			// session reaches the card, and the user is told so.
+			static const char *const DBS[] = {"library.db", "audiobooks.db", "radio.db"};
+			for (size_t i = 0; i < sizeof(DBS) / sizeof(DBS[0]); i++) {
+				char from[600], to[600];
+				snprintf(from, sizeof(from), "%s/.local/%s", gui_cfg.sd_root_path, DBS[i]);
+				snprintf(to, sizeof(to), "/tmp/.local/%s", DBS[i]);
+				read_only_copy(from, to);
+			}
+			read_only_card = true;
 			fprintf(stderr, "main: the card is read-only, so the databases live in /tmp for this session\n");
 		}
 
@@ -2797,6 +2835,11 @@ int main(int argc, char **argv) {
 		lv_timer_set_repeat_count(ts, 1);
 	}
 #endif
+	// Said once the home screen is up, so the missing changes later are no surprise.
+	if (read_only_card) {
+		lv_timer_t *rn = lv_timer_create(read_only_note_cb, 4000, NULL);
+		lv_timer_set_repeat_count(rn, 1);
+	}
 
 	// Following what is played, for the play counts and the scrobblers. Its
 	// own timer, so it runs whichever settings pages are built.

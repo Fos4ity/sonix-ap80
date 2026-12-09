@@ -592,6 +592,12 @@ static bool mount_is_writable(const char *mount_point) {
 	char probe[600];
 	snprintf(probe, sizeof(probe), "%s/.sonix-write-test", mount_point);
 	int fd = open(probe, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	if (fd < 0 && errno == EEXIST) {
+		// Left behind by a power cut between the two calls below: not a sign
+		// of a read-only card.
+		unlink(probe);
+		fd = open(probe, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	}
 	if (fd < 0) {
 		return false;
 	}
@@ -691,8 +697,31 @@ static bool sd_writable = true;
 
 // Records the writability of a mount that has just been established, and says
 // so in the log. Returns 0 so it can stand in for the `return 0` it replaces.
+// Whether this player mounts the card itself, and so may remount it.
+static bool sd_mount_managed;
+
 static int mount_settled(const char *mount_point) {
 	sd_writable = mount_is_writable(mount_point);
+	// A card that comes up read-only at power-on is often only late: the
+	// kernel still checking a volume that was not unmounted cleanly, or
+	// mounted read-only for a moment. Asked to be writable again, and given a
+	// few seconds, it nearly always is; everything kept on it (the library,
+	// the play counts and statistics, the settings) depends on that.
+	for (int attempt = 0; !sd_writable && attempt < 10; attempt++) {
+		if (sd_mount_managed && (attempt == 0 || attempt == 5)) {
+			struct statvfs st;
+			if (statvfs(mount_point, &st) == 0 && (st.f_flag & ST_RDONLY)) {
+				if (mount(NULL, mount_point, NULL, MS_REMOUNT, NULL) == 0) {
+					fprintf(stderr, "storage: %s was read-only; remounted read-write\n", mount_point);
+				} else {
+					fprintf(stderr, "storage: %s is read-only and the remount failed: %s\n", mount_point,
+							strerror(errno));
+				}
+			}
+		}
+		usleep(500 * 1000);
+		sd_writable = mount_is_writable(mount_point);
+	}
 	if (!sd_writable) {
 		fprintf(stderr,
 				"storage: %s is READ-ONLY. Browsing works; the log, the databases, the thumbnail cache and the "
@@ -711,7 +740,8 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 	const char *mount_point = pick_sd_root(storage_cfg);
 	snprintf(sd_root, sizeof(sd_root), "%s", mount_point);
 
-	if (!storage_cfg->manage_mount || getenv("SONIX_NO_MOUNT")) {
+	sd_mount_managed = storage_cfg->manage_mount && !getenv("SONIX_NO_MOUNT");
+	if (!sd_mount_managed) {
 		return mount_settled(mount_point); // somebody else owns the mount, see storage_config_t
 	}
 
