@@ -1774,6 +1774,7 @@ static void selection_stop(panel_t *p) {
 		}
 	}
 	sel_buttons_show(p, false);
+	lv_obj_set_style_pad_column(p->corner, CORNER_GAP, 0);
 	settingsrow_title_corner_slots(p->title_label, p->cfg, p->corner_slots);
 	lv_obj_set_hidden(p->title_label, false);
 	pivot_sync(p);
@@ -1798,6 +1799,9 @@ static void selection_start(panel_t *p) {
 		}
 	}
 	sel_buttons_show(p, true);
+	// Five buttons with the usual gaps reach into the back arrow; shoulder to
+	// shoulder they leave it clear.
+	lv_obj_set_style_pad_column(p->corner, 0, 0);
 	settingsrow_title_corner_slots(p->title_label, p->cfg, 4);
 	// Four buttons beside the back arrow leave the title room for a letter
 	// at most; the buttons say what the page is doing.
