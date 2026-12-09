@@ -230,13 +230,31 @@ static void cvs_cover_landed(const char *path) {
 	}
 }
 
+// One line, cut with dots: a name that holds a line break (several artists,
+// tags written that way) or is longer than the screen would otherwise wrap,
+// and the second line lands on the first. Control characters become spaces,
+// as on the player's own scrolling labels.
+static void cvs_set_line(lv_obj_t *label, const char *text) {
+	char buf[512];
+	size_t n = 0;
+	for (; text && text[n] && n < sizeof(buf) - 1; n++) {
+		buf[n] = (unsigned char)text[n] < 0x20 ? ' ' : text[n];
+	}
+	buf[n] = '\0';
+	lv_obj_set_height(label, lv_font_get_line_height(lv_obj_get_style_text_font(label, 0)));
+	lv_label_set_text(label, buf);
+}
+
 // The same sleeve stays on screen, but the words under it may have changed.
 static void cvs_sync_texts(void) {
 	if (!cvs_root || !song_title_label || !song_artist_label) {
 		return;
 	}
-	lv_label_set_text(cvs_title, lv_label_get_text(song_title_label));
-	lv_label_set_text(cvs_artist, lv_label_get_text(song_artist_label));
+	cvs_set_line(cvs_title, lv_label_get_text(song_title_label));
+	cvs_set_line(cvs_artist, lv_label_get_text(song_artist_label));
+	// The heights follow the skin's font; the title sits on the artist line.
+	lv_obj_align(cvs_artist, LV_ALIGN_BOTTOM_LEFT, 22, -CVS_TEXT_BOTTOM);
+	lv_obj_align_to(cvs_title, cvs_artist, LV_ALIGN_OUT_TOP_LEFT, 0, -2);
 }
 
 static void cvs_status(audio_status_t status) {
