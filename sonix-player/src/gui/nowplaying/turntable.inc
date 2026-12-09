@@ -848,9 +848,6 @@ static void ntp_words_set(bool on) {
 		return;
 	}
 	ntp_words = on;
-	if (!on) {
-		cvs_words_closed();
-	}
 	lv_obj_set_hidden(ntp_lyr, !on);
 	lv_obj_set_hidden(ntp_aa, !on);
 	lv_obj_set_hidden(ntp_lyr_strip, !on);

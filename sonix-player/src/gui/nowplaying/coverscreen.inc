@@ -27,6 +27,7 @@ static lv_obj_t *cvs_bg;
 static lv_obj_t *cvs_art;
 static lv_obj_t *cvs_shade;
 static lv_obj_t *cvs_title;
+static lv_obj_t *cvs_chapters; // the chapter line of a book
 static lv_obj_t *cvs_artist;
 static lv_obj_t *cvs_handle;
 static lv_obj_t *cvs_state; // pause mark beside the title while paused
@@ -35,7 +36,12 @@ static bool cvs_have;	  // pictures for the track playing are in place
 static bool cvs_up;		  // the cover is over the player
 static bool cvs_dragged;  // this press became the pull up: no tap follows
 static bool cvs_dismissed; // pushed away since Now Playing last opened
-static bool cvs_in_words;  // stepped aside for the words, comes back when they close
+static bool cvs_words;		   // the words are up over the cover
+static bool cvs_words_pending; // asked for (downloaded, chosen): up when they arrive
+static lv_obj_t *cvs_lyr, *cvs_lyr_col, *cvs_lyr_note, *cvs_lyr_aa, *cvs_lyr_find, *cvs_pill_words;
+#define CVS_LYR_ROWS 12
+static int cvs_lyr_line = -2, cvs_lyr_gen = -1, cvs_lyr_size = -1;
+static int cvs_lyr_idx[CVS_LYR_ROWS], cvs_lyr_top[CVS_LYR_ROWS], cvs_lyr_n;
 static lv_point_t cvs_from;
 static unsigned cvs_generation;
 static int cvs_built_mode; // the look the pictures in place were made for
@@ -58,6 +64,7 @@ static void cvs_place(void);
 static void cvs_pill_hide(void);
 static const void *cvs_glyph(const lv_image_dsc_t *icon);
 static void cvs_pill_build(void);
+static void cvs_words_set(bool on);
 
 // The player brings its own parts forward now and then (a badge, the pause
 // veil); while the cover is up it has to stay above all of them.
@@ -187,6 +194,7 @@ static void cvs_hide_now(void) {
 	lv_obj_set_style_translate_y(cvs_root, 0, 0);
 	lv_obj_set_hidden(cvs_root, true);
 	cvs_up = false;
+	cvs_words_set(false);
 	cvs_pill_hide();
 	if (cvs_top_timer) {
 		lv_timer_pause(cvs_top_timer);
@@ -363,6 +371,9 @@ static void cvs_sync_texts(void) {
 	// The heights follow the skin's font; the title sits on the artist line.
 	lv_obj_align(cvs_artist, LV_ALIGN_BOTTOM_LEFT, 22, -CVS_TEXT_BOTTOM);
 	lv_obj_align_to(cvs_title, cvs_artist, LV_ALIGN_OUT_TOP_LEFT, 0, -2);
+	if (cvs_chapters) {
+		lv_obj_align_to(cvs_chapters, cvs_title, LV_ALIGN_OUT_TOP_LEFT, -6, -2);
+	}
 }
 
 static void cvs_status(audio_status_t status) {
@@ -377,6 +388,9 @@ static void cvs_status(audio_status_t status) {
 // The title, the artist and the pause mark move up to make room for the pill.
 static void cvs_texts_lift(int32_t by) {
 	lv_obj_set_style_translate_y(cvs_title, -by, 0);
+	if (cvs_chapters) {
+		lv_obj_set_style_translate_y(cvs_chapters, -by, 0);
+	}
 	lv_obj_set_style_translate_y(cvs_artist, -by, 0);
 	lv_obj_set_style_translate_y(cvs_state, -by, 0);
 }
@@ -450,15 +464,21 @@ static void cvs_pill_idle_cb(lv_timer_t *t) {
 	cvs_pill_hide();
 }
 
+static void cvs_words_toggle(void);
+
 static void cvs_pill_btn_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) {
 		return;
 	}
 	int which = (int)(intptr_t)lv_event_get_user_data(e);
-	if (which < 0) {
-		player_screen_prev();
+	if (which == 2) {
+		cvs_words_toggle();
+	} else if (which < 0) {
+		// A book with chapters steps by chapter, as the side keys do; the
+		// rest of the time, by track.
+		audiobook_mode && audiobook_has_chapters ? player_key_prev_chapter() : player_screen_prev();
 	} else if (which > 0) {
-		player_screen_next();
+		audiobook_mode && audiobook_has_chapters ? player_key_next_chapter() : player_screen_next();
 	} else {
 		play_btn_event_cb(e);
 	}
@@ -604,12 +624,15 @@ static void cvs_pill_build(void) {
 	lv_obj_set_flex_align(cvs_pill, look == CVS_PILL_METRO ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_SPACE_EVENLY,
 						  LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	if (look == CVS_PILL_METRO) {
-		lv_obj_set_style_pad_column(cvs_pill, 28, 0);
+		lv_obj_set_style_pad_column(cvs_pill, 14, 0);
 	}
 	lv_obj_set_scrollable(cvs_pill, false);
 	cvs_pill_button(&icon_skip_back, -1, look);
 	cvs_pill_play = cvs_pill_button(&icon_play, 0, look);
 	cvs_pill_button(&icon_skip_forward, 1, look);
+	// The words, over the cover itself: in and out.
+	cvs_pill_words = cvs_pill_button(&icon_files_text, 2, look);
+	lv_obj_set_style_image_opa(cvs_pill_words, cvs_words ? LV_OPA_COVER : LV_OPA_70, 0);
 	lv_obj_set_style_opa(cvs_pill, cvs_pill_up ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 	lv_obj_set_hidden(cvs_pill, !cvs_pill_up);
 }
@@ -642,41 +665,6 @@ static void cvs_show(void) {
 	cvs_hint();
 }
 
-// A swipe to the left on the cover: the words, as on every other Now Playing
-// page. The cover steps aside for the page that shows them -- the player's
-// own, or the skin's -- and comes back when they are put away.
-static void cvs_words_open(void) {
-	if (!(lyrics_loaded && lyrics_cur.count > 0)) {
-		if (lyrics_available()) {
-			lyrics_offer_download(); // none yet: the same offer as everywhere
-		} else {
-			toast_plain(tr("lyrics_none"));
-		}
-		return;
-	}
-	cvs_in_words = true;
-	cvs_dismissed = true;
-	cvs_hide_now();
-	if (tnp_on()) {
-		tnp_words_set(true, true);
-	} else if (ntp_page_on()) {
-		ntp_words_set(true);
-	} else {
-		lyrics_commit(true);
-	}
-}
-
-static void cvs_words_closed(void) {
-	if (!cvs_in_words) {
-		return;
-	}
-	cvs_in_words = false;
-	cvs_dismissed = false;
-	if (sheet_open && cvs_mode() != PLAYER_COVER_SCREEN_OFF) {
-		cvs_show();
-	}
-}
-
 static void cvs_press_cb(lv_event_t *e) {
 	lv_indev_t *indev = lv_indev_active();
 	if (!indev) {
@@ -701,18 +689,12 @@ static void cvs_press_cb(lv_event_t *e) {
 		}
 		return;
 	}
-	if (player_sheet_drag_active() || !cvs_up) {
-		return;
+	if (player_sheet_drag_active() || !cvs_up || lv_indev_get_scroll_obj(indev)) {
+		return; // a drag that is moving the words is theirs
 	}
 	int dx = at.x - cvs_from.x, dy = cvs_from.y - at.y; // dy: upwards
 	if (LV_ABS(dx) > 12 || LV_ABS(dy) > 12) {
 		cvs_dragged = true; // moved: not a tap, whatever it turns into
-	}
-	// Left: the words.
-	if (-dx >= CVS_PULL_PX && -dx >= 2 * LV_ABS(dy)) {
-		lv_indev_wait_release(indev);
-		cvs_words_open();
-		return;
 	}
 	// Down, with the pill out: the pill goes away.
 	if (cvs_pill_up && -dy >= CVS_PULL_PX && -dy >= 2 * LV_ABS(dx)) {
@@ -737,7 +719,7 @@ static void cvs_press_cb(lv_event_t *e) {
 // The player sheet opened from closed.
 static void cvs_on_open(void) {
 	cvs_dismissed = false;
-	cvs_in_words = false;
+	cvs_words_set(false);
 	if (cvs_mode() == PLAYER_COVER_SCREEN_OFF || !cvs_root) {
 		cvs_hide_now();
 		return;
@@ -774,6 +756,292 @@ void player_cover_screen_set(player_cover_screen_t mode) {
 	if (mode != PLAYER_COVER_SCREEN_OFF && cover_shown_path[0] && current_cover.pixels) {
 		cvs_cover_landed(cover_shown_path);
 	}
+}
+
+// ---------------------------------------------------------------------------
+// The words over the cover
+//
+// The same functions as every other words page (see lyrics in player.c):
+// timed words follow the music, every line sized by the Aa setting, Aa and
+// find at the top, the download offer for a track without words, a tap on a
+// timed line plays from there; a tap on the line being sung, or the pill's
+// button, puts them away. All of it on the cover: the layout is never left.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *cvs_lyrics_anchor(void) { return cvs_words ? cvs_lyr_aa : NULL; }
+static bool cvs_words_showing(void) { return cvs_words; }
+
+static lv_obj_t *cvs_lyr_row(const char *text, const lv_font_t *font, int y, int max_rows, lv_opa_t opa, int *h_out) {
+	int w = lv_obj_get_width(cvs_lyr_col);
+	lv_point_t size;
+	lv_text_get_size(&size, text, font, 0, 0, w, LV_TEXT_FLAG_NONE);
+	int line = lv_font_get_line_height(font);
+	int h = LV_CLAMP(line, size.y, line * max_rows);
+	lv_obj_t *l = lv_label_create(cvs_lyr_col);
+	lv_obj_set_pos(l, 0, y);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+	lv_obj_set_size(l, w, h);
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_color(l, lv_color_white(), 0);
+	lv_obj_set_style_text_opa(l, opa, 0);
+	lv_obj_set_clickable(l, false);
+	lv_label_set_text(l, text);
+	*h_out = h;
+	return l;
+}
+
+// The column for `line` being sung: the line before small, it large, the
+// ones after small for as far as there is room. Untimed words: all of them,
+// to be scrolled through.
+static void cvs_lyr_draw(int line) {
+	lv_obj_clean(cvs_lyr_col);
+	lv_obj_scroll_to_y(cvs_lyr, 0, LV_ANIM_OFF);
+	cvs_lyr_n = 0;
+	cvs_lyr_line = line;
+	cvs_lyr_gen = lyrics_generation;
+	lyrics_font(); // reads the stored size
+	int size = LV_CLAMP(0, lyrics_text_size, LYRICS_SIZES - 1);
+	cvs_lyr_size = size;
+
+	bool words = lyrics_loaded && lyrics_cur.count > 0;
+	lv_obj_set_hidden(cvs_lyr_note, words);
+	if (!words) {
+		lv_label_set_text(cvs_lyr_note, lyrics_loaded ? tr("lyrics_none") : "");
+		return;
+	}
+	static const lv_font_t *const SMALL[LYRICS_SIZES] = {&font_ui_16, &font_ui_18, &font_ui_22, &font_ui_26};
+	static const lv_font_t *const WHOLE[LYRICS_SIZES] = {&font_ui_18, &font_ui_20, &font_ui_24, &font_ui_28};
+	static const lv_font_t *const BIG[LYRICS_SIZES] = {&font_ui_24, &font_ui_28, &font_ui_32, &font_ui_32};
+	int room = lv_obj_get_height(cvs_lyr);
+	int h = 0, y = 0;
+
+	if (!lyrics_cur.synced) {
+		for (int i = 0; i < lyrics_cur.count; i++) {
+			const char *t = lyrics_cur.lines[i].text;
+			cvs_lyr_row(t[0] ? t : " ", WHOLE[size], y, 12, LV_OPA_90, &h);
+			y += h + 2;
+		}
+		lv_obj_set_height(cvs_lyr_col, y + 40);
+		lv_obj_set_scrollable(cvs_lyr, true);
+		return;
+	}
+	lv_obj_set_scrollable(cvs_lyr, false);
+	lv_obj_set_height(cvs_lyr_col, room);
+
+	int before = line - 1;
+	while (before >= 0 && !lyrics_cur.lines[before].text[0]) {
+		before--;
+	}
+	const lv_font_t *small = SMALL[size];
+	if (before >= 0) {
+		cvs_lyr_row(lyrics_cur.lines[before].text, small, 0, 2, LV_OPA_50, &h);
+		cvs_lyr_idx[cvs_lyr_n] = before;
+		cvs_lyr_top[cvs_lyr_n++] = 0;
+	}
+	y = lv_font_get_line_height(small) * 2 + 8;
+	const char *now = line >= 0 ? lyrics_cur.lines[line].text : "";
+	cvs_lyr_row(now[0] ? now : "\xe2\x99\xaa", BIG[size], y, 3, LV_OPA_COVER, &h);
+	if (line >= 0) {
+		cvs_lyr_idx[cvs_lyr_n] = line;
+		cvs_lyr_top[cvs_lyr_n++] = y;
+	}
+	y += h + 10;
+	for (int i = line + 1; i < lyrics_cur.count && cvs_lyr_n < CVS_LYR_ROWS && y < room; i++) {
+		if (!lyrics_cur.lines[i].text[0]) {
+			continue;
+		}
+		cvs_lyr_row(lyrics_cur.lines[i].text, small, y, 2, LV_OPA_70, &h);
+		cvs_lyr_idx[cvs_lyr_n] = i;
+		cvs_lyr_top[cvs_lyr_n++] = y;
+		y += h + 6;
+	}
+}
+
+static int cvs_lyr_line_now(void) {
+	if (!lyrics_loaded || !lyrics_cur.synced) {
+		return -1;
+	}
+	device_state_t state;
+	device_state_get(&state);
+	int32_t ms = (int32_t)(state.progress_current_secs * 1000.0);
+	return lyrics_line_at(&lyrics_cur, ms + lyrics_offset_ms);
+}
+
+// The words were read, changed size or were replaced.
+static void cvs_lyrics_changed(void) {
+	if (!cvs_lyr) {
+		return;
+	}
+	if (cvs_words_pending && lyrics_loaded && lyrics_cur.count > 0 && cvs_up) {
+		cvs_words_pending = false;
+		cvs_words_set(true);
+		return;
+	}
+	if (cvs_words) {
+		cvs_lyr_draw(cvs_lyr_line_now());
+	}
+}
+
+static void cvs_lyrics_follow(double seconds) {
+	if (!cvs_words || !lyrics_loaded || !lyrics_cur.synced || lyrics_cur.count == 0) {
+		return;
+	}
+	int32_t ms = (int32_t)(seconds * 1000.0);
+	int line = lyrics_line_at(&lyrics_cur, ms + lyrics_offset_ms);
+	if (line != cvs_lyr_line || cvs_lyr_gen != lyrics_generation) {
+		cvs_lyr_draw(line);
+	}
+}
+
+static void cvs_words_set(bool on) {
+	if (!cvs_lyr || on == cvs_words) {
+		return;
+	}
+	cvs_words = on;
+	lv_obj_set_hidden(cvs_lyr, !on);
+	if (cvs_pill_words) {
+		lv_obj_set_style_image_opa(cvs_pill_words, on ? LV_OPA_COVER : LV_OPA_70, 0);
+	}
+	if (on) {
+		cvs_lyr_draw(cvs_lyr_line_now());
+	} else {
+		lv_obj_clean(cvs_lyr_col);
+		cvs_lyr_n = 0;
+	}
+	lyrics_screen_hold_update();
+}
+
+// Words for this track were downloaded or chosen: up when they arrive.
+static void cvs_words_wanted(void) {
+	cvs_words_pending = true;
+	cvs_lyrics_changed();
+}
+
+static void cvs_words_toggle(void) {
+	if (cvs_words) {
+		cvs_words_set(false);
+		return;
+	}
+	if (lyrics_loaded && lyrics_cur.count > 0) {
+		cvs_words_set(true);
+	} else if (!lyrics_loaded) {
+		// Still being read: up, and filled in when they arrive.
+		device_state_t state;
+		device_state_get(&state);
+		lyrics_request(&state);
+		cvs_words_pending = true;
+	} else if (lyrics_available()) {
+		lyrics_offer_download();
+	} else {
+		toast_plain(tr("lyrics_none"));
+	}
+}
+
+// A tap on a timed line other than the one being sung plays from there; any
+// other tap puts the words away.
+static void cvs_lyr_tap_cb(lv_event_t *e) {
+	(void)e;
+	lv_indev_t *indev = lv_indev_active();
+	if (player_sheet_drag_active() || !indev || lv_indev_get_scroll_obj(indev) || cvs_dragged) {
+		return;
+	}
+	if (lyrics_loaded && lyrics_cur.synced) {
+		lv_point_t p;
+		lv_indev_get_point(indev, &p);
+		lv_area_t col;
+		lv_obj_get_coords(cvs_lyr_col, &col);
+		int y = p.y - col.y1;
+		for (int i = cvs_lyr_n - 1; i >= 0; i--) {
+			if (y >= cvs_lyr_top[i]) {
+				if (cvs_lyr_idx[i] != cvs_lyr_line && lyrics_seek_to_line(cvs_lyr_idx[i])) {
+					cvs_lyr_draw(cvs_lyr_idx[i]);
+					return;
+				}
+				break;
+			}
+		}
+	}
+	if (!lyrics_cur.synced) {
+		return; // untimed words: taps are for reading; the pill's button puts them away
+	}
+	cvs_words_set(false);
+}
+
+static void cvs_lyr_aa_cb(lv_event_t *e) {
+	(void)e;
+	if (!player_sheet_drag_active()) {
+		lyrics_opts_menu();
+	}
+}
+
+static void cvs_lyr_find_cb(lv_event_t *e) {
+	(void)e;
+	if (!player_sheet_drag_active()) {
+		lyrics_search_start();
+	}
+}
+
+static lv_obj_t *cvs_lyr_tool(const lv_image_dsc_t *icon, int x, lv_event_cb_t cb) {
+	lv_obj_t *b = lv_obj_create(cvs_lyr);
+	lv_obj_remove_style_all(b);
+	lv_obj_set_floating(b, true); // stays put while untimed words scroll
+	lv_obj_set_size(b, 44, 44);
+	lv_obj_set_pos(b, x, 18);
+	lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(b, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(b, LV_OPA_40, 0);
+	lv_obj_set_style_bg_opa(b, LV_OPA_70, LV_STATE_PRESSED);
+	lv_obj_set_style_border_color(b, lv_color_white(), 0);
+	lv_obj_set_style_border_opa(b, LV_OPA_50, 0);
+	lv_obj_set_style_border_width(b, 1, 0);
+	lv_obj_set_ext_click_area(b, 6);
+	lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *img = lv_image_create(b);
+	lv_image_set_src(img, icon);
+	lv_obj_set_style_image_recolor(img, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+	lv_obj_center(img);
+	return b;
+}
+
+// The layer: a veil over the whole cover, so white words read on any
+// picture, under the names and the pill.
+static void cvs_lyr_build(int w, int h) {
+	cvs_lyr = lv_obj_create(cvs_root);
+	lv_obj_remove_style_all(cvs_lyr);
+	lv_obj_set_pos(cvs_lyr, 0, 0);
+	lv_obj_set_size(cvs_lyr, w, h - 150);
+	lv_obj_set_style_pad_top(cvs_lyr, 84, 0);
+	lv_obj_set_style_pad_hor(cvs_lyr, 22, 0);
+	lv_obj_set_style_bg_color(cvs_lyr, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(cvs_lyr, LV_OPA_60, 0);
+	lv_obj_set_scrollbar_mode(cvs_lyr, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_set_scroll_dir(cvs_lyr, LV_DIR_VER);
+	lv_obj_set_scrollable(cvs_lyr, false);
+	lv_obj_set_clickable(cvs_lyr, true);
+	lv_obj_add_event_cb(cvs_lyr, cvs_press_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(cvs_lyr, cvs_press_cb, LV_EVENT_PRESSING, NULL);
+	lv_obj_add_event_cb(cvs_lyr, cvs_lyr_tap_cb, LV_EVENT_CLICKED, NULL);
+	player_sheet_attach_drag(cvs_lyr, false);
+	cvs_lyr_col = lv_obj_create(cvs_lyr);
+	lv_obj_remove_style_all(cvs_lyr_col);
+	lv_obj_set_pos(cvs_lyr_col, 0, 0);
+	lv_obj_set_size(cvs_lyr_col, w - 44, h - 150 - 84);
+	lv_obj_set_scrollable(cvs_lyr_col, false);
+	lv_obj_set_clickable(cvs_lyr_col, false);
+	cvs_lyr_note = lv_label_create(cvs_lyr);
+	lv_obj_set_style_text_font(cvs_lyr_note, &font_ui_24, 0);
+	lv_obj_set_style_text_color(cvs_lyr_note, lv_color_white(), 0);
+	lv_obj_set_style_text_opa(cvs_lyr_note, LV_OPA_70, 0);
+	lv_obj_set_clickable(cvs_lyr_note, false);
+	lv_obj_set_pos(cvs_lyr_note, 0, 24);
+	lv_label_set_text(cvs_lyr_note, "");
+	// Above the words, at the top right: their size and timing, other words.
+	cvs_lyr_aa = cvs_lyr_tool(&icon_ebook_font, w - 22 - 44 - 44 - 12 - 22, cvs_lyr_aa_cb);
+	cvs_lyr_find = cvs_lyr_tool(&icon_lyrics_search, w - 22 - 44 - 22, cvs_lyr_find_cb);
+	lv_obj_set_y(cvs_lyr_aa, 18 - 84);
+	lv_obj_set_y(cvs_lyr_find, 18 - 84);
+	lv_obj_set_hidden(cvs_lyr, true);
 }
 
 static void cvs_init(void) {
@@ -821,6 +1089,8 @@ static void cvs_init(void) {
 	lv_obj_set_style_bg_grad_stop(cvs_shade, 130, 0);
 	lv_obj_set_clickable(cvs_shade, false);
 
+	cvs_lyr_build(w, h);
+
 	int pad = 22;
 	cvs_artist = lv_label_create(cvs_root);
 	lv_obj_set_width(cvs_artist, w - 2 * pad);
@@ -838,6 +1108,22 @@ static void cvs_init(void) {
 	lv_obj_set_style_text_color(cvs_title, lv_color_white(), 0);
 	lv_obj_align_to(cvs_title, cvs_artist, LV_ALIGN_OUT_TOP_LEFT, 0, -2);
 	lv_label_set_text(cvs_title, "");
+
+	// A book with chapters: which one, with a step either side (the pill's
+	// arrows step by chapter too); a tap on it opens the list. Above the title.
+	cvs_chapters = player_chapter_bar_add(cvs_root, &font_ui_18, w - 2 * pad);
+	if (cvs_chapters) {
+		player_chapter_bar_color(cvs_chapters, lv_color_white());
+		lv_obj_set_align(cvs_chapters, LV_ALIGN_TOP_LEFT);
+		lv_obj_set_flex_align(cvs_chapters, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_t *line = lv_obj_get_child(cvs_chapters, 1);
+		lv_obj_set_flex_grow(line, 0);
+		lv_obj_set_width(line, LV_SIZE_CONTENT);
+		lv_obj_set_style_max_width(line, w - 2 * pad - 80, 0);
+		lv_obj_set_style_pad_hor(line, 6, 0);
+		lv_obj_set_style_text_opa(line, LV_OPA_90, 0);
+		lv_obj_align_to(cvs_chapters, cvs_title, LV_ALIGN_OUT_TOP_LEFT, -6, -2);
+	}
 
 	cvs_state = lv_image_create(cvs_root);
 	lv_image_set_src(cvs_state, &icon_pause_status);

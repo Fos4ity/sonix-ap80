@@ -793,9 +793,6 @@ static void tnp_words_set(bool on, bool animate) {
 		return;
 	}
 	tnp_words = on;
-	if (!on) {
-		cvs_words_closed();
-	}
 	lyrics_screen_hold_update();
 	tnp_parts_still();
 	lv_anim_delete(tnp_lyr, tnp_lyr_opa_cb);

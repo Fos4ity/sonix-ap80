@@ -106,7 +106,7 @@ static lv_obj_t *queue_position_label;
 // of the chapter playing, a tap away from the chapter list.
 // One per player look that shows it: the usual page, the Glass card and the
 // pages a whole skin brings (the Not a Thing record or cassette, the text look).
-#define CHAPTER_BARS 4
+#define CHAPTER_BARS 5
 static lv_obj_t *chapter_line[CHAPTER_BARS];
 static lv_obj_t *chapter_bar[CHAPTER_BARS]; // the line with a previous and a next chapter button either side
 static int chapter_bar_count;
@@ -168,7 +168,12 @@ static lv_obj_t *ntp_lyrics_anchor(void);
 static void ntp_lyrics_changed(void);
 static void ntp_words_wanted(void);
 static bool ntp_page_on(void);
-static void cvs_words_closed(void);
+static void cvs_lyrics_changed(void);
+static void cvs_lyrics_follow(double seconds);
+static lv_obj_t *cvs_lyrics_anchor(void);
+static bool cvs_words_showing(void);
+static void cvs_words_wanted(void);
+static bool cvs_up;
 // The cover screen over Now Playing (coverscreen.inc, included beside them).
 static void cvs_init(void);
 static void cvs_cover_landed(const char *path);
@@ -2009,6 +2014,7 @@ static void lyrics_scroll_exec(void *obj, int32_t y) { lv_obj_scroll_to_y(obj, y
 // The column's lines, one label each, from lyrics_cur.
 static void lyrics_fill(void) {
 	ntp_lyrics_changed(); // the turntable's words, from the same lyrics
+	cvs_lyrics_changed(); // and the cover layout's
 	if (!lyrics_view) {
 		return;
 	}
@@ -2098,7 +2104,8 @@ static bool lyrics_on_screen(void) { return lyrics_pane && !lv_obj_is_hidden(lyr
 // wherever either half changes; the hold itself ignores a call that changes
 // nothing.
 static void lyrics_screen_hold_update(void) {
-	power_hold_screen_for_view(sheet_open && (lyrics_on_screen() || tnp_words_showing() || ntp_words_showing()));
+	power_hold_screen_for_view(sheet_open && (lyrics_on_screen() || tnp_words_showing() || ntp_words_showing() ||
+											  cvs_words_showing()));
 }
 
 // The words of the file playing are known before any swipe: on a track with
@@ -2208,6 +2215,7 @@ static void lyrics_follow(double seconds) {
 		return;
 	}
 	tnp_lyrics_follow(seconds);
+	cvs_lyrics_follow(seconds);
 	if (!lyrics_on_screen() || !lyrics_view || !lyrics_cur.synced || lyrics_cur.count == 0) {
 		return;
 	}
@@ -2591,7 +2599,6 @@ static void lyrics_commit(bool on) {
 		lyrics_follow(state.progress_current_secs);
 	} else {
 		lyrics_slide_to(0);
-		cvs_words_closed();
 	}
 }
 
@@ -2641,7 +2648,9 @@ void player_lyrics_reload(const char *path) {
 	bool up = lyrics_now;
 	lyrics_path[0] = '\0';
 	lyrics_request(&state);
-	if (tnp_on()) {
+	if (cvs_up) {
+		cvs_words_wanted(); // the cover layout shows them over the cover
+	} else if (tnp_on()) {
 		tnp_words_wanted(); // the text look shows them on its own page
 	} else if (ntp_page_on()) {
 		ntp_words_wanted(); // and the turntable on its own
@@ -3045,7 +3054,10 @@ static void lyrics_opts_pick(void *user) {
 }
 
 static void lyrics_opts_menu(void) {
-	lv_obj_t *anchor = ntp_lyrics_anchor(); // the turntable's Aa while its words are up
+	lv_obj_t *anchor = cvs_lyrics_anchor(); // the cover layout's Aa while its words are up
+	if (!anchor) {
+		anchor = ntp_lyrics_anchor(); // the turntable's
+	}
 	if (!anchor) {
 		anchor = tnp_lyrics_anchor(); // or the text look's
 	}
