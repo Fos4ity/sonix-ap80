@@ -287,6 +287,9 @@ ICONS = [
     ("arrow-down-up.svg", "arrow_down_up", 34),
     ("star.svg", "star", 32),
     ("star-filled.svg", "star_filled", 32),
+    # Favourites in the player: a heart, so stars mean only the rating.
+    ("heart-outline.svg", "fav", 32),
+    ("heart.svg", "fav_filled", 32),
     ("star.svg", "star_corner", 34),
     # Over the lyrics, beside the star or the ellipsis: look the words up again
     # on LRCLIB, to replace them. The star's size, since the two sit together.

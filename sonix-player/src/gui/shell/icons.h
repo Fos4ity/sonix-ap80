@@ -228,6 +228,8 @@ extern lv_image_dsc_t icon_ebook_cover_small;
 extern lv_image_dsc_t icon_bookmark;
 extern lv_image_dsc_t icon_bookmark_check;
 extern lv_image_dsc_t icon_heart;
+extern lv_image_dsc_t icon_fav;
+extern lv_image_dsc_t icon_fav_filled;
 extern lv_image_dsc_t icon_quality_lossy;
 extern lv_image_dsc_t icon_quality_cd;
 extern lv_image_dsc_t icon_quality_hifi;

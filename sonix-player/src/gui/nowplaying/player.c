@@ -4523,6 +4523,13 @@ static void update_repeat_button(void);
 static void player_refresh_theme(void) {
 	if (!cover_panel)
 		return;
+	// The buttons go dotted or plain again as the skin worn changes.
+	lv_obj_t *const glyph_icons[] = {play_btn_icon, prev_icon, next_icon, fav_btn_icon, repeat_btn_icon, more_btn_icon};
+	for (size_t i = 0; i < sizeof(glyph_icons) / sizeof(glyph_icons[0]); i++) {
+		if (glyph_icons[i] && lv_image_get_src(glyph_icons[i])) {
+			lv_image_set_src(glyph_icons[i], pl_glyph(lv_image_get_src(glyph_icons[i])));
+		}
+	}
 
 	static bool prev_dark = true;
 	static bool prev_light_sleeve = false;
@@ -4855,10 +4862,10 @@ static void update_fav_button(void) {
 	// player and is what says "favourite" rather than "here is the album's
 	// colour again".
 	if (starred) {
-		lv_image_set_src(fav_btn_icon, pl_glyph(&icon_star_filled));
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(246, 211, 45), 0); // Adwaita yellow
+		lv_image_set_src(fav_btn_icon, pl_glyph(&icon_fav_filled));
+		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(237, 51, 59), 0); // Adwaita red
 	} else {
-		lv_image_set_src(fav_btn_icon, pl_glyph(&icon_star));
+		lv_image_set_src(fav_btn_icon, pl_glyph(&icon_fav));
 		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : lv_color_make(150, 150, 150), 0);
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
@@ -5861,7 +5868,7 @@ void player_book_add_bookmark(void) { book_add_bookmark_action(NULL); }
 
 bool player_current_is_favourite(void) {
 	update_fav_button();
-	return fav_btn_icon && dotglyph_original(lv_image_get_src(fav_btn_icon)) == &icon_star_filled;
+	return fav_btn_icon && dotglyph_original(lv_image_get_src(fav_btn_icon)) == &icon_fav_filled;
 }
 
 void player_toggle_favourite(void) { fav_btn_event_cb(NULL); }
