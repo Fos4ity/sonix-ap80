@@ -7,6 +7,7 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
+#include "src/system/core/lang.h"
 
 lv_obj_t *playerstylepage_screen;
 
@@ -27,18 +28,16 @@ static const struct {
 	{"musicsettings_layout_studio", PLAYER_LAYOUT_STUDIO},
 	{"Square", PLAYER_LAYOUT_COMPACT},
 	{"Carousel", PLAYER_LAYOUT_CAROUSEL},
-	{"musicsettings_layout_pod", PLAYER_LAYOUT_POD},
-	// The whole-skin players, offered only while their skin is worn.
+	// The players the skins brought, grouped under the skin they came with.
 	{"musicsettings_layout_turntable", LAYOUT_TURNTABLE},
 	{"musicsettings_layout_cassette", LAYOUT_CASSETTE},
 	{"musicsettings_layout_mosaic", LAYOUT_MOSAIC},
+	{"musicsettings_layout_pod", PLAYER_LAYOUT_POD},
 	// The cover over the whole screen, the player under it a swipe away.
 	{"musicsettings_layout_cover", LAYOUT_COVER},
 };
 #define LAYOUT_COUNT ((int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0])))
 static lv_obj_t *layout_pill[LAYOUT_COUNT];
-// Lines between the groups: plain layouts | whole-skin players | cover.
-static lv_obj_t *skin_divider;
 static lv_obj_t *backdrop_pill[3];
 static lv_obj_t *radius_pill[4];
 static lv_obj_t *border_pill[3];
@@ -66,15 +65,8 @@ static int layout_now(void) {
 
 // The skin's own players only while that skin is worn.
 static bool layout_offered(int layout) {
-	switch (layout) {
-	case LAYOUT_TURNTABLE:
-	case LAYOUT_CASSETTE:
-		return theme_nothing_dressed() && !theme_text_menu();
-	case LAYOUT_MOSAIC:
-		return theme_flat_tiles();
-	default:
-		return true;
-	}
+	(void)layout;
+	return true; // every player goes with every theme
 }
 
 static void refresh_pills(void) {
@@ -85,10 +77,6 @@ static void refresh_pills(void) {
 		}
 		lv_obj_set_hidden(layout_pill[i], !layout_offered(LAYOUTS[i].layout));
 		settingsrow_pill_active(layout_pill[i], now == LAYOUTS[i].layout);
-	}
-	if (skin_divider) {
-		bool any = layout_offered(LAYOUT_TURNTABLE) || layout_offered(LAYOUT_MOSAIC);
-		lv_obj_set_hidden(skin_divider, !any);
 	}
 
 	player_backdrop_mode_t bm = player_backdrop_mode_get();
@@ -221,16 +209,30 @@ static void reset_cb(lv_event_t *e) {
 	confirm_show("playerstyle_reset_confirm", "playerstyle_reset_note", "reset", reset_action, NULL);
 }
 
-// A thin full-width line on its own row of the wrapping pill box.
-static lv_obj_t *layout_divider(lv_obj_t *pills) {
+// A group heading on its own row of the wrapping pill box: a thin line above
+// (except for the first group) and a small caption naming the group.
+static lv_obj_t *layout_group(lv_obj_t *pills, const char *key, bool line_above) {
 	const theme_palette_t *p = theme();
-	lv_obj_t *line = lv_obj_create(pills);
-	lv_obj_remove_style_all(line);
-	lv_obj_set_size(line, LV_PCT(100), 1);
-	lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
-	lv_obj_set_style_bg_color(line, lv_color_mix(p->text_primary, p->surface, p->dark ? 70 : 90), 0);
-	lv_obj_add_flag(line, LV_OBJ_FLAG_FLEX_IN_NEW_TRACK);
-	return line;
+	lv_obj_t *box = lv_obj_create(pills);
+	lv_obj_remove_style_all(box);
+	lv_obj_set_size(box, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(box, 10, 0);
+	lv_obj_set_flag(box, LV_OBJ_FLAG_FLEX_IN_NEW_TRACK, true);
+	lv_obj_set_flag(box, LV_OBJ_FLAG_SCROLLABLE, false);
+	if (line_above) {
+		lv_obj_t *line = lv_obj_create(box);
+		lv_obj_remove_style_all(line);
+		lv_obj_set_size(line, LV_PCT(100), 1);
+		lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(line, lv_color_mix(p->text_primary, p->surface, p->dark ? 70 : 90), 0);
+	}
+	lv_obj_t *cap = lv_label_create(box);
+	lv_label_set_text(cap, tr(key));
+	lv_obj_set_width(cap, LV_PCT(100));
+	lv_obj_set_style_text_font(cap, &font_ui_18, 0);
+	lv_obj_set_style_text_color(cap, p->text_secondary, 0);
+	return box;
 }
 
 void playerstylepage_init(gui_config_t *cfg) {
@@ -239,10 +241,16 @@ void playerstylepage_init(gui_config_t *cfg) {
 	lv_obj_t *layout_pills;
 	settingsrow_pills(container, "musicsettings_player_layout", &layout_pills);
 	for (int i = 0; i < LAYOUT_COUNT; i++) {
-		if (LAYOUTS[i].layout == LAYOUT_TURNTABLE) {
-			skin_divider = layout_divider(layout_pills);
+		if (i == 0) {
+			layout_group(layout_pills, "playerstyle_group_any", false);
+		} else if (LAYOUTS[i].layout == LAYOUT_TURNTABLE) {
+			layout_group(layout_pills, "playerstyle_group_nothing", true);
+		} else if (LAYOUTS[i].layout == LAYOUT_MOSAIC) {
+			layout_group(layout_pills, "playerstyle_group_mosaic", true);
+		} else if (LAYOUTS[i].layout == PLAYER_LAYOUT_POD) {
+			layout_group(layout_pills, "playerstyle_group_glass", true);
 		} else if (LAYOUTS[i].layout == LAYOUT_COVER) {
-			layout_divider(layout_pills);
+			layout_group(layout_pills, "playerstyle_group_cover", true);
 		}
 		layout_pill[i] = settingsrow_pill(layout_pills, LAYOUTS[i].label, LAYOUTS[i].layout, layout_cb);
 	}

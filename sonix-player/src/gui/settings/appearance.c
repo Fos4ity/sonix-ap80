@@ -59,6 +59,7 @@ static void sync_tint_toggle(void) {
 
 static void refresh_nothing_toggle(void); // the Nothing preset's switch, below
 static void refresh_text_toggle(void);
+static void glass_skin_extras(const char *skin);
 
 // Settings -> Appearance -> Theme: one row for the whole palette. A tap opens
 // the list of Sonix's own dark and light, the colour themes and the skins on
@@ -289,6 +290,7 @@ static void apply_whole_skin(void) {
 		snprintf(skin, sizeof(skin), "%s", theme_skin_name(idx));
 		bool nothing = strcmp(skin, NOTHING_SKIN) == 0 || strcmp(skin, NOTHING_SKIN_LIGHT) == 0;
 		skin_asset(skin, have_iconpack, pack, sizeof(pack));
+		glass_skin_extras(skin);
 		if (nothing && have_font(NOTHING_FONT)) {
 			snprintf(font, sizeof(font), "%s", NOTHING_FONT);
 		} else {
@@ -323,70 +325,57 @@ static void refresh_nothing_toggle(void) {
 	refresh_text_toggle();
 }
 
-// What a whole skin can do beyond colours, font and icons: one switch each,
-// right under "Whole skin", and only there while the skin now on has it. A skin
-// with a feature of its own adds a line to SKIN_EXTRAS; nothing else changes.
-typedef struct {
-	const char *name_cz, *name_en;
-	const char *note_cz, *note_en;
-	bool (*offered)(void);	// the skin now on has it (and Whole skin is on)
-	bool (*get)(void);		// the stored choice
-	void (*set)(bool on);
-} skin_extra_t;
+// The menu and the control centre each come in the plain look and in the looks
+// the skins brought along. Any of them goes with any theme; one picker each.
+enum { MENU_TILES, MENU_TEXT, MENU_GLASS };
+enum { PANEL_CLASSIC, PANEL_DOTS, PANEL_GLASS };
+static lv_obj_t *menu_pill[3];
+static lv_obj_t *panel_pill[3];
 
-static bool glass_extras_wanted(void) { return theme_glass_menu_wanted() || theme_glass_panel_wanted(); }
-
-static void glass_extras_set(bool on) {
-	theme_set_glass_menu(on);
-	theme_set_glass_panel(on);
+static int menu_now(void) {
+	if (theme_text_menu_wanted()) return MENU_TEXT;
+	if (theme_glass_menu_wanted()) return MENU_GLASS;
+	return MENU_TILES;
 }
 
-static const skin_extra_t SKIN_EXTRAS[] = {
-	// Mosaic: its pages as large words and plain lines instead of tiles and cards.
-	{"Textov\xC3\xBD vzhled", "Text look", "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet.",
-	 "Words instead of tiles, lines without cards.", theme_flat_tiles, theme_text_menu_wanted, theme_set_text_menu},
-	// Not a Thing: the control centre (swipe down from the top) in dots.
-	{"Te\xC4\x8Dkov\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Dotted control centre",
-	 "Ikony, n\xC3\xA1zev a jas z te\xC4\x8D" "ek.", "Icons, title and brightness made of dots.",
-	 theme_nothing_dressed, theme_dot_panel_wanted, theme_set_dot_panel},
-	// Glass: the tiled pages as frosted tiles on a soft field of colour, and the
-	// control centre (swipe down from the top) in frosted cards; one switch.
-	{"Sklen\xC4\x9Bn\xC3\xA9 menu a ovl\xC3\xA1" "dac\xC3\xAD centrum", "Glass menu and control centre",
-	 "Pr\xC5\xAFhledn\xC3\xA9 dla\xC5\xBE" "dice a sklen\xC4\x9Bn\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum.",
-	 "Frosted tiles and a frosted control centre.", theme_glass_dressed, glass_extras_wanted, glass_extras_set},
-};
-#define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
-
-static lv_obj_t *extra_card[SKIN_EXTRA_COUNT];
-static lv_obj_t *extra_toggle[SKIN_EXTRA_COUNT];
-static lv_obj_t *extra_note[SKIN_EXTRA_COUNT];
-
+static int panel_now(void) {
+	if (theme_dot_panel_wanted()) return PANEL_DOTS;
+	if (theme_glass_panel_wanted()) return PANEL_GLASS;
+	return PANEL_CLASSIC;
+}
 
 static void refresh_text_toggle(void) {
-	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
-		if (!extra_toggle[i]) continue;
-		bool has = SKIN_EXTRAS[i].offered() && whole_skin_on();
-		if (has && SKIN_EXTRAS[i].get()) {
-			lv_obj_add_state(extra_toggle[i], LV_STATE_CHECKED);
-		} else {
-			lv_obj_remove_state(extra_toggle[i], LV_STATE_CHECKED);
-		}
-		lv_obj_set_hidden(extra_card[i], !has);
-		if (extra_note[i]) lv_obj_set_hidden(extra_note[i], !has);
+	int m = menu_now(), c = panel_now();
+	for (int i = 0; i < 3; i++) {
+		if (menu_pill[i]) settingsrow_pill_active(menu_pill[i], m == i);
+		if (panel_pill[i]) settingsrow_pill_active(panel_pill[i], c == i);
 	}
 }
 
-static void skin_extra_cb(lv_event_t *e) {
-	lv_obj_t *toggle = lv_event_get_target(e);
-	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
-		if (extra_toggle[i] != toggle) continue;
-		if (!SKIN_EXTRAS[i].offered()) {
-			lv_obj_remove_state(toggle, LV_STATE_CHECKED);
-			return;
-		}
-		SKIN_EXTRAS[i].set(lv_obj_has_state(toggle, LV_STATE_CHECKED));
-		return;
-	}
+static void menu_cb(lv_event_t *e) {
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	theme_batch_begin();
+	theme_set_text_menu(which == MENU_TEXT);
+	theme_set_glass_menu(which == MENU_GLASS);
+	theme_batch_end();
+	refresh_text_toggle();
+}
+
+static void panel_cb(lv_event_t *e) {
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	theme_set_dot_panel(which == PANEL_DOTS);
+	theme_set_glass_panel(which == PANEL_GLASS);
+	refresh_text_toggle();
+}
+
+// Worn whole, a Glass skin brings its glass menu and control centre along;
+// both stay a choice on the pickers above afterwards.
+static void glass_skin_extras(const char *skin) {
+	if (!skin_name_is_glass(skin)) return;
+	theme_set_text_menu(false);
+	theme_set_glass_menu(true);
+	theme_set_dot_panel(false);
+	theme_set_glass_panel(true);
 }
 
 static void whole_toggle_cb(lv_event_t *e) {
@@ -908,12 +897,21 @@ void appearance_init(gui_config_t *cfg) {
 	refresh_nothing_toggle();
 	add_note(container, cz ? "Motiv zm\xC4\x9Bn\xC3\xAD i p\xC3\xADsmo a ikony, ne jen barvy."
 						   : "A theme also changes the font and icons, not just the colours.");
-	// What the skin now on brings beyond that: one switch, shown only for it.
-	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
-		extra_card[i] = settingsrow_toggle(container, cz ? SKIN_EXTRAS[i].name_cz : SKIN_EXTRAS[i].name_en, &extra_toggle[i], skin_extra_cb);
-		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
-		extra_note[i] = note && note[0] ? add_note(container, note) : NULL;
-	}
+	// Menu and control centre looks, from any skin, with any theme.
+	lv_obj_t *menu_pills;
+	settingsrow_pills(container, cz ? "Menu" : "Menu", &menu_pills);
+	menu_pill[MENU_TILES] = settingsrow_pill_text(menu_pills, cz ? "Dla\xC5\xBE" "dice" : "Tiles", MENU_TILES, menu_cb);
+	menu_pill[MENU_TEXT] = settingsrow_pill_text(menu_pills, cz ? "Text" : "Text", MENU_TEXT, menu_cb);
+	menu_pill[MENU_GLASS] = settingsrow_pill_text(menu_pills, cz ? "Sklo" : "Glass", MENU_GLASS, menu_cb);
+	add_note(container, cz ? "Text je ze skinu Mosaic, Sklo ze skinu Glass."
+						   : "Text comes from the Mosaic skin, Glass from the Glass skin.");
+	lv_obj_t *panel_pills;
+	settingsrow_pills(container, cz ? "Ovl\xC3\xA1" "dac\xC3\xAD centrum" : "Control centre", &panel_pills);
+	panel_pill[PANEL_CLASSIC] = settingsrow_pill_text(panel_pills, cz ? "Klasick\xC3\xA9" : "Classic", PANEL_CLASSIC, panel_cb);
+	panel_pill[PANEL_DOTS] = settingsrow_pill_text(panel_pills, cz ? "Te\xC4\x8Dky" : "Dots", PANEL_DOTS, panel_cb);
+	panel_pill[PANEL_GLASS] = settingsrow_pill_text(panel_pills, cz ? "Sklo" : "Glass", PANEL_GLASS, panel_cb);
+	add_note(container, cz ? "Te\xC4\x8Dky jsou ze skinu Not a Thing, Sklo ze skinu Glass."
+						   : "Dots come from the Not a Thing skin, Glass from the Glass skin.");
 	refresh_text_toggle();
 
 	// The accent colour, as a row of coloured circles with more of them a tap

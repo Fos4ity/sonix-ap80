@@ -994,7 +994,7 @@ bool theme_text_menu_wanted(void) {
 	return text_menu == 1;
 }
 
-bool theme_text_menu(void) { return theme_flat_tiles() && theme_text_menu_wanted(); }
+bool theme_text_menu(void) { return theme_text_menu_wanted(); }
 
 void theme_set_text_menu(bool on) {
 	if (theme_text_menu_wanted() == on) {
@@ -1023,7 +1023,7 @@ bool theme_mosaic_player_wanted(void) {
 	return mosaic_player == 1;
 }
 
-bool theme_mosaic_player(void) { return theme_flat_tiles() && theme_mosaic_player_wanted(); }
+bool theme_mosaic_player(void) { return theme_mosaic_player_wanted(); }
 
 void theme_set_mosaic_player(bool on) {
 	if (theme_mosaic_player_wanted() == on) {
@@ -1062,7 +1062,7 @@ bool theme_glass_player_wanted(void) {
 
 bool theme_glass_panel_wanted(void) {
 	if (glass_panel < 0) {
-		glass_panel = config_get_bool("ui", "glass_panel", true) ? 1 : 0;
+		glass_panel = config_get_bool("ui", "glass_panel", theme_glass_dressed()) ? 1 : 0;
 	}
 	return glass_panel == 1;
 }
@@ -1071,12 +1071,12 @@ static int glass_menu = -1;
 
 bool theme_glass_menu_wanted(void) {
 	if (glass_menu < 0) {
-		glass_menu = config_get_bool("ui", "glass_menu", true) ? 1 : 0;
+		glass_menu = config_get_bool("ui", "glass_menu", theme_glass_dressed()) ? 1 : 0;
 	}
 	return glass_menu == 1;
 }
 
-bool theme_glass_menu(void) { return theme_glass_dressed() && theme_glass_menu_wanted(); }
+bool theme_glass_menu(void) { return theme_glass_menu_wanted(); }
 
 void theme_set_glass_menu(bool on) {
 	if (theme_glass_menu_wanted() == on) {
@@ -1224,7 +1224,7 @@ bool theme_glass_player_take_old(void) {
 	return was;
 }
 
-bool theme_glass_panel(void) { return theme_glass_dressed() && theme_glass_panel_wanted(); }
+bool theme_glass_panel(void) { return theme_glass_panel_wanted(); }
 
 void theme_set_glass_player(bool on) {
 	if (theme_glass_player_wanted() == on) {
@@ -1306,7 +1306,7 @@ void theme_set_nothing_player(int style) {
 }
 
 bool theme_turntable(void) {
-	return theme_nothing_dressed() && theme_nothing_player() != THEME_NOTHING_BASIC && !theme_text_menu();
+	return theme_nothing_player() != THEME_NOTHING_BASIC;
 }
 
 bool theme_cassette_wanted(void) { return theme_nothing_player() == THEME_NOTHING_CASSETTE; }
@@ -1325,7 +1325,7 @@ bool theme_dot_panel_wanted(void) {
 	return dot_panel == 1;
 }
 
-bool theme_dot_panel(void) { return theme_nothing_dressed() && theme_dot_panel_wanted(); }
+bool theme_dot_panel(void) { return theme_dot_panel_wanted(); }
 
 void theme_set_dot_panel(bool on) {
 	if (theme_dot_panel_wanted() == on) {
