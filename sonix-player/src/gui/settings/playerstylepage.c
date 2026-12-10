@@ -28,14 +28,17 @@ static const struct {
 	{"Square", PLAYER_LAYOUT_COMPACT},
 	{"Carousel", PLAYER_LAYOUT_CAROUSEL},
 	{"musicsettings_layout_pod", PLAYER_LAYOUT_POD},
-	// The cover over the whole screen, the player under it a swipe away.
-	{"musicsettings_layout_cover", LAYOUT_COVER},
+	// The whole-skin players, offered only while their skin is worn.
 	{"musicsettings_layout_turntable", LAYOUT_TURNTABLE},
 	{"musicsettings_layout_cassette", LAYOUT_CASSETTE},
 	{"musicsettings_layout_mosaic", LAYOUT_MOSAIC},
+	// The cover over the whole screen, the player under it a swipe away.
+	{"musicsettings_layout_cover", LAYOUT_COVER},
 };
 #define LAYOUT_COUNT ((int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0])))
 static lv_obj_t *layout_pill[LAYOUT_COUNT];
+// Lines between the groups: plain layouts | whole-skin players | cover.
+static lv_obj_t *skin_divider;
 static lv_obj_t *backdrop_pill[3];
 static lv_obj_t *radius_pill[4];
 static lv_obj_t *border_pill[3];
@@ -82,6 +85,10 @@ static void refresh_pills(void) {
 		}
 		lv_obj_set_hidden(layout_pill[i], !layout_offered(LAYOUTS[i].layout));
 		settingsrow_pill_active(layout_pill[i], now == LAYOUTS[i].layout);
+	}
+	if (skin_divider) {
+		bool any = layout_offered(LAYOUT_TURNTABLE) || layout_offered(LAYOUT_MOSAIC);
+		lv_obj_set_hidden(skin_divider, !any);
 	}
 
 	player_backdrop_mode_t bm = player_backdrop_mode_get();
@@ -214,12 +221,29 @@ static void reset_cb(lv_event_t *e) {
 	confirm_show("playerstyle_reset_confirm", "playerstyle_reset_note", "reset", reset_action, NULL);
 }
 
+// A thin full-width line on its own row of the wrapping pill box.
+static lv_obj_t *layout_divider(lv_obj_t *pills) {
+	const theme_palette_t *p = theme();
+	lv_obj_t *line = lv_obj_create(pills);
+	lv_obj_remove_style_all(line);
+	lv_obj_set_size(line, LV_PCT(100), 1);
+	lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(line, lv_color_mix(p->text_primary, p->surface, p->dark ? 70 : 90), 0);
+	lv_obj_add_flag(line, LV_OBJ_FLAG_FLEX_IN_NEW_TRACK);
+	return line;
+}
+
 void playerstylepage_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(playerstylepage_screen, cfg, "Player style");
 
 	lv_obj_t *layout_pills;
 	settingsrow_pills(container, "musicsettings_player_layout", &layout_pills);
 	for (int i = 0; i < LAYOUT_COUNT; i++) {
+		if (LAYOUTS[i].layout == LAYOUT_TURNTABLE) {
+			skin_divider = layout_divider(layout_pills);
+		} else if (LAYOUTS[i].layout == LAYOUT_COVER) {
+			layout_divider(layout_pills);
+		}
 		layout_pill[i] = settingsrow_pill(layout_pills, LAYOUTS[i].label, LAYOUTS[i].layout, layout_cb);
 	}
 	lv_obj_add_event_cb(playerstylepage_screen, page_shown_cb, LV_EVENT_SCREEN_LOAD_START, NULL);
