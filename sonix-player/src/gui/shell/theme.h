@@ -184,6 +184,13 @@ bool theme_flat_tiles(void);
 bool theme_text_menu_wanted(void);
 bool theme_text_menu(void);
 void theme_set_text_menu(bool on);
+// The flat-tile skin's own player, the Now Playing page in large words (see
+// nowplaying/textplayer.inc); _wanted is the stored choice.
+bool theme_mosaic_player_wanted(void);
+bool theme_mosaic_player(void);
+void theme_set_mosaic_player(bool on);
+// A whole skin's own player is on now (the record, the cassette, the words).
+bool theme_skin_player(void);
 // The Nothing skin's turntable player (see nowplaying/turntable.inc).
 // "Not a Thing" for the Nothing skin, its packs and fonts; any other name as it is.
 const char *theme_shown_name(const char *name);

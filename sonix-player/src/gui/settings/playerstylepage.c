@@ -43,8 +43,11 @@ static const int RADIUS_VALUES[4] = {0, 8, 14, 24};
 static void refresh_pills(void) {
 	player_layout_t layout = player_layout_get();
 	bool cover = player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF;
+	// While the skin's own player is on, none of these is what shows.
+	bool skin = !cover && theme_skin_player();
 	for (int i = 0; i < LAYOUT_COUNT; i++) {
-		settingsrow_pill_active(layout_pill[i], cover ? LAYOUTS[i].layout == LAYOUT_COVER : (int)layout == LAYOUTS[i].layout);
+		settingsrow_pill_active(layout_pill[i], !skin && (cover ? LAYOUTS[i].layout == LAYOUT_COVER
+																: (int)layout == LAYOUTS[i].layout));
 	}
 
 	player_backdrop_mode_t bm = player_backdrop_mode_get();
@@ -72,13 +75,16 @@ static void refresh_pills(void) {
 static void layout_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) return;
 	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	// The last choice wins: a skin's own player (turntable, cassette, the
+	// words) gives Now Playing up to the layout picked here.
+	if (theme_nothing_player() != THEME_NOTHING_BASIC) {
+		theme_set_nothing_player(THEME_NOTHING_BASIC);
+	}
+	if (theme_mosaic_player_wanted()) {
+		theme_set_mosaic_player(false);
+	}
 	if (which == LAYOUT_COVER) {
 		player_cover_screen_set(PLAYER_COVER_SCREEN_FILL);
-		// The last choice wins: a skin's own player (turntable, cassette)
-		// gives Now Playing up to the cover layout.
-		if (theme_nothing_player() != THEME_NOTHING_BASIC) {
-			theme_set_nothing_player(THEME_NOTHING_BASIC);
-		}
 	} else {
 		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
 		player_layout_set((player_layout_t)which);

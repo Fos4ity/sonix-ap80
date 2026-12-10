@@ -392,9 +392,36 @@ static void nplayer_cb(lv_event_t *e) {
 	nplayer_refresh();
 }
 
+// Mosaic's player: its own page in large words, or the usual one.
+static lv_obj_t *mplayer_card, *mplayer_pill[2];
+
+static void mplayer_refresh(void) {
+	if (!mplayer_card) {
+		return;
+	}
+	lv_obj_set_hidden(mplayer_card, !(theme_flat_tiles() && whole_skin_on()));
+	bool on = theme_mosaic_player_wanted();
+	settingsrow_pill_active(mplayer_pill[0], !on);
+	settingsrow_pill_active(mplayer_pill[1], on);
+}
+
+static void mplayer_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	bool on = (int)(intptr_t)lv_event_get_user_data(e) == 1;
+	theme_set_mosaic_player(on);
+	// The last choice wins, as with Not a Thing's players.
+	if (on && player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF) {
+		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
+	}
+	mplayer_refresh();
+}
+
 static void refresh_text_toggle(void) {
 	nplayer_refresh();
-	bool any = theme_nothing_dressed() && whole_skin_on();
+	mplayer_refresh();
+	bool any = (theme_nothing_dressed() || theme_flat_tiles()) && whole_skin_on();
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
 		any = any || (SKIN_EXTRAS[i].offered() && whole_skin_on());
 	}
@@ -959,6 +986,11 @@ void appearance_init(gui_config_t *cfg) {
 	nplayer_pill[1] = settingsrow_pill_text(np_pills, cz ? "Gramofon" : "Turntable", THEME_NOTHING_RECORD, nplayer_cb);
 	nplayer_pill[2] = settingsrow_pill_text(np_pills, cz ? "Kazeta" : "Cassette", THEME_NOTHING_CASSETTE, nplayer_cb);
 	theme_register_refresh(nplayer_refresh);
+	lv_obj_t *mp_pills;
+	mplayer_card = settingsrow_pills(opts, cz ? "P\xC5\x99" "ehr\xC3\xA1va\xC4\x8D" : "Player", &mp_pills);
+	mplayer_pill[0] = settingsrow_pill_text(mp_pills, cz ? "Z\xC3\xA1kladn\xC3\xAD" : "Basic", 0, mplayer_cb);
+	mplayer_pill[1] = settingsrow_pill_text(mp_pills, "Mosaic", 1, mplayer_cb);
+	theme_register_refresh(mplayer_refresh);
 	switcher_attach_back_gesture(skinopts_screen);
 	skinopts_row = settingsrow_add(container, cz ? "Mo\xC5\xBEnosti cel\xC3\xA9ho skinu" : "Whole skin options", NULL,
 								   switch_screen_cb, skinopts_screen);

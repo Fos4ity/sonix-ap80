@@ -1,6 +1,7 @@
 // The player in the text look. Part of player.c (included from it).
 //
-// Mosaic's text menu ([ui] text_menu, theme_text_menu()) has a player to match:
+// Mosaic's text menu ([ui] text_menu) has a player to match ([ui] mosaic_player,
+// theme_mosaic_player()):
 // the sleeve blurred across the whole screen, the artist and the record in
 // large type across the top, a smaller sleeve on the left with the time under
 // it, the title, what plays next in small type, and round outlined buttons
@@ -1762,7 +1763,7 @@ static void tnp_ensure(void) {
 	if (!player_menu || !cover_panel) {
 		return;
 	}
-	bool want = theme_text_menu();
+	bool want = theme_mosaic_player();
 	if (!want) {
 		tnp_destroy();
 		return;

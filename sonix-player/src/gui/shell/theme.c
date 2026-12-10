@@ -1006,6 +1006,35 @@ void theme_set_text_menu(bool on) {
 	theme_look_changed();
 }
 
+// The flat-tile skin's own player: a choice of its own ([ui] mosaic_player).
+// Before it was one it came with the text menu, so that is where it starts.
+static int mosaic_player = -1;
+
+bool theme_mosaic_player_wanted(void) {
+	if (mosaic_player < 0) {
+		mosaic_player = config_get_bool("ui", "mosaic_player", theme_text_menu_wanted()) ? 1 : 0;
+		// The cover layout and the skin's own player are one choice, the later
+		// one winning; a setup with both on keeps the cover layout.
+		if (mosaic_player && config_get_int("player", "cover_screen", 0) != 0) {
+			mosaic_player = 0;
+			config_set_bool("ui", "mosaic_player", false);
+		}
+	}
+	return mosaic_player == 1;
+}
+
+bool theme_mosaic_player(void) { return theme_flat_tiles() && theme_mosaic_player_wanted(); }
+
+void theme_set_mosaic_player(bool on) {
+	if (theme_mosaic_player_wanted() == on) {
+		return;
+	}
+	mosaic_player = on ? 1 : 0;
+	config_set_bool("ui", "mosaic_player", on);
+	config_save();
+	theme_look_changed();
+}
+
 // The Glass skin: frosted cards over the blurred sleeve. It has no icon pack
 // or font of its own, so it is worn whole on the Whole skin switch alone
 // ([ui] whole_skin, on until the switch has been touched). Its two parts each
@@ -1272,6 +1301,8 @@ bool theme_turntable(void) {
 }
 
 bool theme_cassette_wanted(void) { return theme_nothing_player() == THEME_NOTHING_CASSETTE; }
+
+bool theme_skin_player(void) { return theme_turntable() || theme_mosaic_player(); }
 
 // The Nothing skin's control centre in dots ([ui] nothing_dot_panel): glyphs
 // as dot matrices, the title in the dot face, the brightness bar as a row of

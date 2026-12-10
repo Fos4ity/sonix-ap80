@@ -1601,7 +1601,7 @@ static void reload_cover(const char *filepath);
 // Light, is a light page with dark writing: the blurred sleeve behind it is
 // washed towards white instead of dimmed. Every other player keeps the dark
 // sleeve in both themes.
-static bool player_light_sleeve(void) { return (theme_text_menu() || theme_nothing_dressed()) && !theme()->dark; }
+static bool player_light_sleeve(void) { return (theme_mosaic_player() || theme_nothing_dressed()) && !theme()->dark; }
 
 // Shows the placeholder and asks the worker for the album art of `filepath`.
 // Nothing is read or decoded here: on the X1600E that work is seconds long,
