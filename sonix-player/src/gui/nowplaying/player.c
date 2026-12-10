@@ -77,6 +77,12 @@ lv_obj_t *player_screen;
 static lv_obj_t *player_menu;
 static lv_obj_t *play_btn;
 static lv_obj_t *play_btn_icon;
+// With the Not a Thing skin worn whole, the player's buttons are drawn in dots
+// like the rest of the skin (dotglyph.c makes the dotted copy of any icon).
+static const void *pl_glyph(const void *src) {
+	const void *plain = dotglyph_original(src);
+	return theme_nothing_dressed() ? dotglyph_get(plain) : plain;
+}
 static lv_obj_t *song_title_label;
 static lv_obj_t *song_artist_label;
 static lv_obj_t *format_label; // "16/44.1 FLAC", right of the artist line
@@ -728,23 +734,23 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	audiobook_mode_valid = true;
 
 	if (prev_icon) {
-		lv_image_set_src(prev_icon, !skips                            ? &icon_skip_back
+		lv_image_set_src(prev_icon, pl_glyph(!skips                            ? &icon_skip_back
 									: back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
 									: back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
-																  : &icon_prev_10);
+																  : &icon_prev_10));
 	}
 	if (next_icon) {
-		lv_image_set_src(next_icon, !skips                               ? &icon_skip_forward
+		lv_image_set_src(next_icon, pl_glyph(!skips                               ? &icon_skip_forward
 									: forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
 									: forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
-																	 : &icon_next_10);
+																	 : &icon_next_10));
 	}
 	// A book has a menu of its own behind the usual glyph: chapters,
 	// bookmarks, summary. On a podcast the same button goes straight to the
 	// episodes, the only thing wanted from it, rather than to a menu whose one
 	// useful entry would always be picked.
 	if (more_btn_icon) {
-		lv_image_set_src(more_btn_icon, podcast && !book ? &icon_podcast_episodes : &icon_ellipsis_vertical);
+		lv_image_set_src(more_btn_icon, pl_glyph(podcast && !book ? &icon_podcast_episodes : &icon_ellipsis_vertical));
 	}
 
 	// The star and the repeat mode are about the music library and its queue.
@@ -1116,8 +1122,7 @@ static void apply_playback_status(audio_status_t status) {
 	// not resume, it reconnects -- so the button says stop while it is on.
 	// Stopped, it goes back to play: the station stays loaded, and pressing
 	// it opens a fresh connection to the same one.
-	lv_image_set_src(play_btn_icon,
-					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
+	lv_image_set_src(play_btn_icon, pl_glyph(live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play)));
 	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 
@@ -4850,10 +4855,10 @@ static void update_fav_button(void) {
 	// player and is what says "favourite" rather than "here is the album's
 	// colour again".
 	if (starred) {
-		lv_image_set_src(fav_btn_icon, &icon_star_filled);
+		lv_image_set_src(fav_btn_icon, pl_glyph(&icon_star_filled));
 		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(246, 211, 45), 0); // Adwaita yellow
 	} else {
-		lv_image_set_src(fav_btn_icon, &icon_star);
+		lv_image_set_src(fav_btn_icon, pl_glyph(&icon_star));
 		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : lv_color_make(150, 150, 150), 0);
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
@@ -5176,7 +5181,7 @@ static void update_repeat_button(void) {
 		break;
 	}
 
-	lv_image_set_src(repeat_btn_icon, icon);
+	lv_image_set_src(repeat_btn_icon, pl_glyph(icon));
 	lv_obj_set_style_image_recolor(repeat_btn_icon, color, 0);
 	lv_obj_set_style_image_recolor_opa(repeat_btn_icon, LV_OPA_COVER, 0);
 	tnp_sync_buttons();
@@ -5856,7 +5861,7 @@ void player_book_add_bookmark(void) { book_add_bookmark_action(NULL); }
 
 bool player_current_is_favourite(void) {
 	update_fav_button();
-	return fav_btn_icon && lv_image_get_src(fav_btn_icon) == &icon_star_filled;
+	return fav_btn_icon && dotglyph_original(lv_image_get_src(fav_btn_icon)) == &icon_star_filled;
 }
 
 void player_toggle_favourite(void) { fav_btn_event_cb(NULL); }
@@ -7143,7 +7148,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(prev_btn, 0, 0);
 	lv_obj_set_style_shadow_width(prev_btn, 0, 0);
 	prev_icon = lv_image_create(prev_btn);
-	lv_image_set_src(prev_icon, &icon_skip_back);
+	lv_image_set_src(prev_icon, pl_glyph(&icon_skip_back));
 	lv_obj_add_style(prev_icon, &theme_style_icon, 0);
 	lv_obj_center(prev_icon);
 
@@ -7172,7 +7177,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(next_btn, 0, 0);
 	lv_obj_set_style_shadow_width(next_btn, 0, 0);
 	next_icon = lv_image_create(next_btn);
-	lv_image_set_src(next_icon, &icon_skip_forward);
+	lv_image_set_src(next_icon, pl_glyph(&icon_skip_forward));
 	lv_obj_add_style(next_icon, &theme_style_icon, 0);
 	lv_obj_center(next_icon);
 

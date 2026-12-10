@@ -465,7 +465,7 @@ static void tnp_sync_buttons(void) {
 	bool shuffle = mode == PLAYBACK_MODE_SHUFFLE || mode == PLAYBACK_MODE_SHUFFLE_REPEAT;
 	bool repeat = mode == PLAYBACK_MODE_REPEAT_ALL || mode == PLAYBACK_MODE_REPEAT_ONE ||
 				  mode == PLAYBACK_MODE_SHUFFLE_REPEAT;
-	bool starred = fav_btn_icon && lv_image_get_src(fav_btn_icon) == &icon_star_filled;
+	bool starred = fav_btn_icon && dotglyph_original(lv_image_get_src(fav_btn_icon)) == &icon_star_filled;
 	tnp_ring_set(TP_RING0, shuffle, TG_SHUFFLE);
 	tnp_ring_set(TP_RING1, repeat, mode == PLAYBACK_MODE_REPEAT_ONE ? TG_REPEAT1 : TG_REPEAT);
 	tnp_ring_set(TP_RING2, starred, starred ? TG_HEART_ON : TG_HEART);
