@@ -342,10 +342,6 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	{"Te\xC4\x8Dkov\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Dotted control centre",
 	 "Ikony, n\xC3\xA1zev a jas z te\xC4\x8D" "ek.", "Icons, title and brightness made of dots.",
 	 theme_nothing_dressed, theme_dot_panel_wanted, theme_set_dot_panel},
-	// Glass: the Now Playing page as a frosted card over the blurred sleeve.
-	{"Sklen\xC4\x9Bn\xC3\xBD p\xC5\x99" "ehr\xC3\xA1va\xC4\x8D", "Glass player",
-	 "Pr\xC5\xAFhledn\xC3\xA1 karta p\xC5\x99" "es rozmazan\xC3\xBD obal.", "A frosted card over the blurred cover.",
-	 theme_glass_dressed, theme_glass_player_wanted, theme_set_glass_player},
 	// Glass: the tiled pages as frosted tiles on a soft field of colour.
 	{"Sklen\xC4\x9Bn\xC3\xA9 menu", "Glass menu",
 	 "Pr\xC5\xAFhledn\xC3\xA9 dla\xC5\xBE" "dice na barevn\xC3\xA9m pozad\xC3\xAD.", "Frosted tiles on a field of colour.",
@@ -365,63 +361,8 @@ static lv_obj_t *extra_note[SKIN_EXTRA_COUNT];
 static lv_obj_t *skinopts_screen;
 static lv_obj_t *skinopts_row; // on the Appearance page; only while the skin has any
 
-// Nothing's player: one of three, so pills and not switches.
-static lv_obj_t *nplayer_card, *nplayer_pill[3];
-
-static void nplayer_refresh(void) {
-	if (!nplayer_card) {
-		return;
-	}
-	lv_obj_set_hidden(nplayer_card, !(theme_nothing_dressed() && whole_skin_on()));
-	for (int i = 0; i < 3; i++) {
-		settingsrow_pill_active(nplayer_pill[i], theme_nothing_player() == i);
-	}
-}
-
-static void nplayer_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
-		return;
-	}
-	int style = (int)(intptr_t)lv_event_get_user_data(e);
-	theme_set_nothing_player(style);
-	// The last choice wins: the skin's own player takes Now Playing back from
-	// the cover layout, as picking the cover layout gives up this one.
-	if (style != THEME_NOTHING_BASIC && player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF) {
-		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
-	}
-	nplayer_refresh();
-}
-
-// Mosaic's player: its own page in large words, or the usual one.
-static lv_obj_t *mplayer_card, *mplayer_pill[2];
-
-static void mplayer_refresh(void) {
-	if (!mplayer_card) {
-		return;
-	}
-	lv_obj_set_hidden(mplayer_card, !(theme_flat_tiles() && whole_skin_on()));
-	bool on = theme_mosaic_player_wanted();
-	settingsrow_pill_active(mplayer_pill[0], !on);
-	settingsrow_pill_active(mplayer_pill[1], on);
-}
-
-static void mplayer_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
-		return;
-	}
-	bool on = (int)(intptr_t)lv_event_get_user_data(e) == 1;
-	theme_set_mosaic_player(on);
-	// The last choice wins, as with Not a Thing's players.
-	if (on && player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF) {
-		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
-	}
-	mplayer_refresh();
-}
-
 static void refresh_text_toggle(void) {
-	nplayer_refresh();
-	mplayer_refresh();
-	bool any = (theme_nothing_dressed() || theme_flat_tiles()) && whole_skin_on();
+	bool any = false;
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
 		any = any || (SKIN_EXTRAS[i].offered() && whole_skin_on());
 	}
@@ -908,7 +849,6 @@ static void reset_look_action(void *user) {
 	theme_set_text_menu(false);
 	theme_set_dot_panel(false);
 	theme_set_nothing_player(THEME_NOTHING_BASIC);
-	theme_set_glass_player(true);
 	theme_set_glass_menu(true);
 	theme_set_glass_panel(true);
 
@@ -980,17 +920,6 @@ void appearance_init(gui_config_t *cfg) {
 		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
 		extra_note[i] = note && note[0] ? add_note(opts, note) : NULL;
 	}
-	lv_obj_t *np_pills;
-	nplayer_card = settingsrow_pills(opts, cz ? "P\xC5\x99" "ehr\xC3\xA1va\xC4\x8D" : "Player", &np_pills);
-	nplayer_pill[0] = settingsrow_pill_text(np_pills, cz ? "Z\xC3\xA1kladn\xC3\xAD" : "Basic", THEME_NOTHING_BASIC, nplayer_cb);
-	nplayer_pill[1] = settingsrow_pill_text(np_pills, cz ? "Gramofon" : "Turntable", THEME_NOTHING_RECORD, nplayer_cb);
-	nplayer_pill[2] = settingsrow_pill_text(np_pills, cz ? "Kazeta" : "Cassette", THEME_NOTHING_CASSETTE, nplayer_cb);
-	theme_register_refresh(nplayer_refresh);
-	lv_obj_t *mp_pills;
-	mplayer_card = settingsrow_pills(opts, cz ? "P\xC5\x99" "ehr\xC3\xA1va\xC4\x8D" : "Player", &mp_pills);
-	mplayer_pill[0] = settingsrow_pill_text(mp_pills, cz ? "Z\xC3\xA1kladn\xC3\xAD" : "Basic", 0, mplayer_cb);
-	mplayer_pill[1] = settingsrow_pill_text(mp_pills, "Mosaic", 1, mplayer_cb);
-	theme_register_refresh(mplayer_refresh);
 	switcher_attach_back_gesture(skinopts_screen);
 	skinopts_row = settingsrow_add(container, cz ? "Mo\xC5\xBEnosti cel\xC3\xA9ho skinu" : "Whole skin options", NULL,
 								   switch_screen_cb, skinopts_screen);

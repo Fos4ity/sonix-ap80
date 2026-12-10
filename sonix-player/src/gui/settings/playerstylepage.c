@@ -12,6 +12,10 @@ lv_obj_t *playerstylepage_screen;
 
 // Not a layout of its own: the cover screen lying over the player.
 #define LAYOUT_COVER (-1)
+// A whole skin's own players, offered only while that skin is worn.
+#define LAYOUT_TURNTABLE (-2)
+#define LAYOUT_CASSETTE (-3)
+#define LAYOUT_MOSAIC (-4)
 
 // The upstream three first, in their own order, then the ones added since.
 static const struct {
@@ -26,6 +30,9 @@ static const struct {
 	{"musicsettings_layout_pod", PLAYER_LAYOUT_POD},
 	// The cover over the whole screen, the player under it a swipe away.
 	{"musicsettings_layout_cover", LAYOUT_COVER},
+	{"musicsettings_layout_turntable", LAYOUT_TURNTABLE},
+	{"musicsettings_layout_cassette", LAYOUT_CASSETTE},
+	{"musicsettings_layout_mosaic", LAYOUT_MOSAIC},
 };
 #define LAYOUT_COUNT ((int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0])))
 static lv_obj_t *layout_pill[LAYOUT_COUNT];
@@ -40,14 +47,41 @@ static lv_obj_t *hide_back_toggle;
 
 static const int RADIUS_VALUES[4] = {0, 8, 14, 24};
 
+// Which of the pills is what Now Playing shows: one, always.
+static int layout_now(void) {
+	if (theme_turntable()) {
+		return theme_cassette_wanted() ? LAYOUT_CASSETTE : LAYOUT_TURNTABLE;
+	}
+	if (theme_mosaic_player()) {
+		return LAYOUT_MOSAIC;
+	}
+	if (player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF) {
+		return LAYOUT_COVER;
+	}
+	return (int)player_layout_get();
+}
+
+// The skin's own players only while that skin is worn.
+static bool layout_offered(int layout) {
+	switch (layout) {
+	case LAYOUT_TURNTABLE:
+	case LAYOUT_CASSETTE:
+		return theme_nothing_dressed() && !theme_text_menu();
+	case LAYOUT_MOSAIC:
+		return theme_flat_tiles();
+	default:
+		return true;
+	}
+}
+
 static void refresh_pills(void) {
-	player_layout_t layout = player_layout_get();
-	bool cover = player_cover_screen_get() != PLAYER_COVER_SCREEN_OFF;
-	// While the skin's own player is on, none of these is what shows.
-	bool skin = !cover && theme_skin_player();
+	int now = layout_now();
 	for (int i = 0; i < LAYOUT_COUNT; i++) {
-		settingsrow_pill_active(layout_pill[i], !skin && (cover ? LAYOUTS[i].layout == LAYOUT_COVER
-																: (int)layout == LAYOUTS[i].layout));
+		if (!layout_pill[i]) {
+			continue;
+		}
+		lv_obj_set_hidden(layout_pill[i], !layout_offered(LAYOUTS[i].layout));
+		settingsrow_pill_active(layout_pill[i], now == LAYOUTS[i].layout);
 	}
 
 	player_backdrop_mode_t bm = player_backdrop_mode_get();
@@ -72,26 +106,30 @@ static void refresh_pills(void) {
 	}
 }
 
+// One choice for what Now Playing shows: a layout, the cover, or the skin's
+// own player. Picking one puts every other away.
 static void layout_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) return;
 	int which = (int)(intptr_t)lv_event_get_user_data(e);
-	// The last choice wins: a skin's own player (turntable, cassette, the
-	// words) gives Now Playing up to the layout picked here.
-	if (theme_nothing_player() != THEME_NOTHING_BASIC) {
-		theme_set_nothing_player(THEME_NOTHING_BASIC);
-	}
-	if (theme_mosaic_player_wanted()) {
-		theme_set_mosaic_player(false);
-	}
-	if (which == LAYOUT_COVER) {
-		player_cover_screen_set(PLAYER_COVER_SCREEN_FILL);
-	} else {
-		player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
+	bool skin = which == LAYOUT_TURNTABLE || which == LAYOUT_CASSETTE || which == LAYOUT_MOSAIC;
+	theme_set_nothing_player(which == LAYOUT_TURNTABLE   ? THEME_NOTHING_RECORD
+							 : which == LAYOUT_CASSETTE ? THEME_NOTHING_CASSETTE
+														: THEME_NOTHING_BASIC);
+	theme_set_mosaic_player(which == LAYOUT_MOSAIC);
+	player_cover_screen_set(which == LAYOUT_COVER ? PLAYER_COVER_SCREEN_FILL : PLAYER_COVER_SCREEN_OFF);
+	if (which >= 0) {
 		player_layout_set((player_layout_t)which);
+	} else if (skin) {
+		// Under the skin's player, and what comes back with another skin.
+		player_layout_set(PLAYER_LAYOUT_STANDARD);
 	}
 	refresh_pills();
 }
 
+static void page_shown_cb(lv_event_t *e) {
+	(void)e;
+	refresh_pills(); // the skin may have changed since
+}
 
 static void backdrop_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) return;
@@ -145,6 +183,8 @@ static void queue_pos_cb(lv_event_t *e) {
 void playerstylepage_reset_defaults(void) {
 	player_layout_set(PLAYER_LAYOUT_STANDARD);
 	player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
+	theme_set_nothing_player(THEME_NOTHING_BASIC);
+	theme_set_mosaic_player(false);
 	player_backdrop_mode_set(PLAYER_BACKDROP_BLUR);
 	player_art_radius_set(14);
 	player_art_border_set(PLAYER_ART_BORDER_NONE);
@@ -182,6 +222,7 @@ void playerstylepage_init(gui_config_t *cfg) {
 	for (int i = 0; i < LAYOUT_COUNT; i++) {
 		layout_pill[i] = settingsrow_pill(layout_pills, LAYOUTS[i].label, LAYOUTS[i].layout, layout_cb);
 	}
+	lv_obj_add_event_cb(playerstylepage_screen, page_shown_cb, LV_EVENT_SCREEN_LOAD_START, NULL);
 
 
 	lv_obj_t *backdrop_pills;

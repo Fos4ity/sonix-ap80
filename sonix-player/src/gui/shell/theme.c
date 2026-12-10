@@ -1215,6 +1215,15 @@ void theme_glass_backdrop_release(void) {
 
 bool theme_glass_player(void) { return theme_glass_dressed() && theme_glass_player_wanted(); }
 
+bool theme_glass_player_take_old(void) {
+	bool was = theme_glass_player();
+	if (theme_glass_player_wanted()) {
+		glass_player = 0;
+		config_set_bool("ui", "glass_player", false);
+	}
+	return was;
+}
+
 bool theme_glass_panel(void) { return theme_glass_dressed() && theme_glass_panel_wanted(); }
 
 void theme_set_glass_player(bool on) {

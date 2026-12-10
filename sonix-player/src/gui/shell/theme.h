@@ -214,6 +214,9 @@ bool theme_glass_panel_wanted(void);
 bool theme_glass_player(void);
 bool theme_glass_panel(void);
 void theme_set_glass_player(bool on);
+// The old switch for the glass card, read once and cleared: the card is now
+// the Glass layout under Player style. True when it was on and showing.
+bool theme_glass_player_take_old(void);
 void theme_set_glass_panel(bool on);
 
 // The Glass skin's third part: the tiled pages as frosted tiles on a soft field

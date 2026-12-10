@@ -3938,7 +3938,7 @@ static void apply_layout(void) {
 // waveform: the bar's parent, size and transparency are decided here and
 // nowhere else.
 static bool glass_page_wanted(void) {
-	return (layout_choice == PLAYER_LAYOUT_POD || theme_glass_player()) && !tnp_on() && !ntp_page_on();
+	return layout_choice == PLAYER_LAYOUT_POD && !tnp_on() && !ntp_page_on();
 }
 
 static void update_layout(const device_state_t *state) {
@@ -7524,6 +7524,14 @@ void player_init(gui_config_t *cfg) {
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
 	layout_choice = (saved >= (int)PLAYER_LAYOUT_STANDARD && saved <= (int)PLAYER_LAYOUT_POD) ? (player_layout_t)saved
 																						   : PLAYER_LAYOUT_STANDARD;
+	// The Glass skin's own switch for its card is gone: the card is the Glass
+	// layout, one choice among the others. A setup with that switch on and
+	// nothing else picked over it keeps the card, as that layout.
+	if (theme_glass_player_take_old() && layout_choice != PLAYER_LAYOUT_POD &&
+		config_get_int("player", "cover_screen", 0) == 0 && !theme_skin_player()) {
+		layout_choice = PLAYER_LAYOUT_POD;
+		config_set_int("screen", "player_layout_alt", (int)layout_choice);
+	}
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 
 	int bm = (int)config_get_int("screen", "player_backdrop_mode", PLAYER_BACKDROP_BLUR);
