@@ -2392,6 +2392,99 @@ static int pcm_wait_or_wake(snd_pcm_t *pcm, int timeout_ms) {
 	return (revents & POLLOUT) ? 1 : 0;
 }
 
+// Silence ahead of the first sound of every stream that starts from empty on
+// the built-in DAC.
+//
+// The AP80's ES9219 driver mutes the converter whenever a stream stops and
+// unmutes it from a delayed work item ten ticks after the next one starts, and
+// the converter then ramps its volume back up from mute and has to lock onto
+// the new clock after a change of rate. The samples that arrive meanwhile are
+// played into a muted or still-rising output: the first fraction of a second of
+// the track is lost, and a quiet opening can come out ragged. Every track that
+// does not continue a held stream starts this way -- a tap in a list, a skip, a
+// shuffle that changes rate from one track to the next, gapless off -- and so
+// do a seek and an unpause, which drop the stream and start it again.
+//
+// So that time is filled with silence instead of music. The track starts that
+// much later, and none of it goes missing.
+//
+// "audio"/"start_silence_ms" sets it on any player; 0 turns it off.
+#define START_SILENCE_ES9219_MS 500
+#define START_SILENCE_MAX_MS 2000
+
+static int start_silence_ms(void) {
+	int ms = (int)config_get_int("audio", "start_silence_ms", alsa_board_is_es9219() ? START_SILENCE_ES9219_MS : 0);
+	if (ms < 0) {
+		return 0;
+	}
+	return ms > START_SILENCE_MAX_MS ? START_SILENCE_MAX_MS : ms;
+}
+
+// Writes the lead-in to `pcm` when it is the built-in DAC, PREPARED and empty.
+// Never on Bluetooth or a USB DAC, whose start is not this codec's, and never
+// under DoP: zero words are not DSD silence, and the marker the DAC locks on
+// would be missing from them.
+//
+// The stream starts on a full buffer (see open_pcm_device_now), so the
+// lead-in is kept a period short of it: these writes go into a stream that is
+// not running and return at once, and the music that follows is what starts it.
+static void pcm_write_start_silence(snd_pcm_t *pcm) {
+	if (!pcm || snd_pcm_state(pcm) != SND_PCM_STATE_PREPARED) {
+		return;
+	}
+	const char *name = snd_pcm_name(pcm);
+	if (!name || strcmp(name, AUDIO_DEFAULT_PCM) != 0 || get_dac_dop()) {
+		return;
+	}
+	int ms = start_silence_ms();
+	if (ms <= 0) {
+		return;
+	}
+
+	snd_pcm_uframes_t buffer = 0, period = 0;
+	if (snd_pcm_get_params(pcm, &buffer, &period) < 0 || buffer == 0 || period >= buffer) {
+		return;
+	}
+	// Something already queued: this is not the start of the stream.
+	snd_pcm_sframes_t avail = snd_pcm_avail(pcm);
+	if (avail < 0 || (snd_pcm_uframes_t)avail < buffer) {
+		return;
+	}
+	unsigned int rate = 0;
+	snd_pcm_hw_params_t *hw;
+	snd_pcm_hw_params_alloca(&hw);
+	if (snd_pcm_hw_params_current(pcm, hw) < 0 || snd_pcm_hw_params_get_rate(hw, &rate, NULL) < 0 || rate == 0) {
+		return;
+	}
+
+	snd_pcm_uframes_t want = (snd_pcm_uframes_t)((uint64_t)rate * (uint64_t)ms / 1000u);
+	if (want > buffer - period) {
+		want = buffer - period;
+	}
+
+	// One small block of zeros, written as many times as it takes: zero is
+	// silence in every signed format this card is opened in.
+	static char zeros[16384];
+	ssize_t frame_bytes = snd_pcm_frames_to_bytes(pcm, 1);
+	if (frame_bytes <= 0 || (size_t)frame_bytes > sizeof(zeros)) {
+		return;
+	}
+	snd_pcm_uframes_t block = sizeof(zeros) / (size_t)frame_bytes;
+	snd_pcm_uframes_t done = 0;
+	while (done < want) {
+		snd_pcm_uframes_t n = want - done < block ? want - done : block;
+		snd_pcm_sframes_t w = snd_pcm_writei(pcm, zeros, n);
+		if (w <= 0) {
+			break;
+		}
+		done += (snd_pcm_uframes_t)w;
+	}
+	if (done > 0) {
+		fprintf(stderr, "audio[%ld]: %lu ms of silence ahead of the stream while the DAC unmutes\n", log_ms(),
+				(unsigned long)(done * 1000u / rate));
+	}
+}
+
 static snd_pcm_sframes_t pcm_write_recover(snd_pcm_t **pcm, const void *buf, snd_pcm_uframes_t frames, int channels,
 										   int rate, int bits, snd_pcm_uframes_t *period) {
 	for (int attempt = 0; attempt < 8; attempt++) {
@@ -2428,6 +2521,10 @@ static snd_pcm_sframes_t pcm_write_recover(snd_pcm_t **pcm, const void *buf, snd
 					room = true; // ready (1) or error (<0): the writei will say which
 				}
 			}
+		}
+
+		if (room && !pcm_is_bluetooth(*pcm)) {
+			pcm_write_start_silence(*pcm);
 		}
 
 		snd_pcm_sframes_t written;
