@@ -1212,6 +1212,13 @@ static void albumkey_sql(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
 // record whose folder is marked as an audiobook while those are kept to the
 // Audiobooks page (temp.HIDDEN_ALBUMS, filled by hidden_albums_fill()).
 #define ALBUM_LISTED "album <> '' AND (album, album_key) NOT IN (SELECT album, album_key FROM temp.HIDDEN_ALBUMS)"
+// The same for the whole list of tracks, which is also what "shuffle all"
+// deals from: a book's chapters are not songs to land on at random. Asked per
+// track against the few rows of temp.HIDDEN_ALBUMS, by its primary key; IS for
+// the key, which an index from before album keys can still have empty.
+#define TRACK_LISTED \
+	"NOT EXISTS (SELECT 1 FROM temp.HIDDEN_ALBUMS h WHERE h.album = MEDIA_TABLE.album" \
+	" AND h.album_key IS MEDIA_TABLE.album_key)"
 
 // When the newest file of the ALBUM_GROUP_TABLE row `g` arrived: how new the
 // album is, for the lists that run by date.
@@ -2962,7 +2969,7 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 		return 0; // a search is read through a handle
 	}
 
-	char sql[512];
+	char sql[1024];
 	const char *col = filter_column(filter);
 	// Same choice the handles make, for the same reason (see list_sql): the two
 	// expressions order identically, one of them with an index behind it.
@@ -2980,7 +2987,8 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 			snprintf(sql, sizeof(sql), "SELECT name, path, artist FROM MEDIA_TABLE WHERE %s ORDER BY %s",
 					 filter_where(filter), order_sql);
 		} else {
-			snprintf(sql, sizeof(sql), "SELECT name, path, artist FROM MEDIA_TABLE ORDER BY %s", order_sql);
+			snprintf(sql, sizeof(sql), "SELECT name, path, artist FROM MEDIA_TABLE WHERE " TRACK_LISTED " ORDER BY %s",
+					 order_sql);
 		}
 	} else {
 		static const struct {
@@ -3247,7 +3255,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 			snprintf(sql, size, "SELECT %s FROM MEDIA_TABLE WHERE %s ORDER BY %s", select, filter_where(filter),
 					 order_sql);
 		} else {
-			snprintf(sql, size, "SELECT %s FROM MEDIA_TABLE ORDER BY %s", select, order_sql);
+			snprintf(sql, size, "SELECT %s FROM MEDIA_TABLE WHERE " TRACK_LISTED " ORDER BY %s", select, order_sql);
 		}
 		return;
 	}
@@ -3549,8 +3557,8 @@ library_index_t *library_index_open_filtered(library_list_t kind, library_filter
 		value = pattern;
 	}
 
-	char count_sql[PLAYLIST_TABLE_MAX + 256];
-	char rows_sql[PLAYLIST_TABLE_MAX + 256];
+	char count_sql[PLAYLIST_TABLE_MAX + 1024];
+	char rows_sql[PLAYLIST_TABLE_MAX + 1024];
 	char rows_select[64];
 	// A second column, for the A-Z buckets counted in this same pass.
 	//
