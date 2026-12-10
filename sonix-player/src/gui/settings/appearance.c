@@ -334,6 +334,13 @@ typedef struct {
 	void (*set)(bool on);
 } skin_extra_t;
 
+static bool glass_extras_wanted(void) { return theme_glass_menu_wanted() || theme_glass_panel_wanted(); }
+
+static void glass_extras_set(bool on) {
+	theme_set_glass_menu(on);
+	theme_set_glass_panel(on);
+}
+
 static const skin_extra_t SKIN_EXTRAS[] = {
 	// Mosaic: its pages as large words and plain lines instead of tiles and cards.
 	{"Textov\xC3\xBD vzhled", "Text look", "Slova m\xC3\xADsto dla\xC5\xBE" "dic, \xC5\x99\xC3\xA1" "dky bez karet.",
@@ -342,15 +349,11 @@ static const skin_extra_t SKIN_EXTRAS[] = {
 	{"Te\xC4\x8Dkov\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Dotted control centre",
 	 "Ikony, n\xC3\xA1zev a jas z te\xC4\x8D" "ek.", "Icons, title and brightness made of dots.",
 	 theme_nothing_dressed, theme_dot_panel_wanted, theme_set_dot_panel},
-	// Glass: the tiled pages as frosted tiles on a soft field of colour.
-	{"Sklen\xC4\x9Bn\xC3\xA9 menu", "Glass menu",
-	 "Pr\xC5\xAFhledn\xC3\xA9 dla\xC5\xBE" "dice na barevn\xC3\xA9m pozad\xC3\xAD.", "Frosted tiles on a field of colour.",
-	 theme_glass_dressed, theme_glass_menu_wanted, theme_set_glass_menu},
-	// Glass: the control centre (swipe down from the top) in frosted cards.
-	{"Sklen\xC4\x9Bn\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum", "Glass control centre",
-	 "Sklen\xC4\x9Bn\xC3\xA9 karty a svisl\xC3\xA9 posuvn\xC3\xADky jasu a hlasitosti.",
-	 "Frosted cards and tall brightness and volume sliders.", theme_glass_dressed, theme_glass_panel_wanted,
-	 theme_set_glass_panel},
+	// Glass: the tiled pages as frosted tiles on a soft field of colour, and the
+	// control centre (swipe down from the top) in frosted cards; one switch.
+	{"Sklen\xC4\x9Bn\xC3\xA9 menu a ovl\xC3\xA1" "dac\xC3\xAD centrum", "Glass menu and control centre",
+	 "Pr\xC5\xAFhledn\xC3\xA9 dla\xC5\xBE" "dice a sklen\xC4\x9Bn\xC3\xA9 ovl\xC3\xA1" "dac\xC3\xAD centrum.",
+	 "Frosted tiles and a frosted control centre.", theme_glass_dressed, glass_extras_wanted, glass_extras_set},
 };
 #define SKIN_EXTRA_COUNT ((int)(sizeof(SKIN_EXTRAS) / sizeof(SKIN_EXTRAS[0])))
 
@@ -358,17 +361,8 @@ static lv_obj_t *extra_card[SKIN_EXTRA_COUNT];
 static lv_obj_t *extra_toggle[SKIN_EXTRA_COUNT];
 static lv_obj_t *extra_note[SKIN_EXTRA_COUNT];
 
-static lv_obj_t *skinopts_screen;
-static lv_obj_t *skinopts_row; // on the Appearance page; only while the skin has any
 
 static void refresh_text_toggle(void) {
-	bool any = false;
-	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
-		any = any || (SKIN_EXTRAS[i].offered() && whole_skin_on());
-	}
-	if (skinopts_row) {
-		lv_obj_set_hidden(skinopts_row, !any);
-	}
 	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
 		if (!extra_toggle[i]) continue;
 		bool has = SKIN_EXTRAS[i].offered() && whole_skin_on();
@@ -911,21 +905,16 @@ void appearance_init(gui_config_t *cfg) {
 	// One switch for the whole look: with it on, a theme brings its font and
 	// icons along (Nothing its own, Sonix the built-in ones).
 	settingsrow_toggle(container, cz ? "Cel\xC3\xBD skin" : "Whole skin", &whole_toggle, whole_toggle_cb);
-	// ...and under it one row to a page of its own with what the skin now on
-	// can do beyond that (the switches out of the way, on their page).
-	skinopts_screen = lv_obj_create(NULL);
-	lv_obj_t *opts = settingsrow_page(skinopts_screen, cfg, cz ? "Mo\xC5\xBEnosti skinu" : "Skin options");
-	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
-		extra_card[i] = settingsrow_toggle(opts, cz ? SKIN_EXTRAS[i].name_cz : SKIN_EXTRAS[i].name_en, &extra_toggle[i], skin_extra_cb);
-		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
-		extra_note[i] = note && note[0] ? add_note(opts, note) : NULL;
-	}
-	switcher_attach_back_gesture(skinopts_screen);
-	skinopts_row = settingsrow_add(container, cz ? "Mo\xC5\xBEnosti cel\xC3\xA9ho skinu" : "Whole skin options", NULL,
-								   switch_screen_cb, skinopts_screen);
 	refresh_nothing_toggle();
 	add_note(container, cz ? "Motiv zm\xC4\x9Bn\xC3\xAD i p\xC3\xADsmo a ikony, ne jen barvy."
 						   : "A theme also changes the font and icons, not just the colours.");
+	// What the skin now on brings beyond that: one switch, shown only for it.
+	for (int i = 0; i < SKIN_EXTRA_COUNT; i++) {
+		extra_card[i] = settingsrow_toggle(container, cz ? SKIN_EXTRAS[i].name_cz : SKIN_EXTRAS[i].name_en, &extra_toggle[i], skin_extra_cb);
+		const char *note = cz ? SKIN_EXTRAS[i].note_cz : SKIN_EXTRAS[i].note_en;
+		extra_note[i] = note && note[0] ? add_note(container, note) : NULL;
+	}
+	refresh_text_toggle();
 
 	// The accent colour, as a row of coloured circles with more of them a tap
 	// away, and any colour at all under them: hue and saturation (from
