@@ -1012,7 +1012,7 @@ static int mosaic_player = -1;
 
 bool theme_mosaic_player_wanted(void) {
 	if (mosaic_player < 0) {
-		mosaic_player = config_get_bool("ui", "mosaic_player", theme_text_menu_wanted()) ? 1 : 0;
+		mosaic_player = config_get_bool("ui", "mosaic_player", theme_text_menu()) ? 1 : 0;
 		// The cover layout and the skin's own player are one choice, the later
 		// one winning; a setup with both on keeps the cover layout.
 		if (mosaic_player && config_get_int("player", "cover_screen", 0) != 0) {
