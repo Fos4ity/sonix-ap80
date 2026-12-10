@@ -179,6 +179,7 @@ static void cvs_init(void);
 static void cvs_cover_landed(const char *path);
 static void cvs_sync_texts(void);
 static void cvs_status(audio_status_t status);
+static void cvs_mode_paint(void);
 static void cvs_on_open(void);
 
 // The glass card is up when it is the layout picked on the Player style page,
@@ -5860,7 +5861,10 @@ bool player_current_is_favourite(void) {
 
 void player_toggle_favourite(void) { fav_btn_event_cb(NULL); }
 
-void player_mode_changed(void) { update_repeat_button(); }
+void player_mode_changed(void) {
+	update_repeat_button();
+	cvs_mode_paint();
+}
 
 const lyrics_t *player_current_lyrics(void) {
 	device_state_t state;

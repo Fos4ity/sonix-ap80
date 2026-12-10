@@ -57,6 +57,7 @@ static uint32_t cvs_spare_key;
 static lv_timer_t *cvs_top_timer;
 static lv_obj_t *cvs_pill;
 static lv_obj_t *cvs_pill_play; // the play / pause glyph in it
+static lv_obj_t *cvs_pill_shuffle, *cvs_pill_repeat; // the playback mode glyphs
 static bool cvs_pill_up;
 static lv_timer_t *cvs_pill_timer;
 static void cvs_show(void);
@@ -486,6 +487,11 @@ static void cvs_pill_show(void) {
 		return;
 	}
 	cvs_pill_build(); // the skin may have changed since
+	cvs_mode_paint();
+	// Books and podcasts play in order; their pill has no mode buttons.
+	bool music = player_kind() == PLAYER_KIND_MUSIC;
+	lv_obj_set_hidden(lv_obj_get_parent(cvs_pill_shuffle), !music);
+	lv_obj_set_hidden(lv_obj_get_parent(cvs_pill_repeat), !music);
 	cvs_pill_up = true;
 	lv_obj_set_hidden(cvs_pill, false);
 	cvs_pill_fade(true);
@@ -501,12 +507,100 @@ static void cvs_pill_idle_cb(lv_timer_t *t) {
 
 static void cvs_words_toggle(void);
 
+enum { CVS_PILL_SHUFFLE = 3, CVS_PILL_REPEAT = 4 }; // the mode buttons' ids
+enum { CVS_PILL_PLAIN, CVS_PILL_DOTS, CVS_PILL_METRO, CVS_PILL_GLASS }; // the pill's looks, see cvs_pill_look
+
+static int cvs_pill_built = -1; // the look the pill was made in
+
+static const void *cvs_glyph(const lv_image_dsc_t *icon) {
+	return cvs_pill_built == CVS_PILL_DOTS ? dotglyph_get(icon) : (const void *)icon;
+}
+
+// Shows the playback mode on the shuffle and repeat buttons: the glyph full
+// when the mode is on (in the accent on a plain card), faded when it is off.
+static void cvs_mode_paint(void) {
+	if (!cvs_pill_shuffle || !cvs_pill_repeat) {
+		return;
+	}
+	playback_mode_t m = playlist_get_mode();
+	bool shuf = m == PLAYBACK_MODE_SHUFFLE || m == PLAYBACK_MODE_SHUFFLE_REPEAT;
+	bool rep = m == PLAYBACK_MODE_REPEAT_ALL || m == PLAYBACK_MODE_REPEAT_ONE || m == PLAYBACK_MODE_SHUFFLE_REPEAT;
+	lv_image_set_src(cvs_pill_shuffle, cvs_glyph(&icon_shuffle));
+	lv_image_set_src(cvs_pill_repeat, cvs_glyph(m == PLAYBACK_MODE_REPEAT_ONE ? &icon_repeat_one
+												: rep						  ? &icon_repeat_all
+																			  : &icon_repeat_off));
+	lv_obj_t *glyphs[2] = {cvs_pill_shuffle, cvs_pill_repeat};
+	bool on[2] = {shuf, rep};
+	for (int i = 0; i < 2; i++) {
+		lv_obj_set_style_image_opa(glyphs[i], on[i] ? LV_OPA_COVER : LV_OPA_50, 0);
+		if (cvs_pill_built == CVS_PILL_PLAIN) {
+			lv_obj_remove_style(glyphs[i], &theme_style_icon, 0);
+			lv_obj_remove_local_style_prop(glyphs[i], LV_STYLE_IMAGE_RECOLOR, 0);
+			if (on[i]) {
+				lv_obj_set_style_image_recolor(glyphs[i], chrome_accent(), 0);
+				lv_obj_set_style_image_recolor_opa(glyphs[i], LV_OPA_COVER, 0);
+			} else {
+				lv_obj_add_style(glyphs[i], &theme_style_icon, 0);
+			}
+		}
+	}
+}
+
+// The same steps as the mode buttons of the other players: shuffle turns
+// shuffling on or off and keeps a whole-queue repeat; repeat goes whole
+// queue, this track, off (this track plays in order).
+static void cvs_mode_step(bool shuffle) {
+	if (player_kind() != PLAYER_KIND_MUSIC) {
+		return;
+	}
+	playback_mode_t m = playlist_get_mode();
+	playback_mode_t next;
+	if (shuffle) {
+		switch (m) {
+		case PLAYBACK_MODE_SHUFFLE:
+			next = PLAYBACK_MODE_NORMAL;
+			break;
+		case PLAYBACK_MODE_SHUFFLE_REPEAT:
+			next = PLAYBACK_MODE_REPEAT_ALL;
+			break;
+		case PLAYBACK_MODE_REPEAT_ALL:
+		case PLAYBACK_MODE_REPEAT_ONE:
+			next = PLAYBACK_MODE_SHUFFLE_REPEAT;
+			break;
+		default:
+			next = PLAYBACK_MODE_SHUFFLE;
+			break;
+		}
+	} else {
+		switch (m) {
+		case PLAYBACK_MODE_REPEAT_ALL:
+		case PLAYBACK_MODE_SHUFFLE_REPEAT:
+			next = PLAYBACK_MODE_REPEAT_ONE;
+			break;
+		case PLAYBACK_MODE_REPEAT_ONE:
+			next = PLAYBACK_MODE_NORMAL;
+			break;
+		case PLAYBACK_MODE_SHUFFLE:
+			next = PLAYBACK_MODE_SHUFFLE_REPEAT;
+			break;
+		default:
+			next = PLAYBACK_MODE_REPEAT_ALL;
+			break;
+		}
+	}
+	playlist_set_mode(next);
+	player_mode_changed();
+	cvs_mode_paint();
+}
+
 static void cvs_pill_btn_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active()) {
 		return;
 	}
 	int which = (int)(intptr_t)lv_event_get_user_data(e);
-	if (which == 2) {
+	if (which == CVS_PILL_SHUFFLE || which == CVS_PILL_REPEAT) {
+		cvs_mode_step(which == CVS_PILL_SHUFFLE);
+	} else if (which == 2) {
 		cvs_words_toggle();
 	} else if (which < 0) {
 		// A book with chapters steps by chapter, as the side keys do; the
@@ -528,7 +622,6 @@ static void cvs_pill_btn_cb(lv_event_t *e) {
 //                  outlined circles straight on the cover;
 //   Glass       -- a frosted capsule, white rim and white glyphs;
 //   any other   -- a card of the skin in use, play / pause on its accent.
-enum { CVS_PILL_PLAIN, CVS_PILL_DOTS, CVS_PILL_METRO, CVS_PILL_GLASS };
 
 static int cvs_pill_look(void) {
 	if (theme_nothing_dressed()) {
@@ -543,14 +636,10 @@ static int cvs_pill_look(void) {
 	return CVS_PILL_PLAIN;
 }
 
-static int cvs_pill_built = -1; // the look the pill was made in
-
-static const void *cvs_glyph(const lv_image_dsc_t *icon) {
-	return cvs_pill_built == CVS_PILL_DOTS ? dotglyph_get(icon) : (const void *)icon;
-}
-
 static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which, int look) {
 	bool play = which == 0;
+	// Six buttons share the pill: the ones round play are narrower than it.
+	int side = look == CVS_PILL_METRO ? 44 : 48;
 	lv_obj_t *btn = lv_obj_create(cvs_pill);
 	lv_obj_remove_style_all(btn);
 	lv_obj_set_scrollable(btn, false);
@@ -558,7 +647,7 @@ static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which, int look
 	lv_color_t glyph = lv_color_white();
 	switch (look) {
 	case CVS_PILL_DOTS:
-		lv_obj_set_size(btn, play ? 56 : 60, 56);
+		lv_obj_set_size(btn, play ? 56 : side, 56);
 		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_bg_color(btn, lv_color_white(), 0);
 		lv_obj_set_style_bg_opa(btn, play ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -566,7 +655,7 @@ static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which, int look
 		glyph = play ? lv_color_black() : lv_color_white();
 		break;
 	case CVS_PILL_METRO:
-		lv_obj_set_size(btn, play ? 64 : 52, play ? 64 : 52);
+		lv_obj_set_size(btn, play ? 56 : side, play ? 56 : side);
 		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_border_color(btn, lv_color_white(), 0);
 		lv_obj_set_style_border_width(btn, 2, 0);
@@ -575,7 +664,7 @@ static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which, int look
 		lv_obj_set_style_bg_opa(btn, LV_OPA_40, LV_STATE_PRESSED);
 		break;
 	case CVS_PILL_GLASS:
-		lv_obj_set_size(btn, play ? 56 : 60, 56);
+		lv_obj_set_size(btn, play ? 56 : side, 56);
 		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_bg_color(btn, lv_color_white(), 0);
 		lv_obj_set_style_bg_opa(btn, play ? LV_OPA_30 : LV_OPA_TRANSP, 0);
@@ -587,8 +676,8 @@ static lv_obj_t *cvs_pill_button(const lv_image_dsc_t *icon, int which, int look
 		}
 		break;
 	default:
-		lv_obj_set_size(btn, play ? 56 : 64, 56);
-		lv_obj_set_style_radius(btn, play ? LV_RADIUS_CIRCLE : 28, 0);
+		lv_obj_set_size(btn, play ? 56 : side, 56);
+		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
 		lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
 		if (play) {
 			lv_obj_add_style(btn, &theme_style_accent_bg, 0);
@@ -624,7 +713,7 @@ static void cvs_pill_build(void) {
 	int w = (int)lv_obj_get_width(player_screen);
 	cvs_pill = lv_obj_create(cvs_root);
 	lv_obj_remove_style_all(cvs_pill);
-	lv_obj_set_size(cvs_pill, LV_MIN(w - 44, 300), CVS_PILL_H);
+	lv_obj_set_size(cvs_pill, LV_MIN(w - 24, 340), CVS_PILL_H);
 	lv_obj_align(cvs_pill, LV_ALIGN_BOTTOM_MID, 0, -CVS_PILL_BOTTOM);
 	lv_obj_set_style_pad_hor(cvs_pill, 12, 0);
 	switch (look) {
@@ -659,12 +748,15 @@ static void cvs_pill_build(void) {
 	lv_obj_set_flex_align(cvs_pill, look == CVS_PILL_METRO ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_SPACE_EVENLY,
 						  LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	if (look == CVS_PILL_METRO) {
-		lv_obj_set_style_pad_column(cvs_pill, 14, 0);
+		lv_obj_set_style_pad_column(cvs_pill, 6, 0);
 	}
 	lv_obj_set_scrollable(cvs_pill, false);
+	cvs_pill_shuffle = cvs_pill_button(&icon_shuffle, CVS_PILL_SHUFFLE, look);
 	cvs_pill_button(&icon_skip_back, -1, look);
 	cvs_pill_play = cvs_pill_button(&icon_play, 0, look);
 	cvs_pill_button(&icon_skip_forward, 1, look);
+	cvs_pill_repeat = cvs_pill_button(&icon_repeat_off, CVS_PILL_REPEAT, look);
+	cvs_mode_paint();
 	// The words, over the cover itself: in and out.
 	cvs_pill_words = cvs_pill_button(&icon_files_text, 2, look);
 	lv_obj_set_style_image_opa(cvs_pill_words, cvs_words ? LV_OPA_COVER : LV_OPA_70, 0);
