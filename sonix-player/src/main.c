@@ -2179,6 +2179,11 @@ static void test_switch_cb(lv_timer_t *t) {
 	fprintf(stderr, "test: iconpack_count=%d\n", iconpack_count());
 	if (bar) fprintf(stderr, "test: iconpack_set(%s)=%d\n", bar + 1, iconpack_set(bar + 1));
 }
+static void test_open_player_cb(lv_timer_t *t) {
+	lv_timer_delete(t);
+	extern void player_sheet_open(bool animate);
+	player_sheet_open(true);
+}
 static void test_screen_cb(lv_timer_t *t) {
 	(void)t;
 	const char *which = getenv("SONIX_TEST_SCREEN");
@@ -2192,7 +2197,13 @@ static void test_screen_cb(lv_timer_t *t) {
 	}
 	// SONIX_TEST_SCREEN=page:<name> opens any screen exported as <name>_screen
 	// (looked up in the program itself, so new pages need no hook here).
+	if (getenv("SONIX_TEST_OPEN_PLAYER_MS")) {
+		lv_timer_create(test_open_player_cb, (uint32_t)atoi(getenv("SONIX_TEST_OPEN_PLAYER_MS")), NULL);
+	}
 	if (which && strncmp(which, "page:", 5) == 0) {
+		if (getenv("SONIX_TEST_PLAY")) {
+			device_state_play_file(getenv("SONIX_TEST_PLAY"));
+		}
 		char sym[96];
 		snprintf(sym, sizeof(sym), "%s_screen", which + 5);
 		lv_obj_t **scr = (lv_obj_t **)dlsym(RTLD_DEFAULT, sym);
