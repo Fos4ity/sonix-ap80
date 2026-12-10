@@ -2427,7 +2427,9 @@ int main(int argc, char **argv) {
 	tubesim_init();
 	// Gapless playback, before anything can start: the engine reads this at
 	// the end of every track.
-	audio_set_gapless(config_get_int("audio", "gapless", 0) != 0);
+	// On by default where the DAC mutes itself at every stream start (the
+	// ES9219): a held stream is what lets the next track begin without that.
+	audio_set_gapless(config_get_int("audio", "gapless", alsa_board_is_es9219() ? 1 : 0) != 0);
 	// True crossfade, off by default. It builds on gapless and only overlaps
 	// streams the decoder path can mix (see audio.h and crossfade.c).
 	audio_set_crossfade(config_get_bool("audio", "crossfade", false), (int)config_get_int("audio", "crossfade_seconds", 6));
