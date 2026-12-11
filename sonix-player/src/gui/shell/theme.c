@@ -1306,7 +1306,7 @@ void theme_set_nothing_player(int style) {
 }
 
 bool theme_turntable(void) {
-	return theme_nothing_player() != THEME_NOTHING_BASIC && !theme_text_menu();
+	return theme_nothing_player() != THEME_NOTHING_BASIC;
 }
 
 bool theme_cassette_wanted(void) { return theme_nothing_player() == THEME_NOTHING_CASSETTE; }
