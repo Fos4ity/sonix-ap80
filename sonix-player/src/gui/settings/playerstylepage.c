@@ -1,6 +1,7 @@
 #include "playerstylepage.h"
 
 #include <stdint.h>
+#include <string.h>
 
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
@@ -8,6 +9,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/config.h"
 
 lv_obj_t *playerstylepage_screen;
 
@@ -103,9 +105,7 @@ static void refresh_pills(void) {
 
 // One choice for what Now Playing shows: a layout, the cover, or the skin's
 // own player. Picking one puts every other away.
-static void layout_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) return;
-	int which = (int)(intptr_t)lv_event_get_user_data(e);
+static void layout_apply(int which) {
 	bool skin = which == LAYOUT_TURNTABLE || which == LAYOUT_CASSETTE || which == LAYOUT_MOSAIC;
 	theme_set_nothing_player(which == LAYOUT_TURNTABLE   ? THEME_NOTHING_RECORD
 							 : which == LAYOUT_CASSETTE ? THEME_NOTHING_CASSETTE
@@ -119,6 +119,36 @@ static void layout_cb(lv_event_t *e) {
 		player_layout_set(PLAYER_LAYOUT_STANDARD);
 	}
 	refresh_pills();
+}
+
+// What was picked here by hand is kept ([screen] player_choice), so that it
+// comes back when Whole skin is switched off again.
+static void layout_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) return;
+	int which = (int)(intptr_t)lv_event_get_user_data(e);
+	layout_apply(which);
+	config_set_int("screen", "player_choice", which);
+	config_save();
+}
+
+void playerstylepage_follow_skin(const char *skin) {
+	int which = PLAYER_LAYOUT_STANDARD;
+	if (skin && strncmp(skin, "Nothing", 7) == 0) {
+		which = LAYOUT_TURNTABLE;
+	} else if (skin && strncmp(skin, "Mosaic", 6) == 0) {
+		which = LAYOUT_MOSAIC;
+	} else if (skin && strncmp(skin, "Glass", 5) == 0) {
+		which = PLAYER_LAYOUT_POD;
+	}
+	layout_apply(which);
+}
+
+void playerstylepage_own_choice(void) {
+	int which = config_get_int("screen", "player_choice", -100);
+	if (which == -100) {
+		return; // nothing picked by hand yet: what is on stays
+	}
+	layout_apply(which);
 }
 
 static void page_shown_cb(lv_event_t *e) {

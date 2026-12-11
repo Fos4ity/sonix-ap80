@@ -289,6 +289,7 @@ static void apply_whole_skin(void) {
 		snprintf(skin, sizeof(skin), "%s", theme_skin_name(idx));
 		bool nothing = strcmp(skin, NOTHING_SKIN) == 0 || strcmp(skin, NOTHING_SKIN_LIGHT) == 0;
 		skin_asset(skin, have_iconpack, pack, sizeof(pack));
+		playerstylepage_follow_skin(skin);
 		if (nothing && have_font(NOTHING_FONT)) {
 			snprintf(font, sizeof(font), "%s", NOTHING_FONT);
 		} else {
@@ -406,6 +407,8 @@ static void whole_toggle_cb(lv_event_t *e) {
 		apply_whole_skin();
 		theme_batch_end();
 		toast_success(appearance_czech() ? "Cel\xC3\xBD skin: barvy, p\xC3\xADsmo a ikony" : "Whole skin: colours, font and icons");
+	} else {
+		playerstylepage_own_choice();
 	}
 	// Switched off, nothing above repaints, so the glass pages of the Glass
 	// skins are put on and taken off here.
