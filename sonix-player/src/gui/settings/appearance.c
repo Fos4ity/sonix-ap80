@@ -710,6 +710,10 @@ static void refresh_theme_widgets(void) {
 static void theme_picked(void) {
 	if (whole_skin_on()) {
 		apply_whole_skin();
+		// Every theme stepped to brings its player along, a plain one the
+		// standard player.
+		int idx = theme_get_skin();
+		playerstylepage_follow_skin(idx >= 0 && theme_has_whole_look() ? theme_skin_name(idx) : "");
 		refresh_font_row();
 		refresh_iconpack_row();
 	}
