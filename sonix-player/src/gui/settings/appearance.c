@@ -999,4 +999,14 @@ void appearance_init(gui_config_t *cfg) {
 	theme_register_refresh(refresh_theme_widgets);
 	theme_register_refresh(refresh_text_size_pills);
 	theme_register_refresh(refresh_accent_buttons);
+
+	// Worn whole, a skin with a player of its own starts with it; with Whole
+	// skin off the player picked by hand stays.
+	int idx = theme_get_skin();
+	if (idx >= 0 && whole_skin_on() && theme_has_whole_look()) {
+		const char *skin = theme_skin_name(idx);
+		if (strncmp(skin, "Nothing", 7) == 0 || strncmp(skin, "Mosaic", 6) == 0 || skin_name_is_glass(skin)) {
+			playerstylepage_follow_skin(skin);
+		}
+	}
 }
