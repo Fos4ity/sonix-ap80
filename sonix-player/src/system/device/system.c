@@ -986,6 +986,12 @@ static void card_databases_attach(const char *root) {
 	btlog_card_attach(root);
 
 	printf("storage: card databases reopened on %s\n", root);
+
+#ifndef HOST_BUILD
+	// USB storage is set up at start-up only when a card is there; a card that
+	// arrives later brings it up here (a no-op once it runs).
+	usb_start(storage_sd_device(), storage_sd_root());
+#endif
 }
 
 void storage_card_files_recheck(void) {
