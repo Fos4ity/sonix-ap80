@@ -4,7 +4,9 @@
 // out from under it. It lies over whichever player the skin and the layout
 // bring, so it works the same in all of them.
 //
-// One look: the sleeve cropped to the shape of the screen, edge to edge. A
+// The sleeve fills the screen, cropped, edge to edge; two fingers pinch it
+// smaller, down to the whole sleeve, with black or the sleeve blurred around
+// it (Player style), and back out. The zoom is kept for every track. A
 // swipe up brings a pill of playback controls over the bottom of the cover, a
 // swipe down puts it away. Picked as a player layout, it is the whole of Now
 // Playing: the player under it shows only for a track with no artwork.
@@ -32,6 +34,13 @@ static lv_obj_t *cvs_artist;
 static lv_obj_t *cvs_handle;
 static lv_obj_t *cvs_state; // pause mark beside the title while paused
 static cover_image_t cvs_bg_pic, cvs_art_pic;
+// cvs_bg_pic is the screen as shown: the sleeve at the kept zoom on its
+// surround. The whole sleeve (cvs_art_pic) and the surround alone
+// (cvs_under_pic, none for black) are kept beside it for a pinch to work on.
+static cover_image_t cvs_under_pic;
+static int cvs_zoom_live;		  // the zoom under the fingers
+static int cvs_zoom_from;		  // where this pinch started
+static unsigned cvs_compose_gen;  // the newest picture asked for at a new zoom
 static bool cvs_have;	  // pictures for the track playing are in place
 static bool cvs_up;		  // the cover is over the player
 static bool cvs_dragged;  // this press became the pull up: no tap follows
@@ -50,7 +59,7 @@ static uint32_t cvs_key;   // the sleeve they were made from, see cvs_cover_key(
 // The pictures shown before the ones in place, kept so that going back to
 // them -- a book and the music beside it, a track without a sleeve between
 // two with -- is a swap rather than another decode of the sleeve.
-static cover_image_t cvs_spare_bg, cvs_spare_art;
+static cover_image_t cvs_spare_bg, cvs_spare_art, cvs_spare_under;
 static int cvs_spare_mode = -1;
 static bool cvs_quick; // the picture in place is the player's sleeve, stretched, until the real one is made
 static uint32_t cvs_spare_key;
@@ -94,14 +103,32 @@ static player_cover_screen_t cvs_mode(void) {
 
 player_cover_screen_t player_cover_screen_get(void) { return cvs_mode(); }
 
+static int cvs_zoom_kept(void) {
+	long v = config_get_int("player", "cover_zoom", COVER_ZOOM_FILL);
+	return v < 0 ? 0 : v > COVER_ZOOM_FILL ? COVER_ZOOM_FILL : (int)v;
+}
+
+player_cover_edges_t player_cover_edges_get(void) {
+	long v = config_get_int("player", "cover_edges", PLAYER_COVER_EDGES_BLUR);
+	return v == PLAYER_COVER_EDGES_BLACK ? PLAYER_COVER_EDGES_BLACK : PLAYER_COVER_EDGES_BLUR;
+}
+
+// What a set of pictures was made for: the surround. The zoom is not part of
+// it: a new zoom is only a new picture of the screen, made from the same ones.
+static int cvs_look(void) { return 10 + (int)player_cover_edges_get(); }
+
 typedef struct {
 	unsigned generation;
 	int mode;
 	int w, h;
+	int zoom;
+	bool blur;		   // make the surround from the sleeve, blurred
+	bool compose_only; // art and under given: only the screen's picture is made
+	unsigned compose_gen;
 	char path[512];
 	uint32_t key;
 	cover_image_t src; // the player's own cover, should the file give nothing
-	cover_image_t art, bg;
+	cover_image_t art, bg, under;
 } cvs_job_t;
 
 static void cvs_unset_images(void) {
@@ -117,8 +144,10 @@ static void cvs_free_pics(void) {
 	cvs_unset_images();
 	cover_free(&cvs_bg_pic);
 	cover_free(&cvs_art_pic);
+	cover_free(&cvs_under_pic);
 	cover_free(&cvs_spare_bg);
 	cover_free(&cvs_spare_art);
+	cover_free(&cvs_spare_under);
 	cvs_spare_mode = -1;
 	cvs_quick = false;
 	cvs_have = false;
@@ -131,6 +160,7 @@ static void cvs_stash_pics(void) {
 		// A stand-in is not worth keeping.
 		cover_free(&cvs_bg_pic);
 		cover_free(&cvs_art_pic);
+		cover_free(&cvs_under_pic);
 		cvs_quick = false;
 		cvs_have = false;
 		return;
@@ -140,12 +170,15 @@ static void cvs_stash_pics(void) {
 	}
 	cover_free(&cvs_spare_bg);
 	cover_free(&cvs_spare_art);
+	cover_free(&cvs_spare_under);
 	cvs_spare_bg = cvs_bg_pic;
 	cvs_spare_art = cvs_art_pic;
+	cvs_spare_under = cvs_under_pic;
 	cvs_spare_mode = cvs_built_mode;
 	cvs_spare_key = cvs_key;
 	memset(&cvs_bg_pic, 0, sizeof(cvs_bg_pic));
 	memset(&cvs_art_pic, 0, sizeof(cvs_art_pic));
+	memset(&cvs_under_pic, 0, sizeof(cvs_under_pic));
 	cvs_have = false;
 }
 
@@ -164,6 +197,7 @@ static uint32_t cvs_cover_key(void) {
 static void cvs_put_in_place(void) {
 	cvs_bg_pic.dsc.data = cvs_bg_pic.pixels; // struct moved, buffer didn't
 	cvs_art_pic.dsc.data = cvs_art_pic.pixels;
+	cvs_under_pic.dsc.data = cvs_under_pic.pixels;
 	// A stand-in is the small sleeve, blown up to fill the screen; a made
 	// picture is the screen's own size.
 	if (cvs_bg_pic.pixels) {
@@ -175,7 +209,7 @@ static void cvs_put_in_place(void) {
 	if (!cvs_quick) {
 		lv_image_set_scale(cvs_bg, LV_SCALE_NONE);
 	}
-	if (cvs_art_pic.pixels) {
+	if (cvs_art_pic.pixels && !cvs_quick) {
 		lv_image_set_src(cvs_art, &cvs_art_pic.dsc);
 	}
 	cvs_have = true;
@@ -195,6 +229,14 @@ static void cvs_hide_now(void) {
 	lv_obj_set_style_translate_y(cvs_root, 0, 0);
 	lv_obj_set_hidden(cvs_root, true);
 	cvs_up = false;
+	if (cvs_pinching) {
+		cvs_pinching = false;
+		lv_obj_set_hidden(cvs_art, true);
+		if (cvs_bg_pic.pixels) {
+			lv_image_set_src(cvs_bg, &cvs_bg_pic.dsc);
+		}
+	}
+	pinch_stop();
 	cvs_words_set(false);
 	cvs_pill_hide();
 	if (cvs_top_timer) {
@@ -202,30 +244,58 @@ static void cvs_hide_now(void) {
 	}
 }
 
-static void cvs_place(void) {
+// The whole sleeve drawn by LVGL at the zoom under the fingers, over the
+// surround: only while a pinch is on, until the picture at the new zoom is
+// made. Otherwise the screen is the one picture, drawn as it is.
+static void cvs_zoom_paint(void) {
 	int w = (int)lv_obj_get_width(player_screen), h = (int)lv_obj_get_height(player_screen);
-	bool whole = cvs_built_mode == PLAYER_COVER_SCREEN_WHOLE && cvs_art_pic.pixels;
-	lv_obj_set_hidden(cvs_art, !whole);
-	if (whole) {
-		// The sleeve in the upper part, its middle a little above the
-		// screen's, so the title has the room under it.
-		int size = w;
-		lv_obj_set_size(cvs_art, size, size);
-		lv_obj_set_pos(cvs_art, 0, LV_MAX(0, (h - CVS_SHADE_H + 60 - size) / 2));
+	int x, y, dw, dh;
+	cover_zoom_rect((int)cvs_art_pic.dsc.header.w, (int)cvs_art_pic.dsc.header.h, w, h, cvs_zoom_live, &x, &y, &dw,
+					&dh);
+	lv_obj_set_pos(cvs_art, x, y);
+	lv_obj_set_size(cvs_art, dw, dh);
+}
+
+static void cvs_place(void) {
+	bool live = cvs_pinching && cvs_art_pic.pixels;
+	lv_obj_set_hidden(cvs_art, !live);
+	if (live) {
+		cvs_zoom_paint();
 	}
+}
+
+static void cvs_job_free(cvs_job_t *job) {
+	cover_free(&job->art);
+	cover_free(&job->bg);
+	cover_free(&job->under);
+	cover_free(&job->src);
+	free(job);
 }
 
 static void cvs_arrived(void *user) {
 	cvs_job_t *job = user;
 	if (job->generation != cvs_generation || !cvs_root || (!job->bg.pixels && !job->art.pixels)) {
-		cover_free(&job->art);
-		cover_free(&job->bg);
-		free(job);
+		cvs_job_free(job);
+		return;
+	}
+	if (job->compose_only) {
+		// The same sleeve at a new zoom: only the screen's picture changes.
+		if (job->compose_gen != cvs_compose_gen || cvs_pinching || !job->bg.pixels || cvs_quick) {
+			cvs_job_free(job);
+			return;
+		}
+		lv_image_set_src(cvs_bg, NULL);
+		cover_free(&cvs_bg_pic);
+		cvs_bg_pic = job->bg;
+		memset(&job->bg, 0, sizeof(job->bg));
+		cvs_job_free(job);
+		cvs_put_in_place();
 		return;
 	}
 	cvs_stash_pics();
 	cvs_bg_pic = job->bg;
 	cvs_art_pic = job->art;
+	cvs_under_pic = job->under;
 	cvs_quick = false;
 	cvs_built_mode = job->mode;
 	cvs_key = job->key;
@@ -237,32 +307,83 @@ static void cvs_arrived(void *user) {
 static void *cvs_worker(void *arg) {
 	cvs_job_t *job = arg;
 	thread_be_low_priority("cover screen");
-	bool ok = false;
-	if (job->mode == PLAYER_COVER_SCREEN_FILL) {
-		ok = job->path[0] && cover_load_for_file(job->path, job->w, job->h, COVER_FIT_COVER, &job->bg);
-		if (!ok) {
-			job->mode = PLAYER_COVER_SCREEN_WHOLE; // nothing to crop: the player's own sleeve, whole
+	if (!job->compose_only) {
+		// The whole sleeve, as big as the screen is tall: filling the screen
+		// needs no more, and the decode never blows a small one up.
+		bool ok = job->path[0] && cover_load_for_file(job->path, job->h, job->h, COVER_FIT_CONTAIN, &job->art);
+		if (!ok && job->src.pixels) {
+			job->art = job->src; // the player's own sleeve, should the file give nothing
+			memset(&job->src, 0, sizeof(job->src));
+		}
+		if (job->art.pixels) {
+			job->art.dsc.data = job->art.pixels;
+			if (job->blur) {
+				cover_blur_fill(&job->art, job->w, job->h, &job->under);
+			}
 		}
 	}
-	if (job->mode == PLAYER_COVER_SCREEN_WHOLE) {
-		ok = job->path[0] && cover_load_for_file(job->path, job->w, job->w, COVER_FIT_CONTAIN, &job->art);
-		if (!ok && job->src.pixels) {
-			job->art = job->src;
-			memset(&job->src, 0, sizeof(job->src));
-			ok = true;
-		}
-		if (ok) {
-			job->art.dsc.data = job->art.pixels;
-			cover_blur_fill(&job->art, job->w, job->h, &job->bg);
-		}
+	if (job->art.pixels) {
+		job->art.dsc.data = job->art.pixels;
+		job->under.dsc.data = job->under.pixels;
+		cover_compose_zoomed(&job->art, job->under.pixels ? &job->under : NULL, job->w, job->h, job->zoom, &job->bg);
 	}
 	cover_free(&job->src);
+	if (job->compose_only) {
+		cover_free(&job->art); // copies: the ones in place stay where they are
+		cover_free(&job->under);
+	}
 	if (!gui_post(cvs_arrived, job)) {
-		cover_free(&job->art);
-		cover_free(&job->bg);
-		free(job);
+		cvs_job_free(job);
 	}
 	return NULL;
+}
+
+static void cvs_start_job(cvs_job_t *job) {
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, cvs_worker, job) == 0) {
+		pthread_detach(thread);
+	} else {
+		cvs_job_free(job);
+	}
+}
+
+static bool cvs_copy_pic(const cover_image_t *from, cover_image_t *to) {
+	memset(to, 0, sizeof(*to));
+	if (!from->pixels) {
+		return true;
+	}
+	*to = *from;
+	to->pixels = malloc(from->dsc.data_size);
+	if (!to->pixels) {
+		memset(to, 0, sizeof(*to));
+		return false;
+	}
+	memcpy(to->pixels, from->pixels, from->dsc.data_size);
+	to->dsc.data = to->pixels;
+	return true;
+}
+
+// The screen's picture again from the sleeve in place, at the kept zoom.
+static void cvs_compose(void) {
+	if (!cvs_art_pic.pixels || cvs_quick) {
+		return;
+	}
+	cvs_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	if (!cvs_copy_pic(&cvs_art_pic, &job->art) || !cvs_copy_pic(&cvs_under_pic, &job->under)) {
+		cvs_job_free(job);
+		return;
+	}
+	job->compose_only = true;
+	job->compose_gen = ++cvs_compose_gen;
+	job->generation = cvs_generation;
+	job->key = cvs_key;
+	job->zoom = cvs_zoom_kept();
+	job->w = (int)lv_obj_get_width(player_screen);
+	job->h = (int)lv_obj_get_height(player_screen);
+	cvs_start_job(job);
 }
 
 // The player's sleeve has landed for `path` (NULL: the track has none).
@@ -281,26 +402,31 @@ static void cvs_cover_landed(const char *path) {
 		return;
 	}
 	uint32_t key = cvs_cover_key();
-	if (cvs_have && (cvs_bg_pic.pixels || cvs_art_pic.pixels) && (int)mode == cvs_built_mode && key == cvs_key) {
+	int look = cvs_look();
+	if (cvs_have && (cvs_bg_pic.pixels || cvs_art_pic.pixels) && look == cvs_built_mode && key == cvs_key) {
 		snprintf(cvs_path, sizeof(cvs_path), "%s", path);
 		return;
 	}
-	if ((int)mode == cvs_spare_mode && key == cvs_spare_key && (cvs_spare_bg.pixels || cvs_spare_art.pixels)) {
+	if (look == cvs_spare_mode && key == cvs_spare_key && (cvs_spare_bg.pixels || cvs_spare_art.pixels)) {
 		// Back to the pictures shown before these: swapped in at once, and
 		// whatever is still being made for another track is dropped.
 		cvs_generation++;
-		cover_image_t bg = cvs_spare_bg, art = cvs_spare_art;
+		cover_image_t bg = cvs_spare_bg, art = cvs_spare_art, under = cvs_spare_under;
 		memset(&cvs_spare_bg, 0, sizeof(cvs_spare_bg));
 		memset(&cvs_spare_art, 0, sizeof(cvs_spare_art));
+		memset(&cvs_spare_under, 0, sizeof(cvs_spare_under));
 		cvs_spare_mode = -1;
 		cvs_stash_pics();
 		cvs_bg_pic = bg;
 		cvs_art_pic = art;
-		cvs_built_mode = (int)mode;
+		cvs_under_pic = under;
+		cvs_built_mode = look;
 		cvs_key = key;
 		snprintf(cvs_path, sizeof(cvs_path), "%s", path);
 		printf("cover screen: earlier pictures back for %s\n", path);
 		cvs_put_in_place();
+		// Made at the zoom of its day: again at today's.
+		cvs_compose();
 		return;
 	}
 	cvs_job_t *job = calloc(1, sizeof(*job));
@@ -318,14 +444,16 @@ static void cvs_cover_landed(const char *path) {
 			cvs_stash_pics();
 			cvs_bg_pic = quick;
 			cvs_quick = true;
-			cvs_built_mode = (int)mode;
+			cvs_built_mode = look;
 			cvs_key = key;
 			cvs_put_in_place();
 		}
 	}
 	job->generation = ++cvs_generation;
 	job->key = key;
-	job->mode = (int)mode;
+	job->mode = look;
+	job->zoom = cvs_zoom_kept();
+	job->blur = player_cover_edges_get() == PLAYER_COVER_EDGES_BLUR;
 	job->w = (int)lv_obj_get_width(player_screen);
 	job->h = (int)lv_obj_get_height(player_screen);
 	snprintf(job->path, sizeof(job->path), "%s", path);
@@ -338,13 +466,7 @@ static void cvs_cover_landed(const char *path) {
 	} else {
 		memset(&job->src, 0, sizeof(job->src));
 	}
-	pthread_t thread;
-	if (pthread_create(&thread, NULL, cvs_worker, job) == 0) {
-		pthread_detach(thread);
-	} else {
-		cover_free(&job->src);
-		free(job);
-	}
+	cvs_start_job(job);
 }
 
 // One line, cut with dots: a name that holds a line break (several artists,
@@ -777,6 +899,83 @@ static void cvs_hint(void) {
 }
 
 // Puts the cover over the player, as Now Playing opens.
+#define CVS_DOUBLE_TAP_MS 400 // the second tap of a double tap comes within this
+static uint32_t cvs_tap_at; // when the last lone tap was, 0 for none
+
+// Two fingers on the cover: the sleeve follows them, from filling the screen
+// down to the whole sleeve on its surround. Let go and the zoom is kept, and
+// the screen's picture is made again at it.
+static void cvs_pinch_cb(pinch_phase_t phase, float ratio) {
+	int w = (int)lv_obj_get_width(player_screen), h = (int)lv_obj_get_height(player_screen);
+	if (phase == PINCH_BEGIN) {
+		if (!cvs_up || !cvs_art_pic.pixels || cvs_quick || cvs_words || player_sheet_drag_active()) {
+			return;
+		}
+		cvs_pinching = true;
+		cvs_dragged = true; // whatever the first finger did is not a tap
+		cvs_tap_at = 0;
+		cvs_zoom_from = cvs_zoom_live = cvs_zoom_kept();
+		// The surround alone under the sleeve LVGL zooms.
+		if (cvs_under_pic.pixels) {
+			lv_image_set_src(cvs_bg, &cvs_under_pic.dsc);
+		} else {
+			lv_image_set_src(cvs_bg, NULL);
+		}
+		lv_image_set_inner_align(cvs_bg, LV_IMAGE_ALIGN_CENTER);
+		lv_image_set_scale(cvs_bg, LV_SCALE_NONE);
+		lv_image_set_src(cvs_art, &cvs_art_pic.dsc);
+		cvs_place();
+		return;
+	}
+	if (!cvs_pinching) {
+		return;
+	}
+	if (phase == PINCH_MOVE) {
+		// How much bigger the sleeve gets from the whole of it to filling the
+		// screen: the zoom runs over that ratio, as the fingers do.
+		double aw = cvs_art_pic.dsc.header.w, ah = cvs_art_pic.dsc.header.h;
+		double sx = w / aw, sy = h / ah;
+		double span = log((sx > sy ? sx : sy) / (sx < sy ? sx : sy));
+		int z = cvs_zoom_from;
+		if (span > 0.01 && ratio > 0.0f) {
+			z = cvs_zoom_from + (int)(COVER_ZOOM_FILL * log(ratio) / span);
+		} else if (ratio > 0.0f) {
+			z = ratio < 1.0f ? 0 : COVER_ZOOM_FILL;
+		}
+		z = LV_CLAMP(0, z, COVER_ZOOM_FILL);
+		if (z != cvs_zoom_live) {
+			cvs_zoom_live = z;
+			cvs_zoom_paint();
+		}
+		return;
+	}
+	// PINCH_END: close to either end is that end.
+	cvs_pinching = false;
+	int z = cvs_zoom_live;
+	if (z >= COVER_ZOOM_FILL - 60) {
+		z = COVER_ZOOM_FILL;
+	} else if (z <= 60) {
+		z = 0;
+	}
+	cvs_zoom_live = z;
+	cvs_zoom_paint(); // the sleeve stays drawn at the new zoom...
+	if (z != cvs_zoom_kept()) {
+		config_set_int("player", "cover_zoom", z);
+		config_save();
+	}
+	// ...until the picture made at it arrives (cvs_arrived puts it in place).
+	lv_obj_set_hidden(cvs_art, false);
+	cvs_compose();
+}
+
+void player_cover_edges_set(player_cover_edges_t edges) {
+	config_set_int("player", "cover_edges", (int)edges);
+	config_save();
+	if (cvs_mode() != PLAYER_COVER_SCREEN_OFF && cvs_root) {
+		player_cover_screen_set(cvs_mode()); // made again with the new surround
+	}
+}
+
 static void cvs_show(void) {
 	if (!cvs_root || cvs_mode() == PLAYER_COVER_SCREEN_OFF || !cvs_have) {
 		return;
@@ -789,11 +988,10 @@ static void cvs_show(void) {
 	lv_obj_move_foreground(cvs_root);
 	cvs_up = true;
 	lv_timer_resume(cvs_top_timer);
+	pinch_listen(cvs_pinch_cb);
 	cvs_hint();
 }
 
-#define CVS_DOUBLE_TAP_MS 400 // the second tap of a double tap comes within this
-static uint32_t cvs_tap_at; // when the last lone tap was, 0 for none
 
 static void cvs_press_cb(lv_event_t *e) {
 	lv_indev_t *indev = lv_indev_active();
@@ -803,6 +1001,10 @@ static void cvs_press_cb(lv_event_t *e) {
 	lv_point_t at;
 	lv_indev_get_point(indev, &at);
 	lv_event_code_t code = lv_event_get_code(e);
+	if (cvs_pinching || (pinch_active() && code != LV_EVENT_PRESSED)) {
+		cvs_dragged = true; // two fingers: neither a tap nor a swipe
+		return;
+	}
 	if (code == LV_EVENT_PRESSED) {
 		cvs_from = at;
 		cvs_dragged = false;

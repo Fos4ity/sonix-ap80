@@ -31,6 +31,7 @@
 #include "src/system/device/power.h"
 #include "src/system/device/system.h"
 #include "src/system/input/keymap.h"
+#include "src/system/input/pinch.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/gearboy/gearboy.h"
 #include "src/system/streaming/radio.h"
@@ -180,6 +181,7 @@ static lv_obj_t *cvs_lyrics_anchor(void);
 static bool cvs_words_showing(void);
 static void cvs_words_wanted(void);
 static bool cvs_up;
+static bool cvs_pinching; // two fingers are zooming the cover screen
 // The cover screen over Now Playing (coverscreen.inc, included beside them).
 static void cvs_init(void);
 static void cvs_cover_landed(const char *path);
@@ -6696,7 +6698,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 		// vertical it stays a scroll -- no more sideways shimmy of the page
 		// during a fast flick.
 		if (!drag_committed) {
-			if (lv_indev_get_scroll_obj(indev)) {
+			if (lv_indev_get_scroll_obj(indev) || cvs_pinching) {
 				dragging = false;
 				return;
 			}

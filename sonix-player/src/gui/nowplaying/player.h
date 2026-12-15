@@ -121,6 +121,14 @@ typedef enum {
 } player_cover_screen_t;
 player_cover_screen_t player_cover_screen_get(void);
 void player_cover_screen_set(player_cover_screen_t mode);
+// What is around the sleeve on the cover screen once two fingers pinch it
+// smaller than the screen.
+typedef enum {
+	PLAYER_COVER_EDGES_BLACK = 0,
+	PLAYER_COVER_EDGES_BLUR = 1, // the sleeve itself, blurred
+} player_cover_edges_t;
+player_cover_edges_t player_cover_edges_get(void);
+void player_cover_edges_set(player_cover_edges_t edges);
 
 player_double_tap_action_t player_double_tap_get(void);
 void player_double_tap_set(player_double_tap_action_t action);
