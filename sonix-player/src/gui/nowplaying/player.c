@@ -6246,6 +6246,13 @@ void player_output_unplugged(const char *what) {
 
 // A pause and not a stop, and for the same reason as the one above: the point
 // of falling asleep to something is finding it where it was in the morning.
+// Set to switch off, the player goes down after the pause, the position kept.
+static void sleep_power_off_cb(void *user) {
+	(void)user;
+	printf("player: sleep timer ran out; switching off\n");
+	power_shutdown();
+}
+
 static void sleep_timer_cb(lv_timer_t *timer) {
 	(void)timer;
 	sleeptimer_check_auto();
@@ -6268,11 +6275,13 @@ static void sleep_timer_cb(lv_timer_t *timer) {
 		audio_pause();
 		apply_playback_status(AUDIO_STATUS_PAUSED);
 		audiobook_note_position(state.progress_current_secs, 0, true);
-		return;
+	} else {
+		audio_pause();
+		apply_playback_status(AUDIO_STATUS_PAUSED);
 	}
-
-	audio_pause();
-	apply_playback_status(AUDIO_STATUS_PAUSED);
+	if (sleeptimer_powers_off()) {
+		gui_post(sleep_power_off_cb, NULL); // after this tick, with the pause settled
+	}
 }
 
 // The artist line again, after "Use track artist" has been switched. Not a

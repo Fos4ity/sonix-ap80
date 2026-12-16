@@ -205,16 +205,11 @@ void power_shutdown(void);
 // charger_run() -- and this is the only place that knows them.
 void power_set_charging_allowed(bool allowed);
 
+// Whether the automatic power-off is switched on.
+bool power_auto_off_enabled(void);
+
 // Powers the device off after `minutes` with no input and nothing playing.
 void power_set_auto_off(bool enabled, uint32_t minutes);
-
-// With this on, music playing does not hold the automatic power-off back: it
-// counts from the moment the screen went dark, playing or not, like a sleep
-// timer that is always set. Anything else that keeps the player busy (the USB
-// DAC, a copy, an update) still holds it.
-void power_set_auto_off_while_playing(bool on);
-bool power_auto_off_while_playing(void);
-bool power_auto_off_enabled(void);
 
 void power_set_screen_off_enabled(bool enabled);
 void power_set_screen_off_timeout(uint32_t ms);

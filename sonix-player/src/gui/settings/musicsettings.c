@@ -2126,9 +2126,25 @@ static void endless_shuffle_cb(lv_event_t *e) {
 // stretch that suits one is not the one that suits another.
 static settingsrow_duration_t sleep_row;
 
+// What the timers do at the end: pause, or pause and switch the player off.
+static lv_obj_t *sleep_end_card, *sleep_end_pill[2];
+
 static void sleep_refresh(void) {
 	settingsrow_duration_expanded(&sleep_row, sleeptimer_enabled(SLEEPTIMER_MUSIC));
 	settingsrow_duration_repaint(&sleep_row);
+	if (sleep_end_card) {
+		bool off = sleeptimer_powers_off();
+		settingsrow_pill_active(sleep_end_pill[0], !off);
+		settingsrow_pill_active(sleep_end_pill[1], off);
+	}
+}
+
+static void sleep_end_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	sleeptimer_set_powers_off(lv_event_get_user_data(e) != NULL);
+	sleep_refresh();
 }
 
 static void sleep_toggle_cb(lv_event_t *e) {
@@ -2202,6 +2218,10 @@ static void build_playback_page(gui_config_t *cfg) {
 	// switch the way the screensaver's two pills are.
 	settingsrow_toggle_duration(container, "sleep_timer", sleep_toggle_cb, sleep_wheel_cb, &sleep_row);
 	settingsrow_duration_set_minutes(&sleep_row, sleeptimer_minutes(SLEEPTIMER_MUSIC));
+	lv_obj_t *end_pills;
+	sleep_end_card = settingsrow_pills(container, "sleep_timer_end", &end_pills);
+	sleep_end_pill[0] = settingsrow_pill(end_pills, "sleep_timer_end_pause", 0, sleep_end_cb);
+	sleep_end_pill[1] = settingsrow_pill(end_pills, "sleep_timer_end_power_off", 1, sleep_end_cb);
 	sleep_refresh();
 	theme_register_refresh(sleep_refresh);
 	build_auto_sleep_rows(container);

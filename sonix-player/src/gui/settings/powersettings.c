@@ -49,8 +49,6 @@ static const int STANDBY_AFTER[] = {1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 45, 60, 7
 
 static lv_obj_t *charge_value, *charge_slider;
 static lv_obj_t *auto_off_switch, *auto_off_value, *auto_off_slider, *auto_off_card;
-// When it may switch off: only idle, or during playback too. One choice.
-static lv_obj_t *auto_off_when_card, *auto_off_when_pill[2];
 static lv_obj_t *led_on_switch, *led_off_switch, *led_off_card;
 static lv_obj_t *key_lock_switch;
 static lv_obj_t *saver_switch;
@@ -60,7 +58,6 @@ static lv_obj_t *standby_input_layer, *standby_input_field;
 static keyboard_t *standby_input_keyboard;
 static bool standby_slider_syncing;
 static lv_obj_t *charge_note;
-static bool auto_off_note_is_ours; // the note under the cards speaks of the power-off, not the charger
 static lv_obj_t *axp_limit_switch, *axp_current_switch; // the R1's two, instead of the slider
 
 // --- reading the saved values ---
@@ -215,7 +212,6 @@ void powersettings_apply(void) {
 	}
 
 	power_set_auto_off(config_get_bool("power", "auto_off", false), (uint32_t)AUTO_OFF[auto_off_index()].minutes);
-	power_set_auto_off_while_playing(config_get_bool("power", "auto_off_playing", false));
 
 	// Suspend-to-RAM standby, on by default: saves battery by suspending the
 	// player shortly after the screen goes off.
@@ -288,23 +284,6 @@ static void refresh_labels(void) {
 		lv_obj_remove_state(auto_off_switch, LV_STATE_CHECKED);
 	}
 	settingsrow_toggle_slider_expanded(auto_off_card, auto_off);
-	bool playing_too = config_get_bool("power", "auto_off_playing", false);
-	settingsrow_pill_active(auto_off_when_pill[0], !playing_too);
-	settingsrow_pill_active(auto_off_when_pill[1], playing_too);
-	lv_obj_set_hidden(auto_off_when_card, !auto_off);
-	if (charge_note && auto_off_note_is_ours) {
-		lv_label_set_text(charge_note, tr(auto_off && playing_too ? "power_auto_off_playing_note" : "power_auto_off_note"));
-	}
-}
-
-static void auto_off_when_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) {
-		return;
-	}
-	config_set_bool("power", "auto_off_playing", (int)(intptr_t)lv_event_get_user_data(e) == 1);
-	config_save();
-	powersettings_apply();
-	refresh_labels();
 }
 
 static void charge_changed_cb(lv_event_t *e) {
@@ -564,10 +543,6 @@ void powersettings_init(gui_config_t *cfg) {
 	// the option is on.
 	auto_off_card = settingsrow_toggle_slider(container, "power_auto_power_off", AUTO_OFF_COUNT, &auto_off_switch, &auto_off_value, &auto_off_slider, auto_off_toggled_cb, auto_off_changed_cb);
 	lv_slider_set_value(auto_off_slider, auto_off_index(), LV_ANIM_OFF);
-	lv_obj_t *when_pills;
-	auto_off_when_card = settingsrow_pills(container, "power_auto_off_when", &when_pills);
-	auto_off_when_pill[0] = settingsrow_pill(when_pills, "power_auto_off_idle", 0, auto_off_when_cb);
-	auto_off_when_pill[1] = settingsrow_pill(when_pills, "power_auto_off_playing", 1, auto_off_when_cb);
 
 	// If the charger driver has no control node there is nothing to enforce
 	// the limit with, and saying so is better than a setting that silently
@@ -577,8 +552,7 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_width(charge_note, lv_pct(100));
 	lv_obj_add_style(charge_note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(charge_note, &font_ui_22, 0);
-	auto_off_note_is_ours = pmic || power_charge_limit_supported();
-	lv_label_set_text(charge_note, auto_off_note_is_ours ? tr("power_auto_off_note") : tr("power_charge_limit_unavailable"));
+	lv_label_set_text(charge_note, pmic || power_charge_limit_supported() ? tr("power_auto_off_note") : tr("power_charge_limit_unavailable"));
 
 	// The control centre has the same Energy Saver switch: the page shows
 	// whatever it was last set to, wherever.

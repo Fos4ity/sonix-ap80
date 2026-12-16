@@ -383,3 +383,10 @@ int sleeptimer_remaining(sleeptimer_kind_t kind) {
 	pthread_mutex_unlock(&state_lock);
 	return remaining;
 }
+
+bool sleeptimer_powers_off(void) { return config_get_int("player", "sleep_power_off", 0) != 0; }
+
+void sleeptimer_set_powers_off(bool on) {
+	config_set_int("player", "sleep_power_off", on ? 1 : 0);
+	config_save();
+}
