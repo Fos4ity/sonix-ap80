@@ -515,6 +515,7 @@ void power_set_charging_allowed(bool allowed) {
 
 static bool g_auto_off_enabled;
 static uint32_t g_auto_off_ms;
+static bool g_auto_off_while_playing;
 
 // ---------------------------------------------------------------------------
 // Why a naive suspend-to-RAM does not work here
@@ -538,6 +539,10 @@ void power_set_auto_off(bool enabled, uint32_t minutes) {
 	g_auto_off_enabled = enabled;
 	g_auto_off_ms = minutes * 60u * 1000u;
 }
+
+void power_set_auto_off_while_playing(bool on) { g_auto_off_while_playing = on; }
+bool power_auto_off_while_playing(void) { return g_auto_off_while_playing; }
+bool power_auto_off_enabled(void) { return g_auto_off_enabled; }
 
 
 static bool g_double_tap_wake; // rearmed at every blank; see power_set_double_tap_wake
@@ -2076,7 +2081,9 @@ static void power_timer_cb(lv_timer_t *timer) {
 	// It counts on CLOCK_BOOTTIME, which keeps running while the SoC is
 	// suspended, so a device that spends the wait asleep still switches off at
 	// the right moment.
-	if (g_screen_on || player_is_busy(playing, input_idle)) {
+	//
+	// Set to count during playback too, the music alone does not hold it.
+	if (g_screen_on || player_is_busy(playing && !g_auto_off_while_playing, input_idle)) {
 		g_last_active_boot_ms = boottime_ms();
 	}
 	uint32_t off_idle_wall = boottime_ms() - g_last_active_boot_ms;
