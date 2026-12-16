@@ -99,9 +99,4 @@ void sleeptimer_check_auto(void);
 // A button press means the listener is still awake: the stretch starts again.
 void sleeptimer_note_activity(void);
 
-// What every sleep timer does when its time runs out: pause (the default),
-// or pause and then switch the player off, as a phone's sleep timer can.
-bool sleeptimer_powers_off(void);
-void sleeptimer_set_powers_off(bool on);
-
 #endif /* SLEEPTIMER_H */
