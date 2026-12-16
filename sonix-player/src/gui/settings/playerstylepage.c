@@ -3,7 +3,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/settingsrow.h"
@@ -42,7 +41,6 @@ static const struct {
 #define LAYOUT_COUNT ((int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0])))
 static lv_obj_t *layout_pill[LAYOUT_COUNT];
 static lv_obj_t *backdrop_pill[3];
-static lv_obj_t *edges_pill[2];
 static lv_obj_t *radius_pill[4];
 static lv_obj_t *border_pill[3];
 static lv_obj_t *dtap_pill[4];
@@ -82,10 +80,6 @@ static void refresh_pills(void) {
 		lv_obj_set_hidden(layout_pill[i], !layout_offered(LAYOUTS[i].layout));
 		settingsrow_pill_active(layout_pill[i], now == LAYOUTS[i].layout);
 	}
-
-	player_cover_edges_t edges = player_cover_edges_get();
-	settingsrow_pill_active(edges_pill[0], edges == PLAYER_COVER_EDGES_BLUR);
-	settingsrow_pill_active(edges_pill[1], edges == PLAYER_COVER_EDGES_BLACK);
 
 	player_backdrop_mode_t bm = player_backdrop_mode_get();
 	for (int i = 0; i < 3; i++) {
@@ -168,12 +162,6 @@ static void backdrop_cb(lv_event_t *e) {
 	refresh_pills();
 }
 
-static void edges_cb(lv_event_t *e) {
-	if (switcher_back_drag_active()) return;
-	player_cover_edges_set((player_cover_edges_t)(intptr_t)lv_event_get_user_data(e));
-	refresh_pills();
-}
-
 static void radius_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) return;
 	int idx = (int)(intptr_t)lv_event_get_user_data(e);
@@ -222,8 +210,6 @@ void playerstylepage_reset_defaults(void) {
 	player_cover_screen_set(PLAYER_COVER_SCREEN_OFF);
 	theme_set_nothing_player(THEME_NOTHING_BASIC);
 	theme_set_mosaic_player(false);
-	config_set_int("player", "cover_zoom", COVER_ZOOM_FILL);
-	player_cover_edges_set(PLAYER_COVER_EDGES_BLUR);
 	player_backdrop_mode_set(PLAYER_BACKDROP_BLUR);
 	player_art_radius_set(14);
 	player_art_border_set(PLAYER_ART_BORDER_NONE);
@@ -300,12 +286,6 @@ void playerstylepage_init(gui_config_t *cfg) {
 	}
 	lv_obj_add_event_cb(playerstylepage_screen, page_shown_cb, LV_EVENT_SCREEN_LOAD_START, NULL);
 
-
-	// Around the cover screen's sleeve once two fingers pinch it smaller.
-	lv_obj_t *edges_pills;
-	settingsrow_pills(container, "playerstyle_cover_edges", &edges_pills);
-	edges_pill[0] = settingsrow_pill(edges_pills, "playerstyle_edges_blur", PLAYER_COVER_EDGES_BLUR, edges_cb);
-	edges_pill[1] = settingsrow_pill(edges_pills, "playerstyle_edges_black", PLAYER_COVER_EDGES_BLACK, edges_cb);
 
 	lv_obj_t *backdrop_pills;
 	settingsrow_pills(container, "Player backdrop", &backdrop_pills);

@@ -4,7 +4,6 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -1774,115 +1773,6 @@ bool cover_load_shared(const char *filepath, int player_w, int player_h, int siz
 		out->tone_light = tones.tone_light;
 	}
 	return ok;
-}
-
-void cover_zoom_rect(int art_w, int art_h, int w, int h, int zoom, int *x, int *y, int *dw, int *dh) {
-	if (art_w < 1 || art_h < 1 || w < 1 || h < 1) {
-		*x = *y = 0;
-		*dw = w;
-		*dh = h;
-		return;
-	}
-	if (zoom < 0) {
-		zoom = 0;
-	}
-	if (zoom > COVER_ZOOM_FILL) {
-		zoom = COVER_ZOOM_FILL;
-	}
-	double sx = (double)w / art_w, sy = (double)h / art_h;
-	double fit = sx < sy ? sx : sy, fill = sx > sy ? sx : sy;
-	// Evenly by ratio rather than by size: each step of a pinch looks the
-	// same however far in it is.
-	double scale = fit * pow(fill / fit, (double)zoom / COVER_ZOOM_FILL);
-	*dw = (int)(art_w * scale + 0.5);
-	*dh = (int)(art_h * scale + 0.5);
-	if (zoom == COVER_ZOOM_FILL) {
-		// Rounding must not leave a line of the backdrop at an edge.
-		*dw = *dw < w ? w : *dw;
-		*dh = *dh < h ? h : *dh;
-	}
-	// The whole sleeve sits a little above the middle, leaving the room under
-	// it to the title; filling, it is centred.
-	int lift = (int)(COVER_ZOOM_LIFT * (1.0 - (double)zoom / COVER_ZOOM_FILL));
-	*x = (w - *dw) / 2;
-	*y = (h - *dh) / 2 - lift;
-	if (*dh <= h && *y < 0) {
-		*y = 0;
-	}
-}
-
-bool cover_compose_zoomed(const cover_image_t *art, const cover_image_t *under, int w, int h, int zoom,
-						  cover_image_t *out) {
-	memset(out, 0, sizeof(*out));
-	if (w < 2 || h < 2) {
-		return false;
-	}
-	raw_image_t raw;
-	if (!raw_from_cover(art, &raw)) {
-		return false;
-	}
-	uint16_t *buf = malloc((size_t)w * h * sizeof(uint16_t));
-	if (!buf) {
-		raw_free(&raw);
-		return false;
-	}
-	bool under_fits = under && under->pixels && (int)under->dsc.header.w == w && (int)under->dsc.header.h == h &&
-					  (int)under->dsc.header.stride == w * 2;
-	if (under_fits) {
-		memcpy(buf, under->pixels, (size_t)w * h * sizeof(uint16_t));
-	} else {
-		memset(buf, 0, (size_t)w * h * sizeof(uint16_t));
-	}
-	int x, y, dw, dh;
-	cover_zoom_rect(raw.w, raw.h, w, h, zoom, &x, &y, &dw, &dh);
-	int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
-	int x1 = x + dw > w ? w : x + dw, y1 = y + dh > h ? h : y + dh;
-	bool ok = true;
-	if (x1 > x0 && y1 > y0) {
-		// Only the part of the sleeve that is on the screen is resampled.
-		crop_t crop = {
-			.x = (int)((int64_t)(x0 - x) * raw.w / dw),
-			.y = (int)((int64_t)(y0 - y) * raw.h / dh),
-			.w = (int)((int64_t)(x1 - x0) * raw.w / dw),
-			.h = (int)((int64_t)(y1 - y0) * raw.h / dh),
-		};
-		crop.w = crop.w < 1 ? 1 : crop.w;
-		crop.h = crop.h < 1 ? 1 : crop.h;
-		if (crop.x + crop.w > raw.w) {
-			crop.w = raw.w - crop.x;
-		}
-		if (crop.y + crop.h > raw.h) {
-			crop.h = raw.h - crop.y;
-		}
-		int vw = x1 - x0, vh = y1 - y0;
-		uint8_t *rgb = resample_rgb(&raw, &crop, vw, vh, false);
-		if (rgb) {
-			for (int row = 0; row < vh; row++) {
-				uint16_t *d = buf + (size_t)(y0 + row) * w + x0;
-				const uint8_t *p = rgb + (size_t)row * vw * 3;
-				for (int col = 0; col < vw; col++, p += 3) {
-					d[col] = rgb_to_rgb565_rounded(p[0], p[1], p[2]);
-				}
-			}
-			free(rgb);
-		} else {
-			ok = false;
-		}
-	}
-	raw_free(&raw);
-	if (!ok) {
-		free(buf);
-		return false;
-	}
-	out->pixels = (uint8_t *)buf;
-	out->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-	out->dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-	out->dsc.header.w = (uint32_t)w;
-	out->dsc.header.h = (uint32_t)h;
-	out->dsc.header.stride = (uint32_t)w * 2;
-	out->dsc.data_size = (uint32_t)w * h * 2;
-	out->dsc.data = out->pixels;
-	return true;
 }
 
 bool cover_scaled_copy(const cover_image_t *src, int size, cover_image_t *out) {

@@ -130,21 +130,6 @@ bool cover_blur_copy(const cover_image_t *src, cover_image_t *out);
 // of out_w x out_h, then blurred and dimmed at that size. What the lyrics put
 // behind the whole screen in the arrangements whose own blurred copy only
 // covers the controls. The caller owns `out` and must cover_free() it.
-// A sleeve on a whole screen, zoomed by hand: at 0 the whole sleeve is seen
-// (fitted to the width or the height, a little above the middle), at
-// COVER_ZOOM_FILL it covers the screen, cropped. In between by even ratios.
-#define COVER_ZOOM_FILL 1000
-#define COVER_ZOOM_LIFT 100 // how far above the middle the whole sleeve sits
-
-// Where an art_w x art_h sleeve lands on a w x h screen at `zoom`: its top
-// left corner (either may be negative) and its drawn size.
-void cover_zoom_rect(int art_w, int art_h, int w, int h, int zoom, int *x, int *y, int *dw, int *dh);
-
-// The screen's picture at `zoom`: `art` as cover_zoom_rect() places it, over
-// `under` where it does not reach (a picture of the screen's size), or over
-// black when `under` is NULL.
-bool cover_compose_zoomed(const cover_image_t *art, const cover_image_t *under, int w, int h, int zoom,
-						  cover_image_t *out);
 
 bool cover_blur_fill(const cover_image_t *src, int out_w, int out_h, cover_image_t *out);
 
