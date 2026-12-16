@@ -293,7 +293,7 @@ static void refresh_labels(void) {
 	settingsrow_pill_active(auto_off_when_pill[1], playing_too);
 	lv_obj_set_hidden(auto_off_when_card, !auto_off);
 	if (charge_note && auto_off_note_is_ours) {
-		lv_label_set_text(charge_note, tr(playing_too ? "power_auto_off_playing_note" : "power_auto_off_note"));
+		lv_label_set_text(charge_note, tr(auto_off && playing_too ? "power_auto_off_playing_note" : "power_auto_off_note"));
 	}
 }
 
