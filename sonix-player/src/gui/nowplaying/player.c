@@ -2628,7 +2628,7 @@ static void lyrics_settle(void) {
 }
 
 // ---------------------------------------------------------------------------
-// Words from LRCLIB, for a file with none
+// Words found online, for a file with none
 // ---------------------------------------------------------------------------
 
 typedef struct {
@@ -2672,18 +2672,34 @@ static void lyrics_fetched(void *user) {
 	lyrics_fetching = false;
 	toast_busy_end();
 
-	switch (job->result) {
-	case LRCLIB_OK: {
-		// The list is for the track it was asked about, over the player it was
-		// asked from; with either gone it is no longer wanted.
-		device_state_t state;
-		device_state_get(&state);
-		if (sheet_open && strcmp(state.current_file, job->path) == 0) {
-			lyricsearch_open(job->path, job->records, job->count);
+	// The list is for the track it was asked about, over the player it was
+	// asked from; with either gone it is no longer wanted. When nothing was
+	// found it still opens, on the fields to search another way.
+	device_state_t state;
+	device_state_get(&state);
+	bool wanted = sheet_open && strcmp(state.current_file, job->path) == 0;
+	if (wanted && job->result != LRCLIB_NETWORK) {
+		const char *title = job->title;
+		char stem[256];
+		if (!title[0]) {
+			// No title in the tags: the file name is the best first guess.
+			const char *slash = strrchr(job->path, '/');
+			snprintf(stem, sizeof(stem), "%s", slash ? slash + 1 : job->path);
+			char *dot = strrchr(stem, '.');
+			if (dot && dot != stem) {
+				*dot = '\0';
+			}
+			title = stem;
+		}
+		lyricsearch_open(job->path, title, job->artist, job->album, job->duration,
+						 job->result == LRCLIB_OK ? job->records : NULL, job->result == LRCLIB_OK ? job->count : 0);
+		if (job->result == LRCLIB_OK) {
 			job->records = NULL;
 		}
-		break;
 	}
+	switch (job->result) {
+	case LRCLIB_OK:
+		break;
 	case LRCLIB_INSTRUMENTAL:
 		toast_plain("lyrics_instrumental");
 		break;
@@ -2691,8 +2707,7 @@ static void lyrics_fetched(void *user) {
 		toast_plain("lyrics_not_found");
 		break;
 	case LRCLIB_NO_TAGS:
-		toast_error("lyrics_no_tags");
-		break;
+		break; // the page is already open on the fields, with the file name
 	default:
 		toast_error("lyrics_download_failed");
 		break;
@@ -2794,12 +2809,14 @@ static bool lyrics_offer_wifi(void) {
 	return true;
 }
 
-// The file playing looked up on LRCLIB, on a thread of its own; what is found
+// The file playing looked up online, on a thread of its own; what is found
 // is listed to pick from.
 static void lyrics_search_start(void) {
+#ifndef HOST_BUILD // the simulator goes out through the computer's network
 	if (!lyrics_fetching && lyrics_offer_wifi()) {
 		return;
 	}
+#endif
 	lyrics_search_run();
 }
 
@@ -2808,12 +2825,14 @@ static void lyrics_search_run(void) {
 		toast_busy_dismissable("lyrics_downloading");
 		return;
 	}
+#ifndef HOST_BUILD
 	wifi_status_t wifi;
 	wifi_get_status(&wifi);
 	if (wifi.state != WIFI_STATE_CONNECTED) {
 		toast_error("lyrics_no_wifi");
 		return;
 	}
+#endif
 	device_state_t state;
 	device_state_get(&state);
 	if (!state.current_file[0] || !playing_local_file(&state)) {
