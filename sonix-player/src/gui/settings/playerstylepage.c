@@ -8,6 +8,7 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/shell/toast.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/config.h"
 
@@ -43,6 +44,7 @@ static lv_obj_t *layout_pill[LAYOUT_COUNT];
 static lv_obj_t *backdrop_pill[3];
 static lv_obj_t *radius_pill[4];
 static lv_obj_t *vu_pill[4];
+static lv_obj_t *vu_row;
 static lv_obj_t *border_pill[3];
 static lv_obj_t *dtap_pill[4];
 static lv_obj_t *cover_accent_toggle;
@@ -92,11 +94,16 @@ static void refresh_pills(void) {
 		settingsrow_pill_active(radius_pill[i], rad == RADIUS_VALUES[i]);
 	}
 
+	// The level meter belongs to the Standard player only: under any other
+	// player the row stays, dimmed, and a tap says why.
 	int vu = player_vu_mode();
 	for (int i = 0; i < 4; i++) {
 		if (vu_pill[i]) {
 			settingsrow_pill_active(vu_pill[i], vu == i);
 		}
+	}
+	if (vu_row) {
+		lv_obj_set_style_opa(vu_row, now == PLAYER_LAYOUT_STANDARD ? LV_OPA_COVER : LV_OPA_40, 0);
 	}
 
 	player_art_border_t ab = player_art_border_get();
@@ -187,6 +194,10 @@ static void border_cb(lv_event_t *e) {
 
 static void vu_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) return;
+	if (layout_now() != PLAYER_LAYOUT_STANDARD) {
+		toast_plain(tr("playerstyle_vu_standard_only"));
+		return;
+	}
 	player_vu_mode_set((int)(intptr_t)lv_event_get_user_data(e));
 	refresh_pills();
 }
@@ -343,7 +354,7 @@ void playerstylepage_init(gui_config_t *cfg) {
 
 	// The level meter over the sleeve: one choice, off or one of its shapes.
 	lv_obj_t *vu_pills;
-	settingsrow_pills(container, "playerstyle_vu_meter", &vu_pills);
+	vu_row = settingsrow_pills(container, "playerstyle_vu_meter", &vu_pills);
 	vu_pill[0] = settingsrow_pill(vu_pills, "playerstyle_vu_off", 0, vu_cb);
 	vu_pill[1] = settingsrow_pill(vu_pills, "playerstyle_vu_bars", 1, vu_cb);
 	vu_pill[2] = settingsrow_pill(vu_pills, "playerstyle_vu_dials", 2, vu_cb);

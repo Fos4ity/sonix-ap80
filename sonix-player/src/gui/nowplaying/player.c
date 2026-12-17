@@ -6860,8 +6860,11 @@ static void vu_sync_visibility(void) {
 	if (!vu_built) {
 		return;
 	}
+	// Only on the Standard player; the others keep their own look.
+	bool standard = layout_choice == PLAYER_LAYOUT_STANDARD && player_cover_screen_get() == PLAYER_COVER_SCREEN_OFF &&
+					!theme_turntable() && !theme_mosaic_player();
 	bool custom = layout_compact_now || layout_carousel_now;
-	bool show = vu_mode > 0 && sheet_open && power_screen_is_on() && lyrics_progress == 0 && !studio_up &&
+	bool show = vu_mode > 0 && standard && sheet_open && power_screen_is_on() && lyrics_progress == 0 && !studio_up &&
 				!tnp_on() && !ntp_page_on() && !cvs_up && !glass_page_wanted() && cover_panel &&
 				!lv_obj_is_hidden(cover_panel);
 	if (show) {
