@@ -54,3 +54,7 @@ ap80/out/
 .karen/
 __pycache__/
 sonix-player/tmp/
+sonix-player/usr
+
+# Ignore the scan_folders.txt file created when running on the host system for testing
+sonix-player/scan_folders.txt
