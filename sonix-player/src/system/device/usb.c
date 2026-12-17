@@ -3,6 +3,7 @@
 #include "src/system/device/adb.h"
 #include "src/system/device/power.h"
 #include "src/system/device/sysinfo.h"
+#include "src/system/device/system.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -828,6 +829,12 @@ static bool card_mappings_pin(void) {
 // Hands the card to the host. Ordering is what the stock player does: stop
 // touching the filesystem, unmount, then export the raw device.
 static void storage_export(void) {
+	if (storage_check_active()) {
+		// The card is being checked and is read-only for it: handing it to a
+		// computer now would put a second writer on a card mid-check.
+		fprintf(stderr, "usb: the card is being checked; not exported\n");
+		return;
+	}
 	fprintf(stderr, "usb: host attached, exporting %s\n", sd_device);
 
 	// Said first, not last.
