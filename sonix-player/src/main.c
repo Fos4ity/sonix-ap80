@@ -2235,6 +2235,15 @@ static void test_screen_cb(lv_timer_t *t) {
 		switch_screen(appearance_screen);
 	} else if (which && strcmp(which, "settings") == 0) {
 		switch_screen(settings_screen);
+	} else if (which && strcmp(which, "screensaver") == 0) {
+		extern void screensaver_show(void);
+		if (getenv("SONIX_TEST_PLAY")) {
+			device_state_play_file(getenv("SONIX_TEST_PLAY"));
+		}
+		screensaver_show();
+	} else if (which && strcmp(which, "screensettings") == 0) {
+		extern void settings_test_open_screen_page(void);
+		settings_test_open_screen_page();
 	} else if (which && strcmp(which, "player") == 0) {
 		switch_screen(player_screen);
 	} else if (which && strcmp(which, "about") == 0) {

@@ -187,8 +187,13 @@ void screensaver_set_visualizer(screensaver_visualizer_t chosen) {
 	}
 }
 
+static screensaver_source_t valid_source(long value) {
+	return value == SCREENSAVER_SOURCE_IMAGES || value == SCREENSAVER_SOURCE_CLOCK ? (screensaver_source_t)value
+																				 : SCREENSAVER_SOURCE_ALBUM;
+}
+
 void screensaver_set_source(screensaver_source_t chosen) {
-	source = chosen == SCREENSAVER_SOURCE_IMAGES ? SCREENSAVER_SOURCE_IMAGES : SCREENSAVER_SOURCE_ALBUM;
+	source = valid_source(chosen);
 	config_set_int("screen", "screensaver_source", (int)source);
 	config_save();
 	if (source == SCREENSAVER_SOURCE_IMAGES) {
@@ -295,6 +300,278 @@ void screensaver_set_show_date(bool on) {
 }
 
 // ---------------------------------------------------------------------------
+// The big clock
+//
+// The third source: no picture at all, the time across the whole screen in
+// one of three faces, with the date and what is playing in small letters
+// under it. Each face draws its figures in a font of its own, opened at its
+// size the first time the face is built and closed when another face replaces
+// it -- a user who never picks the clock opens none of them.
+// ---------------------------------------------------------------------------
+
+static screensaver_clock_style_t face_style;
+static int face_built = -1; // the style the objects below were made for
+static lv_obj_t *face_box;	// full screen, above the artwork, below the chevron
+static lv_obj_t *face_hours, *face_minutes, *face_suffix, *face_date, *face_track, *face_dot;
+static lv_font_t *face_font;
+
+#define CARD_BG 0x1c1c1e
+#define CARD_BG_TOP 0x2a2a2d
+
+screensaver_clock_style_t screensaver_clock_style(void) { return face_style; }
+
+static void face_close_fonts(void) {
+	fonts_preview_close(face_font);
+	face_font = NULL;
+}
+
+// A label for the figures: one line, no wrapping, the face's font.
+static lv_obj_t *face_label(lv_obj_t *parent, const lv_font_t *font, lv_color_t color) {
+	lv_obj_t *label = lv_label_create(parent);
+	lv_obj_set_style_text_font(label, font, 0);
+	lv_obj_set_style_text_color(label, color, 0);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+	lv_label_set_text(label, "");
+	lv_obj_set_clickable(label, false);
+	return label;
+}
+
+// The small line under the figures: title and artist, scrolling when long.
+static lv_obj_t *face_track_label(int width, const lv_font_t *font, lv_color_t color) {
+	lv_obj_t *label = lv_label_create(face_box);
+	lv_obj_set_width(label, width);
+	lv_obj_set_style_text_font(label, font, 0);
+	lv_obj_set_style_text_color(label, color, 0);
+	lv_label_set_text(label, "");
+	scrolltext_apply(label);
+	return label;
+}
+
+// One tile of the Cards face: a rounded block, a little lighter at the top,
+// with its figures centred and a dark seam across the middle where a flip
+// clock's leaves meet.
+static lv_obj_t *face_card(int x, int y, int w, int h) {
+	lv_obj_t *card = lv_obj_create(face_box);
+	lv_obj_remove_style_all(card);
+	lv_obj_set_pos(card, x, y);
+	lv_obj_set_size(card, w, h);
+	lv_obj_set_style_radius(card, 22, 0);
+	lv_obj_set_style_bg_color(card, lv_color_hex(CARD_BG_TOP), 0);
+	lv_obj_set_style_bg_grad_color(card, lv_color_hex(CARD_BG), 0);
+	lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
+	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+	lv_obj_set_style_clip_corner(card, true, 0);
+	lv_obj_set_scrollable(card, false);
+	lv_obj_set_clickable(card, false);
+
+	lv_obj_t *figures = face_label(card, face_font, lv_color_white());
+	lv_obj_set_style_text_align(figures, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_width(figures, w);
+	lv_obj_align(figures, LV_ALIGN_CENTER, 0, 0);
+
+	lv_obj_t *seam = lv_obj_create(card);
+	lv_obj_remove_style_all(seam);
+	lv_obj_set_size(seam, w, 4);
+	lv_obj_align(seam, LV_ALIGN_LEFT_MID, 0, 0);
+	lv_obj_set_style_bg_color(seam, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(seam, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(seam, false);
+	return figures;
+}
+
+static void face_build(void) {
+	lv_obj_clean(face_box);
+	face_hours = face_minutes = face_suffix = face_date = face_track = face_dot = NULL;
+	face_close_fonts();
+	lv_color_t grey = lv_color_make(170, 170, 170);
+
+	switch (face_style) {
+	case SCREENSAVER_CLOCK_LARGE: {
+		// Tall thin figures, hours over minutes, flush left, the minutes in the
+		// accent colour; the date and the track under them on the left too.
+		face_font = fonts_preview_open("Mosaic", 250);
+		if (!face_font) face_font = fonts_preview_open("", 230);
+		face_hours = face_label(face_box, face_font, lv_color_white());
+		face_minutes = face_label(face_box, face_font, theme()->accent);
+		int line = face_font ? face_font->line_height : 250;
+		lv_obj_set_pos(face_hours, 14, -line / 7);
+		lv_obj_set_pos(face_minutes, 14, -line / 7 + line * 64 / 100);
+		face_suffix = face_label(face_box, &font_ui_28, lv_color_white());
+		lv_obj_set_pos(face_suffix, 22, 456);
+		face_date = face_label(face_box, &font_ui_26, lv_color_white());
+		lv_obj_set_pos(face_date, 26, 498);
+		face_track = face_track_label(screen_w - 52, &font_ui_22, grey);
+		lv_obj_set_pos(face_track, 26, 536);
+		break;
+	}
+	case SCREENSAVER_CLOCK_DOTS: {
+		// A dot-matrix face, centred, with a dot in the accent colour that
+		// blinks with the seconds in place of a colon.
+		face_font = fonts_preview_open("Nothing Dot", 190);
+		if (!face_font) face_font = fonts_preview_open("", 170);
+		// The date in the interface's own letters: the dot face has no
+		// accented ones, and a day name half in dots looks broken.
+		const lv_font_t *small = &font_ui_26;
+		int line = face_font ? face_font->line_height : 190;
+		face_hours = face_label(face_box, face_font, lv_color_white());
+		lv_obj_set_width(face_hours, screen_w);
+		lv_obj_set_style_text_align(face_hours, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(face_hours, 0, 40);
+		face_minutes = face_label(face_box, face_font, lv_color_white());
+		lv_obj_set_width(face_minutes, screen_w);
+		lv_obj_set_style_text_align(face_minutes, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(face_minutes, 0, 40 + line * 82 / 100);
+		face_dot = lv_obj_create(face_box);
+		lv_obj_remove_style_all(face_dot);
+		lv_obj_set_size(face_dot, 18, 18);
+		lv_obj_set_style_radius(face_dot, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(face_dot, theme()->accent, 0);
+		lv_obj_set_style_bg_opa(face_dot, LV_OPA_COVER, 0);
+		lv_obj_set_pos(face_dot, screen_w / 2 - 9, 40 + line * 82 / 100 - 4);
+		face_suffix = face_label(face_box, small, lv_color_white());
+		lv_obj_set_width(face_suffix, screen_w);
+		lv_obj_set_style_text_align(face_suffix, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(face_suffix, 0, 448);
+		face_date = face_label(face_box, small, lv_color_white());
+		lv_obj_set_width(face_date, screen_w);
+		lv_obj_set_style_text_align(face_date, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(face_date, 0, 486);
+		face_track = face_track_label(screen_w - 60, &font_ui_22, grey);
+		lv_obj_set_style_text_align(face_track, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(face_track, 30, 534);
+		break;
+	}
+	case SCREENSAVER_CLOCK_CARDS:
+	default: {
+		// Two tiles side by side, the date above them and the track below.
+		face_font = fonts_preview_open_bold("Oswald", 144);
+		if (!face_font) face_font = fonts_preview_open_bold("", 120);
+		int gap = 12, card_w = (screen_w - 32 - gap) / 2, card_h = 220, top = 196;
+		face_date = face_label(face_box, &font_ui_26, lv_color_white());
+		lv_obj_set_width(face_date, screen_w);
+		lv_obj_set_style_text_align(face_date, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(face_date, 0, top - 62);
+		face_hours = face_card(16, top, card_w, card_h);
+		face_minutes = face_card(16 + card_w + gap, top, card_w, card_h);
+		face_suffix = face_label(face_box, &font_ui_24, grey);
+		lv_obj_set_width(face_suffix, screen_w - 32);
+		lv_obj_set_style_text_align(face_suffix, LV_TEXT_ALIGN_RIGHT, 0);
+		lv_obj_set_pos(face_suffix, 16, top + card_h + 10);
+		face_track = face_track_label(screen_w - 60, &font_ui_22, grey);
+		lv_obj_set_style_text_align(face_track, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_pos(face_track, 30, top + card_h + 56);
+		break;
+	}
+	}
+	face_built = (int)face_style;
+}
+
+// The date line: the day of the week, then the day and the month.
+static void face_date_text(char *out, size_t size) {
+	out[0] = '\0';
+	if (!show_date || !clock_is_set()) {
+		return;
+	}
+	static const char *const MONTHS[12] = {"podcast_january", "podcast_february", "podcast_march",
+										   "podcast_april", "podcast_may", "podcast_june",
+										   "podcast_july", "podcast_august", "podcast_september",
+										   "podcast_october", "podcast_november", "podcast_december"};
+	time_t now = time(NULL);
+	struct tm tm_now;
+	if (!localtime_r(&now, &tm_now)) {
+		return;
+	}
+	// The week as one key, Sunday first, one name a line.
+	char day[48] = "";
+	const char *days = tr("screensaver_weekdays");
+	for (int i = 0; days && i <= tm_now.tm_wday; i++) {
+		const char *end = strchr(days, '\n');
+		size_t len = end ? (size_t)(end - days) : strlen(days);
+		if (i == tm_now.tm_wday) {
+			snprintf(day, sizeof(day), "%.*s", (int)len, days);
+		}
+		days = end ? end + 1 : NULL;
+	}
+	if (day[0]) {
+		snprintf(out, size, "%s, %d %s", day, tm_now.tm_mday, tr(MONTHS[tm_now.tm_mon % 12]));
+	} else {
+		snprintf(out, size, "%d %s", tm_now.tm_mday, tr(MONTHS[tm_now.tm_mon % 12]));
+	}
+}
+
+// The figures and the date, every second while it is up.
+static void face_tick(void) {
+	if (!face_box || lv_obj_is_hidden(face_box) || face_built < 0) {
+		return;
+	}
+	char hm[16] = "--:--", suffix[8] = "";
+	if (clock_is_set()) {
+		time_t now = time(NULL);
+		struct tm local;
+		if (localtime_r(&now, &local)) {
+			clock_format_hm_parts(hm, sizeof(hm), suffix, sizeof(suffix), local.tm_hour, local.tm_min);
+		}
+	}
+	char hours[8] = "--", *colon = strchr(hm, ':');
+	const char *minutes = colon ? colon + 1 : "--";
+	snprintf(hours, sizeof(hours), "%.*s", colon ? (int)(colon - hm) : 2, hm);
+	if (strlen(hours) == 1 && face_style != SCREENSAVER_CLOCK_LARGE) {
+		// A lone hour figure sits off centre on a tile made for two.
+		char padded[8];
+		snprintf(padded, sizeof(padded), "0%s", hours);
+		snprintf(hours, sizeof(hours), "%s", padded);
+	}
+	lv_label_set_text(face_hours, hours);
+	lv_label_set_text(face_minutes, minutes);
+	lv_label_set_text(face_suffix, suffix);
+
+	char date[96];
+	face_date_text(date, sizeof(date));
+	lv_label_set_text(face_date, date);
+	lv_obj_set_hidden(face_date, date[0] == '\0');
+
+	if (face_dot) {
+		lv_obj_set_hidden(face_dot, time(NULL) % 2 != 0);
+	}
+}
+
+static void face_show(const device_state_t *state) {
+	if (face_built != (int)face_style) {
+		face_build();
+	}
+	char track[1100] = "";
+	const char *title = state->live ? state->metadata.title : state->metadata.title;
+	const char *artist = state->live ? state->metadata.artist : metadata_shown_artist(&state->metadata);
+	if (!state->live && !title[0] && state->current_file[0]) {
+		const char *slash = strrchr(state->current_file, '/');
+		title = slash ? slash + 1 : state->current_file;
+	}
+	if (title[0] && artist && artist[0]) {
+		snprintf(track, sizeof(track), "%s  ·  %s", title, artist);
+	} else {
+		snprintf(track, sizeof(track), "%s", title);
+	}
+	scrolltext_set(face_track, track);
+	lv_obj_set_hidden(face_box, false);
+	face_tick();
+}
+
+static void face_hide(void) {
+	if (face_box) {
+		lv_obj_set_hidden(face_box, true);
+	}
+}
+
+void screensaver_set_clock_style(screensaver_clock_style_t style) {
+	face_style = style >= 0 && style < SCREENSAVER_CLOCK_STYLES ? style : SCREENSAVER_CLOCK_CARDS;
+	config_set_int("screen", "screensaver_clock_style", (int)face_style);
+	config_save();
+	if (screensaver_is_visible()) {
+		refresh_content();
+	}
+}
+
+// ---------------------------------------------------------------------------
 // what it shows
 // ---------------------------------------------------------------------------
 
@@ -328,6 +605,7 @@ static void refresh_date(void) {
 static void refresh_clock(void) {
 	clocklabel_refresh(clock_label);
 	refresh_date();
+	face_tick();
 }
 
 // What refresh_content() last drew, so the tick below can tell an idle moment
@@ -459,6 +737,16 @@ static void refresh_content(void) {
 	// track change, and in Images mode a track change still has to redraw the
 	// title -- it just must not change the picture.
 	shown_cover = player_cover_image();
+
+	bool clock_now = source == SCREENSAVER_SOURCE_CLOCK;
+	lv_obj_set_hidden(info_strip, clock_now);
+	if (clock_now) {
+		lv_obj_set_hidden(spectrum, true);
+		lv_obj_set_hidden(cover_box, true);
+		face_show(&state);
+		return;
+	}
+	face_hide();
 
 	lv_obj_set_hidden(spectrum, !spectrum_now());
 	lv_obj_set_hidden(cover_box, spectrum_now());
@@ -627,7 +915,7 @@ void screensaver_release_artwork(void) {
 	if (!cover_img) {
 		return;
 	}
-	if (source == SCREENSAVER_SOURCE_IMAGES) {
+	if (source != SCREENSAVER_SOURCE_ALBUM) {
 		// Nothing here is the player's: it can free its artwork without this
 		// screen losing anything, and blanking the picture would put a black
 		// screen up for no reason.
@@ -914,9 +1202,9 @@ void screensaver_init(gui_config_t *cfg) {
 	screensaver_set_card_root(cfg->sd_root_path);
 	enabled = config_get_bool("screen", "screensaver", false);
 	show_date = config_get_bool("screen", "screensaver_show_date", true);
-	source = config_get_int("screen", "screensaver_source", SCREENSAVER_SOURCE_ALBUM) == SCREENSAVER_SOURCE_IMAGES
-				 ? SCREENSAVER_SOURCE_IMAGES
-				 : SCREENSAVER_SOURCE_ALBUM;
+	source = valid_source(config_get_int("screen", "screensaver_source", SCREENSAVER_SOURCE_ALBUM));
+	long face = config_get_int("screen", "screensaver_clock_style", SCREENSAVER_CLOCK_CARDS);
+	face_style = face >= 0 && face < SCREENSAVER_CLOCK_STYLES ? (screensaver_clock_style_t)face : SCREENSAVER_CLOCK_CARDS;
 	long viz = config_get_int("screen", "screensaver_visualizer", SCREENSAVER_VIZ_OFF);
 	viz_style = viz == SCREENSAVER_VIZ_NEON || viz == SCREENSAVER_VIZ_LED ? (screensaver_visualizer_t)viz : SCREENSAVER_VIZ_OFF;
 	cover_box_h = screen_h - strip_h;
@@ -1013,6 +1301,15 @@ void screensaver_init(gui_config_t *cfg) {
 	if (viz_style == SCREENSAVER_VIZ_LED) {
 		led_build();
 	}
+
+	face_box = lv_obj_create(saver);
+	lv_obj_remove_style_all(face_box);
+	lv_obj_set_size(face_box, screen_w, screen_h);
+	lv_obj_set_pos(face_box, 0, 0);
+	lv_obj_set_scrollable(face_box, false);
+	lv_obj_set_clickable(face_box, false);
+	lv_obj_set_event_bubble(face_box, true);
+	lv_obj_set_hidden(face_box, true);
 
 	// The blurred block: the same picture the player draws its controls on.
 	info_strip = lv_obj_create(saver);
