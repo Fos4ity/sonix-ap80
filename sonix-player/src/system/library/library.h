@@ -290,7 +290,13 @@ typedef enum {
 	// The tracks given at least the value's number of stars (library_rating),
 	// for the tracks' lists only.
 	LIBRARY_FILTER_RATED,
+	// The tracks that belong to no album: no album tag, so no album list
+	// shows them. For the tracks' lists only; the value is
+	// LIBRARY_NO_ALBUM_VALUE and only says the filter is on.
+	LIBRARY_FILTER_NO_ALBUM,
 } library_filter_t;
+
+#define LIBRARY_NO_ALBUM_VALUE "1"
 
 // Streams the whole result set, sorted by the collation, one row per call:
 // `name` is never NULL; `path` and `artist` are non-NULL for tracks only.

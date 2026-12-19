@@ -5,8 +5,8 @@
 
 #include "lvgl/lvgl.h"
 
-// The Music page: the library's index tiles (all tracks, albums, artists,
-// album artists, genres, years), the favourites, the most played, the playlists
+// The Music page: the library's index tiles (all tracks, albums, the tracks on
+// no album, artists, album artists, genres, years), the favourites, the most played, the playlists
 // and the file browser, with music settings and search on the corner buttons.
 extern lv_obj_t *music_screen;
 
@@ -16,6 +16,7 @@ void music_init(gui_config_t *cfg);
 typedef enum {
 	MUSIC_TILE_ALL,
 	MUSIC_TILE_ALBUMS,
+	MUSIC_TILE_STANDALONE,
 	MUSIC_TILE_ARTISTS,
 	MUSIC_TILE_ALBUM_ARTISTS,
 	MUSIC_TILE_GENRES,

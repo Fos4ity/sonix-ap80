@@ -1570,7 +1570,8 @@ static bool panel_shows_artist(const panel_t *p) {
 	if (!show_artist || p->from_paths) {
 		return false;
 	}
-	if ((p->kind == LIBRARY_LIST_TRACKS && (p->filter == LIBRARY_FILTER_NONE || p->filter == LIBRARY_FILTER_RATED)) ||
+	if ((p->kind == LIBRARY_LIST_TRACKS && (p->filter == LIBRARY_FILTER_NONE || p->filter == LIBRARY_FILTER_RATED ||
+											 p->filter == LIBRARY_FILTER_NO_ALBUM)) ||
 		p->kind == LIBRARY_LIST_MOST_PLAYED) {
 		return (artist_lists & MEDIALIST_ARTIST_TRACKS) != 0;
 	}
@@ -4355,6 +4356,12 @@ static void filter_on_change_cb(const char *query, void *user) {
 	if (!p || p->from_paths) {
 		return;
 	}
+	// Opening a list empties the field, and that arrives here a moment later
+	// as a change: the list is already the unfiltered one, and reading it
+	// again would throw it back to the top from wherever it was opened at.
+	if (strcmp(p->filter_query, query ? query : "") == 0) {
+		return;
+	}
 	snprintf(p->filter_query, sizeof(p->filter_query), "%s", query ? query : "");
 	library_index_t *fresh = library_index_open_filtered(p->kind, p->filter, p->filter_value,
 														 p->filter_query[0] ? p->filter_query : NULL, p->list_order,
@@ -6513,6 +6520,38 @@ bool medialist_step_back_to_player(void) {
 	return true;
 }
 
+// Where the long lists of the first level (all the records, the artists, the
+// genres...) were left, by their signature, so that one opened again after
+// another list has had the screen comes back where it was. A few are enough:
+// there are only so many of those lists.
+#define PLACES_KEPT 8
+static struct {
+	char signature[600];
+	int scroll;
+} places[PLACES_KEPT];
+static int places_next;
+
+static void place_remember(const char *signature, int scroll) {
+	for (int i = 0; i < PLACES_KEPT; i++) {
+		if (strcmp(places[i].signature, signature) == 0) {
+			places[i].scroll = scroll;
+			return;
+		}
+	}
+	snprintf(places[places_next].signature, sizeof(places[places_next].signature), "%s", signature);
+	places[places_next].scroll = scroll;
+	places_next = (places_next + 1) % PLACES_KEPT;
+}
+
+static int place_recall(const char *signature) {
+	for (int i = 0; i < PLACES_KEPT; i++) {
+		if (places[i].signature[0] && strcmp(places[i].signature, signature) == 0) {
+			return places[i].scroll;
+		}
+	}
+	return -1;
+}
+
 void medialist_open(const char *title, library_list_t kind, library_filter_t filter, const char *filter_value) {
 	last_stacked = NULL;
 	last_unchanged = NULL;
@@ -6539,6 +6578,10 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	char signature[600];
 	snprintf(signature, sizeof(signature), "%d|%d|%s", (int)kind, (int)filter, filter_value ? filter_value : "");
 	panel_note_step(p, signature);
+	// The list this panel showed keeps its place for the next time it opens.
+	if (p == &panel_names && !p->from_paths && p->signature[0] && strcmp(p->signature, signature) != 0 && p->list) {
+		place_remember(p->signature, lv_obj_get_scroll_y(p->list));
+	}
 
 	p->kind = kind;
 	// A playlist is a query like any other, and the query's value is its
@@ -6593,7 +6636,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 					 kind == LIBRARY_LIST_MOST_PLAYED ||
 					 (kind == LIBRARY_LIST_TRACKS &&
 					  (filter == LIBRARY_FILTER_NONE || filter == LIBRARY_FILTER_ARTIST ||
-					   filter == LIBRARY_FILTER_ALBUM_ARTIST || filter == LIBRARY_FILTER_ALBUM));
+					   filter == LIBRARY_FILTER_ALBUM_ARTIST || filter == LIBRARY_FILTER_ALBUM ||
+					   filter == LIBRARY_FILTER_NO_ALBUM));
 
 	// One album under the head: the head's own buttons are the circle-play
 	// menu's choices, so the corner does not offer them a second time.
@@ -6620,8 +6664,10 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// The filter field is for the long browse lists (albums, artists, genres,
 	// all songs...). One album's or one artist's tracks and a playlist are
 	// short and ordered on purpose, and keep their room.
+	// The tracks on no album are a long flat list like all the tracks.
 	bool show_filter = !p->from_paths && kind != LIBRARY_LIST_PLAYLIST &&
-					   !(kind == LIBRARY_LIST_TRACKS && filter != LIBRARY_FILTER_NONE);
+					   !(kind == LIBRARY_LIST_TRACKS && filter != LIBRARY_FILTER_NONE &&
+						 filter != LIBRARY_FILTER_NO_ALBUM);
 	lv_obj_set_hidden(p->listfilter.container, !show_filter);
 	p->filter_h = show_filter ? FILTER_ROOM : 0;
 	list_place(p, false);
@@ -6685,9 +6731,13 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// listened to long enough yet, not a library still to scan. Its note is
 	// wrapped inside the page, since a translation can run wider than the
 	// screen; the usual one keeps the width of its own lines.
+	// So does the list of tracks on no album: every track has one.
 	bool most_played = kind == LIBRARY_LIST_MOST_PLAYED;
-	lv_label_set_text(p->empty, tr(most_played ? "medialist_most_played_empty" : "library_empty_note"));
-	lv_obj_set_width(p->empty, most_played ? lv_pct(90) : LV_SIZE_CONTENT);
+	bool standalone = kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NO_ALBUM;
+	lv_label_set_text(p->empty, tr(most_played  ? "medialist_most_played_empty"
+								   : standalone ? "medialist_standalone_empty"
+												: "library_empty_note"));
+	lv_obj_set_width(p->empty, most_played || standalone ? lv_pct(90) : LV_SIZE_CONTENT);
 
 	p->from_paths = false;
 	p->list_order = order;
@@ -6711,7 +6761,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// (an artist's albums) or not filed by letter at all (an artist's tracks
 	// gathered by record, Favourites in the order they were starred), and a strip
 	// of letters on those would point at rows that are not where it says.
-	p->index_wanted = !by_date && ((kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NONE) ||
+	p->index_wanted = !by_date && ((kind == LIBRARY_LIST_TRACKS &&
+									(filter == LIBRARY_FILTER_NONE || filter == LIBRARY_FILTER_NO_ALBUM)) ||
 								   (kind == LIBRARY_LIST_ALBUMS && !artist_albums) || kind == LIBRARY_LIST_ARTISTS ||
 								   kind == LIBRARY_LIST_ALBUM_ARTISTS || kind == LIBRARY_LIST_GENRES);
 	index_rebuild(p, p->index_wanted, sortable && sort_is_desc(kind));
@@ -6728,6 +6779,12 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// The same list resumes at its old scroll position; a different one
 	// starts at the top -- unless it opens on what is playing.
 	int target_scroll = same_list ? p->saved_scroll : 0;
+	if (!same_list && p == &panel_names && !reopening_resorted) {
+		int remembered = place_recall(signature);
+		if (remembered > 0) {
+			target_scroll = remembered;
+		}
+	}
 	int current = current_row(p);
 	if (current >= 0) {
 		// In the middle of the screen rather than at the top, so the rows

@@ -2077,6 +2077,8 @@ static const char *filter_column(library_filter_t filter) {
 		return "year";
 	case LIBRARY_FILTER_RATED:
 		return "stars"; // not a column of the tracks: only says a value is bound
+	case LIBRARY_FILTER_NO_ALBUM:
+		return "album";
 	default:
 		return NULL;
 	}
@@ -2105,6 +2107,10 @@ static const char *filter_where(library_filter_t filter) {
 			   " = CAST(?1 AS INTEGER))";
 	case LIBRARY_FILTER_RATED:
 		return "path IN (SELECT path FROM RATINGS WHERE stars >= CAST(?1 AS INTEGER))";
+	case LIBRARY_FILTER_NO_ALBUM:
+		// ?1 is only there to be bound; a book's chapters stay out, as they
+		// do from the whole list of tracks.
+		return "IFNULL(album, '') = '' AND ?1 IS NOT NULL AND " TRACK_LISTED;
 	default:
 		return NULL;
 	}

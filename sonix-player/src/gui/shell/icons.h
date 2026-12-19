@@ -248,6 +248,7 @@ extern lv_image_dsc_t icon_menu_year;
 extern lv_image_dsc_t icon_menu_favourites;
 extern lv_image_dsc_t icon_menu_most_played;
 extern lv_image_dsc_t icon_menu_stats;
+extern lv_image_dsc_t icon_menu_standalone;
 extern lv_image_dsc_t icon_menu_explorer;
 extern lv_image_dsc_t icon_menu_playlist;
 extern lv_image_dsc_t icon_menu_streaming;
