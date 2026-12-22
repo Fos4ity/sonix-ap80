@@ -415,13 +415,24 @@ static void find_volume_control(int card) {
 		return;
 	}
 
+	// Not the first such control, but the best of them. A headset adapter
+	// carries a "Sidetone Playback Volume" too -- how much of its own mic goes
+	// back into the earpiece, a two-step control at -62..-60 dB -- and some
+	// list it before the headset's own volume. Taken for the volume, its top
+	// step counts as 60 dB already off and the volume works on its last few
+	// steps alone. Anything that mixes an input back in is out; of the rest,
+	// the names that are the output itself come first.
 	static const char SUFFIX[] = "Playback Volume";
-	for (unsigned int i = 0; i < count && !volume_control[0]; i++) {
-		snd_ctl_elem_id_t *id;
-		snd_ctl_elem_info_t *info;
-
-		snd_ctl_elem_id_alloca(&id);
-		snd_ctl_elem_info_alloca(&info);
+	static const char *const SKIP[] = {"Sidetone", "Monitor", "Mic", "Line", "Capture"};
+	static const char *const PREFER[] = {"PCM", "Master", "Headphone", "Headset", "Speaker"};
+	snd_ctl_elem_id_t *id;
+	snd_ctl_elem_info_t *info;
+	snd_ctl_elem_id_alloca(&id);
+	snd_ctl_elem_info_alloca(&info);
+	int best_rank = -1;
+	unsigned int best = 0;
+	for (unsigned int i = 0; i < count; i++) {
+		snd_ctl_elem_info_clear(info);
 		snd_ctl_elem_list_get_id(list, i, id);
 		snd_ctl_elem_info_set_id(info, id);
 		if (snd_ctl_elem_info(ctl, info) < 0 ||
@@ -436,18 +447,43 @@ static void find_volume_control(int card) {
 		if (elen < slen || strcmp(elem + elen - slen, SUFFIX) != 0) {
 			continue;
 		}
-
-		snprintf(volume_control, sizeof(volume_control), "%s", elem);
-		volume_min = snd_ctl_elem_info_get_min(info);
-		volume_max = snd_ctl_elem_info_get_max(info);
-		volume_count = snd_ctl_elem_info_get_count(info);
-		if (volume_count < 1 || volume_count > 8) {
-			volume_count = 1;
+		bool skip = false;
+		for (size_t k = 0; k < sizeof(SKIP) / sizeof(SKIP[0]) && !skip; k++) {
+			skip = strstr(elem, SKIP[k]) != NULL;
 		}
-		long db_min = 0, db_max = 0;
-		volume_has_db = snd_ctl_elem_info_is_tlv_readable(info) &&
-						snd_ctl_elem_tlv_read(ctl, id, volume_tlv, sizeof(volume_tlv)) >= 0 &&
-						snd_tlv_get_dB_range(volume_tlv, volume_min, volume_max, &db_min, &db_max) >= 0;
+		if (skip) {
+			continue;
+		}
+		int rank = 0;
+		for (size_t k = 0; k < sizeof(PREFER) / sizeof(PREFER[0]); k++) {
+			if (strncmp(elem, PREFER[k], strlen(PREFER[k])) == 0) {
+				rank = 1;
+				break;
+			}
+		}
+		if (rank > best_rank) {
+			best_rank = rank;
+			best = i;
+		}
+	}
+
+	if (best_rank >= 0) {
+		snd_ctl_elem_info_clear(info);
+		snd_ctl_elem_list_get_id(list, best, id);
+		snd_ctl_elem_info_set_id(info, id);
+		if (snd_ctl_elem_info(ctl, info) >= 0) {
+			snprintf(volume_control, sizeof(volume_control), "%s", snd_ctl_elem_info_get_name(info));
+			volume_min = snd_ctl_elem_info_get_min(info);
+			volume_max = snd_ctl_elem_info_get_max(info);
+			volume_count = snd_ctl_elem_info_get_count(info);
+			if (volume_count < 1 || volume_count > 8) {
+				volume_count = 1;
+			}
+			long db_min = 0, db_max = 0;
+			volume_has_db = snd_ctl_elem_info_is_tlv_readable(info) &&
+							snd_ctl_elem_tlv_read(ctl, id, volume_tlv, sizeof(volume_tlv)) >= 0 &&
+							snd_tlv_get_dB_range(volume_tlv, volume_min, volume_max, &db_min, &db_max) >= 0;
+		}
 	}
 
 	snd_ctl_elem_list_free_space(list);
