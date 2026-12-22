@@ -11,6 +11,8 @@
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/theme.h"
+#include "src/gui/shell/toast.h"
+#include "src/system/audio/powersound.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/axpcharge.h"
@@ -459,6 +461,27 @@ static void standby_input_screen_cb(lv_event_t *e) {
 	standby_input_hide();
 }
 
+static lv_obj_t *sound_pill[POWERSOUND_COUNT];
+
+static void sound_refresh(void) {
+	int mode = powersound_mode();
+	for (int i = 0; i < POWERSOUND_COUNT; i++) {
+		if (sound_pill[i]) {
+			settingsrow_pill_active(sound_pill[i], mode == i);
+		}
+	}
+}
+
+// One choice, played once as it is picked.
+static void sound_cb(lv_event_t *e) {
+	int mode = (int)(intptr_t)lv_event_get_user_data(e);
+	powersound_set_mode(mode);
+	sound_refresh();
+	if (!powersound_preview(mode)) {
+		toast_plain(tr("power_sound_busy"));
+	}
+}
+
 void powersettings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(powersettings_screen, cfg, "power");
 
@@ -601,6 +624,15 @@ void powersettings_init(gui_config_t *cfg) {
 	// No "turn Wi-Fi off in standby" entry: parking the radio is automatic, and
 	// wifi_in_use() in power.c knows on its own when not to turn it off --
 	// Qobuz, Tidal, podcasts, radio, AirPlay, DLNA, transfers.
+
+	// A chime when the player starts and when it switches off.
+	lv_obj_t *sound_pills;
+	settingsrow_pills(container, "power_sound", &sound_pills);
+	sound_pill[POWERSOUND_OFF] = settingsrow_pill(sound_pills, "power_sound_off", POWERSOUND_OFF, sound_cb);
+	sound_pill[POWERSOUND_SOFT] = settingsrow_pill(sound_pills, "power_sound_soft", POWERSOUND_SOFT, sound_cb);
+	sound_pill[POWERSOUND_BELL] = settingsrow_pill(sound_pills, "power_sound_bell", POWERSOUND_BELL, sound_cb);
+	sound_pill[POWERSOUND_RETRO] = settingsrow_pill(sound_pills, "power_sound_retro", POWERSOUND_RETRO, sound_cb);
+	sound_refresh();
 
 	// The lock gesture for the buttons on the case (system.c).
 	settingsrow_toggle(container, "power_lock_keys_screen_off", &key_lock_switch, key_lock_toggled_cb);

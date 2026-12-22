@@ -34,6 +34,7 @@
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/audio/usbaudio.h"
+#include "src/system/audio/powersound.h"
 #include "src/system/audio/audio.h"
 #include "src/system/library/audiobookdb.h"
 #include "src/system/bluetooth/bluetooth.h"
@@ -2905,6 +2906,10 @@ int main(int argc, char **argv) {
 		}
 		set_volume_percent(level);
 	}
+
+	// The start-up chime, at the volume just restored. It gives way to a
+	// remembered track that starts while it plays.
+	powersound_startup();
 
 	// "Remember track", once the first frames are on screen (see the timer).
 	//
