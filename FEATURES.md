@@ -39,7 +39,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Browse** - go through the folders of the card as they are. The browser remembers the folder and scroll position it was left at, and the scroll of the folders above it, so going back up after a restart lands where you left that folder; with nothing remembered it opens the restored track's folder when **Remember track** is on, then `Music`, then the card root.
 - **Search** across tracks, albums and artists.
 - **Sorting** - by name (A-Z or Z-A), by date added (newest or oldest first) or by year.
-- **A-Z bar** on the side when you scroll a long list.
+- **A-Z bar** on the side when you scroll a long list. It can be turned off for the cover grid in *Settings > Music > Library*.
 - **Sorting works with every alphabet**, ignores upper and lower case and accents, and skips words like "The" at the start (you can turn that off).
 - **Albums with the same name stay apart** when they belong to different artists or folders.
 - **Multi-disc albums are one album** - names like "Album (CD1)" and "Album (CD2)", or CD01 / CD02 folders, are shown as one album with a heading for each disc.

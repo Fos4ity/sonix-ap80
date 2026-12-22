@@ -529,6 +529,8 @@ static bool head_on(void);
 static int grid_view;
 // ...and how many to a line: 2, 3 or 4.
 static int grid_columns = 2;
+// ...and whether the A-Z strip shows over the covers while they scroll.
+static bool grid_letters = true;
 
 // Both are read on first use rather than in medialist_init(): the music
 // settings page is built before it (see gui_init), so a switch built from these
@@ -562,6 +564,7 @@ static void load_view_settings(void) {
 	if (grid_columns < 2 || grid_columns > 4) {
 		grid_columns = 2;
 	}
+	grid_letters = config_get_int("library", "grid_letters", 1) != 0;
 	allow_delete = config_get_int("library", "allow_delete", 0) != 0;
 	artist_lists = (int)config_get_int("library", "artist_lists", artist_lists);
 }
@@ -2712,6 +2715,10 @@ static void index_flash(panel_t *p) {
 	// Not where the letters already stand among the records (the text look's
 	// grid): a tap on one of those opens the alphabet, and two are one too many.
 	if (!p->index_enabled || p->gap_count > 0) {
+		return;
+	}
+	// Nor over the covers when Music > Library says so; rows keep it.
+	if (p->grid && !medialist_grid_letters()) {
 		return;
 	}
 	p->index_wanted_at = lv_tick_get();
@@ -5775,6 +5782,18 @@ void medialist_set_grid_view(int view) {
 int medialist_grid_columns(void) {
 	load_view_settings();
 	return grid_columns;
+}
+
+bool medialist_grid_letters(void) {
+	load_view_settings();
+	return grid_letters;
+}
+
+void medialist_set_grid_letters(bool on) {
+	load_view_settings();
+	grid_letters = on;
+	config_set_int("library", "grid_letters", on ? 1 : 0);
+	config_save();
 }
 
 void medialist_set_grid_columns(int columns) {
