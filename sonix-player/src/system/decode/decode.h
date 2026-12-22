@@ -150,6 +150,12 @@ int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index);
 // show and the position the music resumes at are the same.
 uint64_t decoder_seekable_limit(decoder_t *dec);
 
+// The same for a file opened while still downloading whose length is not known
+// (decoder_total_pcm_frames() is 0): `want` when that frame has arrived,
+// otherwise the furthest frame that has. Exact, not a proportion, and it never
+// waits. 0 when this decoder cannot seek such a file.
+uint64_t decoder_grow_reach(decoder_t *dec, uint64_t want);
+
 // True if this file is still growing while being read.
 //
 // Playback needs to know. Ahead of the read head sits a reserve of bytes

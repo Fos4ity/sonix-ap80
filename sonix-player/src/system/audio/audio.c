@@ -3052,6 +3052,13 @@ static void rebuffer_after_short_read(decoder_t *dec, int sample_rate, uint64_t 
 	fprintf(stderr, "audio[%ld]: a minute at the edge and it is not growing: carrying on anyway\n", log_ms());
 }
 
+// How far a seek to `target` can go right now. A track still downloading may have
+// no known length (AAC, Opus): then the decoder looks at what has arrived, and
+// the answer never goes past `target`.
+static uint64_t seek_reach(decoder_t *dec, uint64_t target) {
+	return decoder_total_pcm_frames(dec) > 0 ? decoder_seekable_limit(dec) : decoder_grow_reach(dec, target);
+}
+
 // Play routine for uncompressed WAV files: PCM data is streamed straight from
 // the file, no decode step needed.
 static void play_decoded_file(const char *filepath, decode_format_t format);
@@ -3849,8 +3856,14 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			pthread_mutex_unlock(&audio_mutex);
 
 			uint64_t target_frame = (uint64_t)(target * sample_rate);
-			if (target_frame > total_frames) {
-				target_frame = total_frames;
+			// A track still downloading may have no length of its own yet:
+			// then the end is the one the cache was told.
+			uint64_t end_frame = total_frames;
+			if (end_frame == 0) {
+				end_frame = (uint64_t)ytmcache_duration_secs(filepath) * (uint64_t)sample_rate;
+			}
+			if (end_frame > 0 && target_frame > end_frame) {
+				target_frame = end_frame;
 			}
 
 			// The requested point may not have downloaded yet. Clamping the
@@ -3863,9 +3876,13 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			// to reach it -- progress bar parked on the requested point, card
 			// silent, and the wait giving up on any command (including another
 			// seek: the last touch always wins).
-			uint64_t reachable = decoder_seekable_limit(dec);
+			//
+			// With the length unknown the edge is exact, without the margin
+			// decoder_seekable_limit() keeps, so a reserve is asked for on top.
+			uint64_t reserve = total_frames == 0 ? (uint64_t)(REBUFFER_LOW_SECS * sample_rate) : 0;
+			uint64_t reachable = seek_reach(dec, target_frame + reserve);
 			bool dropped_while_waiting = false;
-			if (reachable > 0 && target_frame > reachable && decoder_is_growing(dec)) {
+			if (reachable > 0 && target_frame + reserve > reachable && decoder_is_growing(dec)) {
 				fprintf(stderr, "audio[%ld]: the requested point has not downloaded yet: waiting for it\n", log_ms());
 				// Silence while waiting, when there is a stream to silence: a
 				// seek can arrive with the device handed back.
@@ -3889,14 +3906,14 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 					if (!decoder_is_growing(dec)) {
 						break; // finished (or died): go as far as possible
 					}
-					reachable = decoder_seekable_limit(dec);
-					if (reachable >= target_frame) {
+					reachable = seek_reach(dec, target_frame + reserve);
+					if (reachable >= target_frame + reserve) {
 						fprintf(stderr, "audio[%ld]: the requested point has downloaded, resuming from there\n", log_ms());
 						break;
 					}
 					usleep(100 * 1000);
 				}
-				reachable = decoder_seekable_limit(dec);
+				reachable = seek_reach(dec, target_frame + reserve);
 			}
 			// As far as is reachable now: if the wait was interrupted (or the
 			// download died) this is still the closest point to the requested

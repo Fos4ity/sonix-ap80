@@ -22,6 +22,7 @@ struct opusdec {
 	int channels;
 	bool force_stereo; // more than two channels: take the stereo downmix
 	uint64_t frames;
+	struct grow_src *grow; // set only for a file still being written
 };
 
 // opusfile has two reads: op_read() gives the channels the file really has, and
@@ -377,6 +378,8 @@ opusdec_t *opusdec_open(const char *filepath) {
 	return o;
 }
 
+static void grow_src_free(struct grow_src *src);
+
 void opusdec_close(opusdec_t *o) {
 	if (!o) {
 		return;
@@ -384,6 +387,7 @@ void opusdec_close(opusdec_t *o) {
 	if (o->of) {
 		op_free(o->of);
 	}
+	grow_src_free(o->grow);
 	free(o);
 }
 
@@ -441,41 +445,273 @@ uint64_t opusdec_read_s16(opusdec_t *o, uint64_t frames, short *out) {
 	return done;
 }
 
+// ---------------------------------------------------------------------------
+// A cache file that is still being written
+//
+// opusfile reads through a growfile rather than a path: its read callback blocks
+// on growfile_read() until the next piece lands, so reaching the current end of
+// the file is not mistaken for the end of the track.
+//
+// opusfile is told the stream cannot seek. Its own seek needs the end of the
+// file, which is not written yet. Seeking is done here instead: the Ogg page
+// headers that have arrived are indexed, and a seek opens a fresh opusfile on
+//
+//     [the two header pages] [the file from the page before the wanted frame]
+//
+// then decodes up to the frame. The header pages are renumbered to come right
+// before that page, so that libogg sees no gap. The caller owns the growfile and
+// closes it after the decoder.
+// ---------------------------------------------------------------------------
+
+// Opus needs 80 ms of run-up before its output is right (RFC 7845, 4.6).
+#define GROW_PREROLL 3840
+
+// The header pages of a cache file are two small ones: anything bigger is not
+// a file this seek is made for.
+#define GROW_HEAD_MAX 4096
+
+typedef struct {
+	long offset;
+	uint32_t seq;
+	uint64_t begin; // the granule position the page starts at
+} grow_page_t;
+
+typedef struct grow_src {
+	growfile_t *g;
+
+	// The pages in front of the audio, and how much of them opusfile has read.
+	// `head_pos` equal to `head_len` means it reads the file itself.
+	unsigned char head[GROW_HEAD_MAX];
+	long head_len;
+	long head_split; // where the second page starts
+	long head_pos;
+	uint32_t pre_skip;
+
+	grow_page_t *pages;
+	int page_count;
+	int page_capacity;
+	int headers;	  // header pages indexed so far, two in all
+	long scanned;	  // the file has been indexed up to here
+	uint64_t granule; // the granule position reached there
+	bool broken;	  // a layout this does not handle: no seeking
+} grow_src_t;
+
+static void grow_src_free(grow_src_t *src) {
+	if (src) {
+		free(src->pages);
+		free(src);
+	}
+}
+
+static int grow_opus_read(void *stream, unsigned char *ptr, int n) {
+	grow_src_t *src = stream;
+	if (n <= 0) {
+		return 0;
+	}
+	if (src->head_pos < src->head_len) {
+		long left = src->head_len - src->head_pos;
+		if (n > left) {
+			n = (int)left;
+		}
+		memcpy(ptr, src->head + src->head_pos, (size_t)n);
+		src->head_pos += n;
+		return n;
+	}
+	return (int)growfile_read(src->g, ptr, (size_t)n);
+}
+
+static const OpusFileCallbacks GROW_CALLBACKS = {.read = grow_opus_read};
+
+// Keeps one of the two header pages, whose header is already in `hdr`.
+static bool grow_keep_header(grow_src_t *src, const unsigned char *hdr, int hdr_len, long body) {
+	if (src->head_len + hdr_len + body > GROW_HEAD_MAX) {
+		return false;
+	}
+	unsigned char *page = src->head + src->head_len;
+	memcpy(page, hdr, (size_t)hdr_len);
+	if (growfile_read(src->g, page + hdr_len, (size_t)body) != (size_t)body) {
+		return false;
+	}
+	const unsigned char *packet = page + hdr_len;
+	if (src->headers == 0) {
+		if (body < 19 || memcmp(packet, "OpusHead", 8) != 0) {
+			return false;
+		}
+		src->pre_skip = (uint32_t)packet[10] | (uint32_t)packet[11] << 8;
+	} else {
+		if (body < 8 || memcmp(packet, "OpusTags", 8) != 0 || hdr[hdr_len - 1] == 255) {
+			return false; // comments that run on past this page
+		}
+		src->head_split = src->head_len;
+	}
+	src->head_len += hdr_len + body;
+	src->head_pos = src->head_len; // opusfile is reading the file, not this copy
+	src->headers++;
+	return true;
+}
+
+// Indexes the pages that have arrived in full, stopping once `granule` is
+// covered. Moves the file position.
+static void grow_index(grow_src_t *src, uint64_t granule) {
+	long available = growfile_available(src->g);
+	while (!src->broken && src->granule < granule) {
+		unsigned char hdr[OGG_HEADER_MAX];
+		if (src->scanned + 27 > available) {
+			return;
+		}
+		if (!growfile_seek(src->g, src->scanned, 0) || growfile_read(src->g, hdr, 27) != 27) {
+			return;
+		}
+		if (memcmp(hdr, "OggS", 4) != 0) {
+			src->broken = true;
+			return;
+		}
+		int segments = hdr[26];
+		if (src->scanned + 27 + segments > available ||
+			growfile_read(src->g, hdr + 27, (size_t)segments) != (size_t)segments) {
+			return;
+		}
+		int hdr_len = 27 + segments;
+		long body = 0;
+		for (int i = 0; i < segments; i++) {
+			body += hdr[27 + i];
+		}
+		if (src->scanned + hdr_len + body > available) {
+			return; // the rest of this page is still on its way
+		}
+
+		if (src->headers < 2) {
+			if (!grow_keep_header(src, hdr, hdr_len, body)) {
+				src->broken = true;
+				return;
+			}
+		} else {
+			uint64_t end = (uint64_t)le32(hdr + 10) << 32 | le32(hdr + 6);
+			// A page that starts inside a packet is no place to start from, and
+			// neither is one no packet ends on.
+			bool usable = !(hdr[5] & 0x01) && end != UINT64_MAX;
+			if (usable) {
+				if (src->page_count == src->page_capacity) {
+					int grown = src->page_capacity ? src->page_capacity * 2 : 256;
+					grow_page_t *bigger = realloc(src->pages, (size_t)grown * sizeof(*bigger));
+					if (!bigger) {
+						return;
+					}
+					src->pages = bigger;
+					src->page_capacity = grown;
+				}
+				src->pages[src->page_count++] = (grow_page_t){src->scanned, le32(hdr + 18), src->granule};
+			}
+			if (end != UINT64_MAX && end > src->granule) {
+				src->granule = end;
+			}
+		}
+		src->scanned += hdr_len + body;
+	}
+}
+
+uint64_t opusdec_grow_reach(opusdec_t *o, uint64_t want) {
+	if (!o || !o->grow) {
+		return 0;
+	}
+	grow_src_t *src = o->grow;
+	// pre_skip is known once the header pages are indexed, which any request
+	// gets done.
+	long at = growfile_tell(src->g);
+	grow_index(src, want + 1);
+	grow_index(src, want + src->pre_skip);
+	growfile_seek(src->g, at, 0);
+
+	if (src->broken || src->page_count == 0) {
+		return 0;
+	}
+	uint64_t reach = src->granule > src->pre_skip ? src->granule - src->pre_skip : 0;
+	return reach < want ? reach : want;
+}
+
+static bool grow_seek(opusdec_t *o, uint64_t frame) {
+	grow_src_t *src = o->grow;
+	if (opusdec_grow_reach(o, frame) < frame || src->page_count == 0) {
+		return false;
+	}
+
+	// A stream started on a page drops pre_skip samples first, so the first
+	// frame it gives is the file's frame number `begin`.
+	uint64_t from = frame > GROW_PREROLL ? frame - GROW_PREROLL : 0;
+	int low = 0, high = src->page_count - 1;
+	while (low < high) {
+		int mid = (low + high + 1) / 2;
+		if (src->pages[mid].begin <= from) {
+			low = mid;
+		} else {
+			high = mid - 1;
+		}
+	}
+	const grow_page_t *page = &src->pages[low];
+	if (page->seq < 2 || page->begin > frame) {
+		return false;
+	}
+
+	long was_at = growfile_tell(src->g);
+	if (!growfile_seek(src->g, page->offset, 0)) {
+		growfile_seek(src->g, was_at, 0);
+		return false;
+	}
+	put_le32(src->head + 18, page->seq - 2);
+	ogg_page_seal(src->head, (size_t)src->head_split);
+	put_le32(src->head + src->head_split + 18, page->seq - 1);
+	ogg_page_seal(src->head + src->head_split, (size_t)(src->head_len - src->head_split));
+	src->head_pos = 0;
+
+	int err = 0;
+	OggOpusFile *of = op_open_callbacks(src, &GROW_CALLBACKS, NULL, 0, &err);
+	if (!of) {
+		fprintf(stderr, "opus: growing stream does not reopen for a seek (error %d)\n", err);
+		src->head_pos = src->head_len;
+		growfile_seek(src->g, was_at, 0);
+		return false; // the old stream carries on from where it was
+	}
+	op_free(o->of);
+	o->of = of;
+
+	uint64_t drop = frame - page->begin;
+	short scratch[2 * 960];
+	while (drop > 0) {
+		uint64_t got = opusdec_read_s16(o, drop < 960 ? drop : 960, scratch);
+		if (got == 0) {
+			break;
+		}
+		drop -= got;
+	}
+	return true;
+}
+
 bool opusdec_seek(opusdec_t *o, uint64_t frame) {
 	if (!o) {
 		return false;
 	}
+	if (o->grow) {
+		return grow_seek(o, frame);
+	}
 	return op_pcm_seek(o->of, (ogg_int64_t)frame) == 0;
 }
-
-// ---------------------------------------------------------------------------
-// A cache file that is still being written
-//
-// opusfile is handed the growfile rather than a path: its read callback blocks
-// on growfile_read() until the next piece lands, so reaching the current end of
-// the file is not mistaken for the end of the track. Omit the seek callback:
-// opusfile probes with SEEK_CUR, so refusing only SEEK_END makes it index a
-// partial file. The caller owns the growfile and closes it after the decoder.
-// ---------------------------------------------------------------------------
-
-static int grow_opus_read(void *s, unsigned char *ptr, int n) {
-	if (n <= 0) {
-		return 0;
-	}
-	return (int)growfile_read((growfile_t *)s, ptr, (size_t)n);
-}
-
-static const OpusFileCallbacks GROW_CALLBACKS = {.read = grow_opus_read};
 
 opusdec_t *opusdec_open_growing(growfile_t *g) {
 	if (!g) {
 		return NULL;
 	}
 
+	grow_src_t *src = calloc(1, sizeof(*src));
+	if (!src) {
+		return NULL;
+	}
+	src->g = g;
+
 	int err = 0;
-	OggOpusFile *of = op_open_callbacks(g, &GROW_CALLBACKS, NULL, 0, &err);
+	OggOpusFile *of = op_open_callbacks(src, &GROW_CALLBACKS, NULL, 0, &err);
 	if (!of) {
 		fprintf(stderr, "opus: growing stream does not open (error %d)\n", err);
+		free(src);
 		return NULL;
 	}
 
@@ -483,15 +719,18 @@ opusdec_t *opusdec_open_growing(growfile_t *g) {
 	if (ch == 0) {
 		fprintf(stderr, "opus: growing stream has a channel count we do not know how to handle\n");
 		op_free(of);
+		free(src);
 		return NULL;
 	}
 
 	opusdec_t *o = calloc(1, sizeof(*o));
 	if (!o) {
 		op_free(of);
+		free(src);
 		return NULL;
 	}
 	o->of = of;
+	o->grow = src;
 	o->force_stereo = (ch > 2);
 	o->channels = o->force_stereo ? 2 : ch;
 	// The stream has not ended: the total is not knowable yet, and zero is how
