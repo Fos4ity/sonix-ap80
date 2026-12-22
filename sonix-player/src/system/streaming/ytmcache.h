@@ -116,6 +116,9 @@ bool ytmcache_network_wanted(void);
 // True if `path` is inside the YouTube Music cache.
 bool ytmcache_owns(const char *path);
 
+// True only for a cache path whose download is still running or failed.
+bool ytmcache_incomplete(const char *path);
+
 // The cache directory, or NULL with no card.
 const char *ytmcache_dir(void);
 

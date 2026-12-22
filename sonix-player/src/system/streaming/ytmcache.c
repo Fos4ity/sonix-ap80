@@ -560,6 +560,8 @@ static bool read_tag(const char *path, const char *key, char *out, size_t size) 
 
 const char *ytmcache_dir(void) { return cache_dir[0] ? cache_dir : NULL; }
 
+bool ytmcache_incomplete(const char *path) { return ytmcache_owns(path) && !have_file(path, NULL, 0); }
+
 bool ytmcache_owns(const char *path) {
 	return path && cache_dir[0] && strncmp(path, cache_dir, strlen(cache_dir)) == 0;
 }
@@ -859,10 +861,14 @@ static void download_end(download_t *d, bool ok) {
 		ok = false;
 	}
 
+	// The marker goes before the decoder waiting at the end of the file is
+	// woken: it asks whether this very file is complete.
+	if (ok && remove(d->marker) != 0) {
+		ok = false;
+	}
 	growfile_finish(d->path, ok);
 
 	if (ok) {
-		remove(d->marker); // complete now
 		printf("ytmcache: %ld complete (%ld KB)\n", d->track_id, d->done / 1024);
 	} else {
 		// The marker is left in place: next time round the track counts as
@@ -905,6 +911,14 @@ static void download_end(download_t *d, bool ok) {
 // One Range request. The response must lie inside the range asked for: a
 // server that answers with the whole file, or with a shifted range, would
 // leave a gap or a double in the middle of the track.
+#define RANGE_ATTEMPTS 3
+
+// One Range request. The response must be exactly the range asked for: a
+// server that answers with the whole file, or with a shifted or short range,
+// would leave a gap or a double in the middle of the track. A dropped
+// connection, a timeout or a busy server is tried again, briefly, before the
+// track is given up on; a retry starts the same range afresh, so nothing is
+// written twice.
 static bool fetch_range(download_t *d, long from, long to, char **piece, size_t *piece_len) {
 	char headers[400];
 	snprintf(headers, sizeof(headers), "%s%s%sRange: bytes=%ld-%ld\r\n", d->stream.user_agent[0] ? "User-Agent: " : "",
@@ -912,20 +926,32 @@ static bool fetch_range(download_t *d, long from, long to, char **piece, size_t 
 	http_req_t req = {0};
 	req.extra_headers = headers;
 	req.allow_empty_body = true; // so a 206 counts as the success it is
-	int status = 0;
-	bool ok = http_request(d->stream.url, &req, piece, piece_len, (size_t)(to - from + 1) + 1024,
-						   FETCH_TIMEOUT_SECS * 2, &status);
-	if (!ok || !*piece || (status != 206 && status != 200) || *piece_len == 0 ||
-		(long)*piece_len > to - from + 1) {
+	size_t expected = (size_t)(to - from + 1);
+	for (int attempt = 1;; attempt++) {
+		if (current_generation() != d->generation) {
+			return false; // something else is playing now
+		}
+		int status = 0;
+		*piece = NULL;
+		*piece_len = 0;
+		bool ok = http_request(d->stream.url, &req, piece, piece_len, expected + 1024, FETCH_TIMEOUT_SECS * 2, &status);
+		bool whole = status == 200 && from == 0 && to + 1 == d->input_total;
+		if (ok && *piece && (status == 206 || whole) && *piece_len == expected) {
+			return true;
+		}
 		const char *why = http_last_error();
-		fprintf(stderr, "ytmcache: %ld range %ld-%ld failed (HTTP %d, %zu bytes)%s%s\n", d->track_id, from, to, status,
-				*piece_len, why && why[0] ? ": " : "", why && why[0] ? why : "");
-		set_error(why && why[0] ? why : tr("ytm_cannot_reach_ytm"));
+		fprintf(stderr, "ytmcache: %ld range %ld-%ld attempt %d failed (HTTP %d, %zu bytes)%s%s\n", d->track_id, from, to,
+				attempt, status, *piece_len, why && why[0] ? ": " : "", why && why[0] ? why : "");
 		free(*piece);
 		*piece = NULL;
-		return false;
+		*piece_len = 0;
+		bool transient = status <= 0 || status == 206 || whole || status == 408 || status == 429 || status >= 500;
+		if (!transient || attempt >= RANGE_ATTEMPTS || current_generation() != d->generation) {
+			set_error(why && why[0] ? why : tr("ytm_cannot_reach_ytm"));
+			return false;
+		}
+		usleep((useconds_t)attempt * 250 * 1000);
 	}
-	return true;
 }
 
 // How much output to have before the decoder may start. Fixed floor, raised to
