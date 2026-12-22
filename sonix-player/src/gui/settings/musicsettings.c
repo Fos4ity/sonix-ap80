@@ -1456,6 +1456,9 @@ static lv_obj_t *grid_columns_card;
 // Under the switch: 2, 3 or 4 tiles to a line.
 #define GRID_COLUMN_PILLS 3
 static lv_obj_t *grid_column_pill[GRID_COLUMN_PILLS];
+static lv_obj_t *grid_letters_switch;
+static lv_obj_t *grid_letters_card;
+static lv_obj_t *grid_letters_note;
 static lv_obj_t *go_to_current_switch;
 
 static void folder_chain_cb(lv_event_t *e) {
@@ -1718,7 +1721,7 @@ static const int GRID_VIEW_VALUES[GRID_VIEW_PILLS] = {0, MEDIALIST_GRID_ALBUMS, 
 													  MEDIALIST_GRID_BOTH};
 
 static void album_grid_refresh(void) {
-	if (!grid_columns_card) {
+	if (!grid_columns_card || !grid_letters_card) {
 		return;
 	}
 	int view = medialist_grid_view();
@@ -1726,6 +1729,8 @@ static void album_grid_refresh(void) {
 		settingsrow_pill_active(grid_view_pill[i], view == GRID_VIEW_VALUES[i]);
 	}
 	lv_obj_set_hidden(grid_columns_card, view == 0);
+	lv_obj_set_hidden(grid_letters_card, view == 0);
+	lv_obj_set_hidden(grid_letters_note, view == 0);
 	for (int i = 0; i < GRID_COLUMN_PILLS; i++) {
 		settingsrow_pill_active(grid_column_pill[i], medialist_grid_columns() == i + 2);
 	}
@@ -1745,6 +1750,10 @@ static void grid_columns_cb(lv_event_t *e) {
 	}
 	medialist_set_grid_columns((int)(intptr_t)lv_event_get_user_data(e));
 	album_grid_refresh();
+}
+
+static void grid_letters_cb(lv_event_t *e) {
+	medialist_set_grid_letters(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
 static lv_obj_t *nowplaying_at_boot_switch;
@@ -1945,6 +1954,13 @@ static void build_library_page(gui_config_t *cfg) {
 		}
 	}
 	option_note(container, "musicsettings_album_grid_note");
+
+	// The A-Z strip over the covers. Goes with the grid, like the columns.
+	grid_letters_card = settingsrow_toggle(container, "musicsettings_grid_letters", &grid_letters_switch, grid_letters_cb);
+	grid_letters_note = option_note(container, "musicsettings_grid_letters_note");
+	if (medialist_grid_letters()) {
+		lv_obj_add_state(grid_letters_switch, LV_STATE_CHECKED);
+	}
 	album_grid_refresh();
 	theme_register_refresh(album_grid_refresh);
 

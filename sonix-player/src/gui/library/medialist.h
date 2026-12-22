@@ -65,6 +65,11 @@ void medialist_set_grid_view(int view);
 int medialist_grid_columns(void);
 void medialist_set_grid_columns(int columns);
 
+// Whether the A-Z strip comes up at the right edge while a grid of covers
+// scrolls. On by default; lists of rows always have it.
+bool medialist_grid_letters(void);
+void medialist_set_grid_letters(bool on);
+
 // The shape of a tile for a page `width` px wide at the chosen number of
 // columns. The library lists and the Playlists page both lay their grids out
 // from it, so the two match.
