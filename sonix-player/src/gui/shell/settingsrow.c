@@ -618,6 +618,20 @@ void settingsrow_title_corner_slots(lv_obj_t *title, gui_config_t *cfg, int butt
 	}
 }
 
+void settingsrow_title_as_root(lv_obj_t *title, gui_config_t *cfg, int buttons) {
+	if (!title || buttons < 0) {
+		return;
+	}
+	// In line with the page's own edge: the tiles and rows below start at the
+	// padding, and the glyphs in them a few pixels in.
+	int left = cfg->padding + 4;
+	int reserved = buttons > 0 ? buttons * CORNER_BTN_SIZE + (buttons - 1) * CORNER_SLOT_GAP + 14 : 0;
+	int width = cfg->screen_width - left - cfg->padding - reserved;
+	lv_obj_set_width(title, width);
+	fit_title(title, width);
+	lv_obj_align(title, LV_ALIGN_TOP_LEFT, left, cfg->top_bar_height + cfg->padding + 10);
+}
+
 // Returns the heading settingsrow_page() created, for pages whose title is not
 // fixed text. Found by class rather than by index, so callers do not depend on
 // the order in which this file creates children.

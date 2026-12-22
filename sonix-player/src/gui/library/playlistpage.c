@@ -23,6 +23,7 @@
 #include "src/gui/shell/toast.h"
 #include "src/system/core/lang.h"
 #include "src/system/library/library.h"
+#include "src/system/library/folderplaylists.h"
 #include "src/system/library/playlists.h"
 #include "src/system/core/utils.h"
 #include "src/system/streaming/qobuzcache.h"
@@ -510,10 +511,37 @@ static void menu_btn_cb(lv_event_t *e) {
 // the index can shift, and the track would land in a different playlist from
 // the one on screen. A uuid attached to the row cannot slide.
 // Returns the subtitle label, for a caller that has to correct it later.
+// --- folder playlists ------------------------------------------------------
+//
+// The folders inside the card's playlist folder (folderplaylists.h), listed
+// after the player's own playlists. Read-only here: the folder is the
+// playlist, so it is changed on a computer, and its tracks open as a list of
+// paths the way any other playlist's do -- tap one to play the folder from it.
+
+static void folder_row_clicked_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	const char *path = lv_event_get_user_data(e);
+	char **paths = NULL, **titles = NULL, **artists = NULL;
+	int n = folderplaylists_load(path, &paths, &titles, &artists);
+	if (n <= 0) {
+		gui_notify_popup("playlist_empty_playlist");
+		return;
+	}
+	const char *slash = strrchr(path, '/');
+	medialist_open_paths(slash ? slash + 1 : path, (const char *const *)paths, (const char *const *)titles,
+						 (const char *const *)artists, n, NULL);
+	folderplaylists_free(paths, n);
+	folderplaylists_free(titles, n);
+	folderplaylists_free(artists, n);
+}
+
 //
 // In the grid the row is a tile instead, and `row_out` and `icon_out` (either
 // may be NULL) receive it and its picture, for the cover to be put on.
-static lv_obj_t *add_row(const char *name, const char *subtitle, const lv_image_dsc_t *glyph, long qobuz_id, const char *tidal_uuid, lv_obj_t **row_out, lv_obj_t **icon_out) {
+static lv_obj_t *add_row(const char *name, const char *subtitle, const lv_image_dsc_t *glyph, long qobuz_id, const char *tidal_uuid, lv_obj_t **row_out, lv_obj_t **icon_out,
+						 const char *folder_path) {
 	char *owned = strdup(name);
 	if (!owned) {
 		return NULL;
@@ -547,7 +575,17 @@ static lv_obj_t *add_row(const char *name, const char *subtitle, const lv_image_
 	}
 	lv_obj_set_event_bubble(row, true); // the player sheet drags from here too
 	char *uuid = NULL;
-	if (qobuz_id > 0) {
+	char *folder = NULL;
+	if (folder_path && folder_path[0]) {
+		folder = strdup(folder_path);
+		if (!folder) {
+			lv_obj_delete(row);
+			free(owned);
+			return NULL;
+		}
+		lv_obj_add_event_cb(row, folder_row_clicked_cb, LV_EVENT_CLICKED, folder);
+		lv_obj_add_event_cb(row, row_delete_cb, LV_EVENT_DELETE, folder);
+	} else if (qobuz_id > 0) {
 		// An account playlist has no file to delete, so it carries no menu:
 		// tapping it is the only action.
 		lv_obj_add_event_cb(row, qobuz_row_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)qobuz_id);
@@ -611,8 +649,8 @@ static lv_obj_t *add_row(const char *name, const char *subtitle, const lv_image_
 		lv_obj_set_style_text_font(sub, &font_ui_16, 0);
 	}
 
-	if (qobuz_id > 0 || uuid) {
-		return sub; // no ellipsis: account playlists cannot be deleted from here
+	if (qobuz_id > 0 || uuid || folder) {
+		return sub; // no ellipsis: account and folder playlists are not changed from here
 	}
 	if (playlists_card_folder_mode()) {
 		return sub; // nor card folder ones, which are edited on a computer
@@ -862,7 +900,7 @@ static bool collect_row_cb(const char *name, void *user) {
 	snprintf(subtitle, sizeof(subtitle), tr(tracks == 1 ? "playlist_track_2" : "playlist_tracks"), tracks);
 	lv_obj_t *row = NULL;
 	lv_obj_t *icon = NULL;
-	add_row(name, subtitle, &icon_list_music, 0, NULL, &row, &icon);
+	add_row(name, subtitle, &icon_list_music, 0, NULL, &row, &icon, NULL);
 	if (grid_mode && row && icon) {
 		tile_add(name, row, icon);
 	}
@@ -1529,6 +1567,61 @@ static void new_playlist_cb(lv_event_t *e) {
 // page checks, on the way in, whether anything it drew has moved since.
 static unsigned rows_revision;
 
+#define FOLDER_PLAYLISTS_MAX 64
+
+// What the folder rows were built from: the folders' names and track counts,
+// hashed. The card changes behind the page's back -- folders copied over USB
+// while the player runs, a card swapped -- and the playlist revision does not
+// see that, so the page compares this on the way in instead.
+static unsigned long rows_folder_sig;
+
+static unsigned long folder_sig_of(const folderplaylist_t *found, int n) {
+	unsigned long h = 5381u + (unsigned long)n;
+	for (int i = 0; i < n; i++) {
+		for (const char *c = found[i].name; *c; c++) {
+			h = h * 33u + (unsigned char)*c;
+		}
+		h = h * 33u + (unsigned long)found[i].tracks;
+	}
+	return h;
+}
+
+// The signature the card would give now. One directory listing per folder
+// playlist, the same work as drawing the rows.
+static unsigned long folder_sig_now(void) {
+	folderplaylist_t *found = malloc(FOLDER_PLAYLISTS_MAX * sizeof(*found));
+	if (!found) {
+		return rows_folder_sig;
+	}
+	int n = folderplaylists_list(found, FOLDER_PLAYLISTS_MAX);
+	unsigned long sig = folder_sig_of(found, n < 0 ? 0 : n);
+	free(found);
+	return sig;
+}
+
+// The folder playlists under a heading of their own, so it is clear which
+// lists live on the card as folders. Returns how many rows were added.
+static int add_folder_rows(void) {
+	folderplaylist_t *found = malloc(FOLDER_PLAYLISTS_MAX * sizeof(*found));
+	if (!found) {
+		return 0;
+	}
+	int n = folderplaylists_list(found, FOLDER_PLAYLISTS_MAX);
+	rows_folder_sig = folder_sig_of(found, n < 0 ? 0 : n);
+	if (n > 0) {
+		lv_obj_t *heading = settingsrow_heading(list, "playlist_folders_heading");
+		lv_obj_set_style_margin_top(heading, 8, 0);
+	}
+	for (int i = 0; i < n; i++) {
+		char subtitle[64];
+		snprintf(subtitle, sizeof(subtitle), tr(found[i].tracks == 1 ? "playlist_track_2" : "playlist_tracks"),
+				 found[i].tracks);
+		add_row(found[i].name, subtitle, &icon_folder, 0, NULL, NULL, NULL, found[i].path);
+	}
+	free(found);
+	return n;
+}
+
 // The "new playlist" row at the top of the list.
 static void add_new_row(void) {
 	lv_obj_t *new_row = lv_btn_create(list);
@@ -1665,7 +1758,7 @@ static void rebuild_rows(void) {
 			char subtitle[48];
 			snprintf(subtitle, sizeof(subtitle), tr(got[i].track_count == 1 ? "playlist_track_2" : "playlist_tracks"),
 					 got[i].track_count);
-			add_row(got[i].name, subtitle, &icon_list_music, got[i].id, NULL, NULL, NULL);
+			add_row(got[i].name, subtitle, &icon_list_music, got[i].id, NULL, NULL, NULL, NULL);
 			count++;
 		}
 		// Nothing has arrived yet: ask for it, and the callback calls this
@@ -1680,7 +1773,7 @@ static void rebuild_rows(void) {
 			char subtitle[48];
 			snprintf(subtitle, sizeof(subtitle), tr(got[i].track_count == 1 ? "playlist_track_2" : "playlist_tracks"),
 					 got[i].track_count);
-			add_row(got[i].name, subtitle, &icon_list_music, 0, got[i].id, NULL, NULL);
+			add_row(got[i].name, subtitle, &icon_list_music, 0, got[i].id, NULL, NULL, NULL);
 			count++;
 		}
 		if (!tidalsync_playlists_known()) {
@@ -1688,6 +1781,7 @@ static void rebuild_rows(void) {
 		}
 	} else {
 		playlists_for_each(collect_row_cb, &count);
+		count += add_folder_rows();
 	}
 
 	if (count == 0) {
@@ -1780,7 +1874,8 @@ static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	// Rebuilt as well when "Album grid", its columns or Large text changed
 	// since the rows were made.
-	if (rows_revision != library_revision(LIBRARY_LIST_PLAYLIST) || grid_mode != (!picking && medialist_album_grid()) || (grid_mode && (grid.columns != medialist_grid_columns() || tiles_refit))) {
+	if (rows_revision != library_revision(LIBRARY_LIST_PLAYLIST) || grid_mode != (!picking && medialist_album_grid()) || (grid_mode && (grid.columns != medialist_grid_columns() || tiles_refit)) ||
+		(!picking && folder_sig_now() != rows_folder_sig)) {
 		rebuild_rows();
 	} else {
 		tiles_update();
