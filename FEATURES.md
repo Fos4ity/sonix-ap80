@@ -221,7 +221,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Dark and light theme**, 36 ready-made accent colours (or any colour with the hue and saturation sliders), and a **dynamic tint** that colours the whole interface with the accent.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
 - **Brightness** down to 1%, **screen-off time**, **double tap to wake** (not on the AP80 Pro Max), and **rotate the screen** by 180°.
-- **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder. With the cover you can add a moving spectrum visualizer, Neon or LED (*Settings > Screen > Screensaver > Visualizer*).
+- **Screensaver** - shows the cover of what is playing, pictures from the `Screensaver` folder, or a big clock in one of three styles: Cards, Large or Dots. With the cover you can add a moving spectrum visualizer, Neon or LED (*Settings > Screen > Screensaver > Visualizer*).
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II, 480x800 on the R1 or 360x640 on the AP80 Pro Max.
 - **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
