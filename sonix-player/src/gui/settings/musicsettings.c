@@ -1290,9 +1290,8 @@ static void build_mseb_page(gui_config_t *cfg) {
 	theme_register_refresh(refresh_mseb_sliders);
 }
 
-// Remember track / remember volume: what survives a power cycle.
+// Remember track: whether the loaded track survives a power cycle.
 static lv_obj_t *remember_track_switch;
-static lv_obj_t *remember_volume_switch;
 
 static void remember_track_cb(lv_event_t *e) {
 	(void)e;
@@ -1301,11 +1300,39 @@ static void remember_track_cb(lv_event_t *e) {
 	config_save();
 }
 
-static void remember_volume_cb(lv_event_t *e) {
-	(void)e;
-	bool on = lv_obj_has_state(remember_volume_switch, LV_STATE_CHECKED);
-	config_set_int("player", "remember_volume", on ? 1 : 0);
-	if (on) {
+// ---------------------------------------------------------------------------
+// Volume at startup
+//
+// Either the level each output was left at or one level chosen here. The two
+// exclude each other, so they are pills, and the slider belongs to the second.
+// main.c applies the answer at start.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *startvol_last_pill, *startvol_fixed_pill;
+static lv_obj_t *startvol_card, *startvol_value, *startvol_slider;
+
+static int startvol_level(void) {
+	int percent = (int)config_get_int("player", "start_volume", START_VOLUME_DEFAULT);
+	return percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+}
+
+static void startvol_refresh(void) {
+	bool last = config_get_int("player", "remember_volume", 0) != 0;
+	int percent = startvol_level();
+	settingsrow_pill_active(startvol_last_pill, last);
+	settingsrow_pill_active(startvol_fixed_pill, !last);
+	lv_label_set_text_fmt(startvol_value, "%d", percent);
+	lv_slider_set_value(startvol_slider, percent, LV_ANIM_OFF);
+	lv_obj_set_hidden(startvol_card, last);
+}
+
+static void startvol_pick_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	bool last = (intptr_t)lv_event_get_user_data(e) != 0;
+	config_set_int("player", "remember_volume", last ? 1 : 0);
+	if (last) {
 		// Every output's own level, each into its own slot, as in the status bar
 		// poll: what is remembered is where each socket was left, not the one
 		// number the player happens to be at.
@@ -1316,6 +1343,35 @@ static void remember_volume_cb(lv_event_t *e) {
 		volume_profile_persist_now();
 	}
 	config_save();
+	startvol_refresh();
+}
+
+// Only the next start is concerned: the level playing now stays as it is.
+static void startvol_slider_cb(lv_event_t *e) {
+	(void)e;
+	int percent = (int)lv_slider_get_value(startvol_slider);
+	config_set_int("player", "start_volume", percent);
+	lv_label_set_text_fmt(startvol_value, "%d", percent);
+}
+
+static void startvol_released_cb(lv_event_t *e) {
+	(void)e;
+	config_save();
+}
+
+static void build_start_volume(lv_obj_t *container) {
+	lv_obj_t *pills;
+	settingsrow_pills(container, "musicsettings_start_volume", &pills);
+	startvol_last_pill = settingsrow_pill(pills, "musicsettings_start_volume_last", 1, startvol_pick_cb);
+	startvol_fixed_pill = settingsrow_pill(pills, "musicsettings_start_volume_fixed", 0, startvol_pick_cb);
+
+	startvol_card = settingsrow_slider(container, "musicsettings_start_volume_level", 101, &startvol_value,
+									   &startvol_slider, NULL);
+	lv_obj_add_event_cb(startvol_slider, startvol_slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(startvol_slider, startvol_released_cb, LV_EVENT_RELEASED, NULL);
+
+	startvol_refresh();
+	theme_register_refresh(startvol_refresh);
 }
 
 // The graphic equaliser's page lives in eqpage.c.
@@ -2244,14 +2300,10 @@ static void build_playback_page(gui_config_t *cfg) {
 		lv_obj_add_state(folder_chain_switch, LV_STATE_CHECKED);
 	}
 
-	// What survives the power switch: the loaded track and the volume level.
+	// Whether the loaded track survives the power switch.
 	settingsrow_toggle(container, "musicsettings_remember_track", &remember_track_switch, remember_track_cb);
 	if (config_get_int("player", "remember_track", 0)) {
 		lv_obj_add_state(remember_track_switch, LV_STATE_CHECKED);
-	}
-	settingsrow_toggle(container, "musicsettings_remember_volume", &remember_volume_switch, remember_volume_cb);
-	if (config_get_int("player", "remember_volume", 0)) {
-		lv_obj_add_state(remember_volume_switch, LV_STATE_CHECKED);
 	}
 
 	switcher_attach_back_gesture(playback_screen);
@@ -2497,6 +2549,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	balance_row = settingsrow_add(container, "musicsettings_balance_mono", NULL, switch_screen_cb, balance_screen);
 
 	settingsrow_heading(container, "musicsettings_section_volume");
+	build_start_volume(container);
 	build_volume_limit_page(cfg);
 	vlimit_row = settingsrow_add(container, "musicsettings_volume_limit", NULL, switch_screen_cb, vlimit_screen);
 

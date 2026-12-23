@@ -142,6 +142,9 @@ void alsa_suspend_restore(void);
 // work in plain percent, 0 = silent and 100 = loudest.
 int get_volume_percent(void);
 void set_volume_percent(int percent);
+// The level the player starts at when none has been chosen: a sane, audible
+// one on the dB taper.
+#define START_VOLUME_DEFAULT 40
 
 // Line out: the jack that is plugged in, driven for an amplifier instead of a
 // pair of headphones. On the 3.5 mm hole that is route 1 in place of 2; on the

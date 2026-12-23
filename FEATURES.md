@@ -114,7 +114,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 ## Volume and outputs
 
 - **The same volume curve** as the stock player.
-- **Remember volume** - one level for each output: 3.5 mm, 4.4 mm, USB-C and Bluetooth.
+- **Volume at startup** - the last used level, kept for each output (3.5 mm, 4.4 mm, USB-C and Bluetooth), or a fixed level you set.
 - **Volume limit** - a maximum volume for each output.
 - **Volume steps** - how much one press of the volume key changes the volume, from 1 to 10 percent.
 - **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off.

@@ -4728,7 +4728,7 @@ int audio_init(void) {
 	growfile_set_reader_abort_cb(playback_reader_should_abort);
 	playback_wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 
-	set_volume_percent(40); // a sane, audible default on the new dB taper
+	set_volume_percent(START_VOLUME_DEFAULT); // main.c puts the chosen level over it
 	auto_set_output();
 
 	pthread_mutex_lock(&audio_mutex);
