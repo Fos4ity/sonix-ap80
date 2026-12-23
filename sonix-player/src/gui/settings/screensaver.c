@@ -492,11 +492,9 @@ static void face_date_text(char *out, size_t size) {
 		}
 		days = end ? end + 1 : NULL;
 	}
-	if (day[0]) {
-		snprintf(out, size, "%s, %d %s", day, tm_now.tm_mday, tr(MONTHS[tm_now.tm_mon % 12]));
-	} else {
-		snprintf(out, size, "%d %s", tm_now.tm_mday, tr(MONTHS[tm_now.tm_mon % 12]));
-	}
+	char date[64]; // each language's own order and punctuation
+	snprintf(date, sizeof(date), tr("stats_day_month"), tm_now.tm_mday, tr(MONTHS[tm_now.tm_mon % 12]));
+	snprintf(out, size, "%s%s%s", day, day[0] ? ", " : "", date);
 }
 
 // The figures and the date, every second while it is up.
