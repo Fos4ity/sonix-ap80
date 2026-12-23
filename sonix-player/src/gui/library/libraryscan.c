@@ -171,8 +171,8 @@ static bool pick_add(const char *name) {
 }
 
 // The folders at the root of the card, alphabetically: not the hidden ones,
-// not the ones a desktop leaves behind, and not Audiobooks or Podcast, which
-// the music scan never reads.
+// not the ones a desktop leaves behind, and not Audiobooks, Podcast or the
+// player's own folder, which the music scan never reads.
 static void pick_read_folders(void) {
 	pick_clear();
 	DIR *dir = sd_root ? opendir(sd_root) : NULL;
@@ -181,7 +181,8 @@ static void pick_read_folders(void) {
 	}
 	struct dirent *de;
 	while ((de = readdir(dir)) != NULL) {
-		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name) || strcasecmp(de->d_name, AUDIOBOOKDB_FOLDER) == 0 || strcasecmp(de->d_name, PODCASTDL_FOLDER) == 0) {
+		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name) || strcasecmp(de->d_name, AUDIOBOOKDB_FOLDER) == 0 || strcasecmp(de->d_name, PODCASTDL_FOLDER) == 0 ||
+			library_is_player_folder(sd_root, de->d_name)) {
 			continue;
 		}
 		char path[768];

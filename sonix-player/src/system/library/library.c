@@ -5708,6 +5708,22 @@ static void scan_folders_load(void) {
 	scan_skip_names = library_scan_skipped_folders(&scan_skip_count);
 }
 
+// The player's own folder at the root of the card, on the models that run from
+// it, and the backups its updates leave beside it: the sounds in there (the
+// games' effects, the start-up chime) are not music. Known by the program in
+// it and not by the name alone, which a folder of music may have too.
+bool library_is_player_folder(const char *root, const char *name) {
+	if (strncasecmp(name, "sonix-zaloha-", 13) == 0) {
+		return true;
+	}
+	if (strcasecmp(name, "sonix") != 0) {
+		return false;
+	}
+	char path[512];
+	return snprintf(path, sizeof(path), "%s/%s/sonix_player", root, name) < (int)sizeof(path) &&
+		   access(path, F_OK) == 0;
+}
+
 // With a filter, the folders at the root of the card the user left out.
 static bool scan_folder_skipped(const char *name) { return name_listed(scan_skip_names, scan_skip_count, name); }
 
@@ -5716,7 +5732,7 @@ static bool scan_folder_skipped(const char *name) { return name_listed(scan_skip
 // which believes the entry's d_type and asks the card only when it has none.
 static bool walked_subdir(const char *path, const struct dirent *de, int depth, bool by_type) {
 	const char *name = de->d_name;
-	if (name[0] == '.' || playlist_is_junk_name(name)) {
+	if (name[0] == '.' || playlist_is_junk_name(name) || (depth == 0 && library_is_player_folder(path, name))) {
 		return false;
 	}
 	char child[512];
@@ -5805,6 +5821,9 @@ static void scan_directory(const char *path, int depth) {
 		// desktop leaves behind, which do not begin with a dot.
 		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name)) {
 			continue;
+		}
+		if (depth == 0 && library_is_player_folder(path, de->d_name)) {
+			continue; // before the signature: Detect changes then drops what an older scan took from it
 		}
 
 		char child[512];
@@ -6475,6 +6494,9 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 		}
 		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name)) {
 			continue;
+		}
+		if (depth == 0 && library_is_player_folder(path, de->d_name)) {
+			continue; // before the signature: Detect changes then drops what an older scan took from it
 		}
 
 		char child[512];
