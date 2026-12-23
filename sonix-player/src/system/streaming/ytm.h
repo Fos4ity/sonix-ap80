@@ -279,7 +279,10 @@ typedef struct {
 // The struct is large (nearly three kilobytes of URLs: signed DASH ones run past
 // five hundred characters each). The caller allocates it, and it must not go on
 // the stack of a small thread.
-bool ytm_track_stream(long track_id, ytm_stream_t *out);
+//
+// `on_refused`, when given, is called from this thread the first time YouTube
+// turns the request away; more attempts follow, and they take seconds.
+bool ytm_track_stream(long track_id, ytm_stream_t *out, void (*on_refused)(void));
 
 // The URL of a DASH segment: `media_template` with $Number$ substituted. False
 // when it does not fit.
