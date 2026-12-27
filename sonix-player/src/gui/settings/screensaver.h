@@ -33,6 +33,7 @@ bool screensaver_get_show_date(void);
 typedef enum {
 	SCREENSAVER_SOURCE_ALBUM = 0,
 	SCREENSAVER_SOURCE_IMAGES,
+	SCREENSAVER_SOURCE_CLOCK,
 } screensaver_source_t;
 
 screensaver_source_t screensaver_source(void);
@@ -50,6 +51,21 @@ typedef enum {
 
 screensaver_visualizer_t screensaver_visualizer(void);
 void screensaver_set_visualizer(screensaver_visualizer_t style);
+
+// The look of the big clock (SCREENSAVER_SOURCE_CLOCK), one of three:
+// Cards: hours and minutes on two dark tiles split across the middle, like a
+// flip clock. Large: hours above minutes in tall thin figures filling the
+// screen, the minutes in the accent colour. Dots: a dot-matrix face with a
+// colon that blinks every second. "screen"/"screensaver_clock_style".
+typedef enum {
+	SCREENSAVER_CLOCK_CARDS = 0,
+	SCREENSAVER_CLOCK_LARGE,
+	SCREENSAVER_CLOCK_DOTS,
+	SCREENSAVER_CLOCK_STYLES,
+} screensaver_clock_style_t;
+
+screensaver_clock_style_t screensaver_clock_style(void);
+void screensaver_set_clock_style(screensaver_clock_style_t style);
 
 // Where the card is mounted, for the Screensaver folder below. Called at
 // startup and again whenever a card is attached, like every other module that

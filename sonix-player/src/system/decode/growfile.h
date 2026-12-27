@@ -80,6 +80,10 @@ bool growfile_seek(growfile_t *g, long offset, int origin);
 // The current position, for decoders that ask for it.
 long growfile_tell(growfile_t *g);
 
+// How many bytes can be read right now without waiting: what has been downloaded
+// while the file grows, the whole file afterwards.
+long growfile_available(growfile_t *g);
+
 // True (once: reading clears it) if since the last call a read had to wait for
 // a piece not yet downloaded. This is how playback discovers it has reached the
 // edge of the download: from outside, a read that waits and then fills is

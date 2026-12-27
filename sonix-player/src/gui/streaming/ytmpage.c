@@ -1305,7 +1305,18 @@ static bool prefetch_started;
 // before going at the same id again.
 static long prefetch_failed_id;
 static uint32_t prefetch_failed_ms;
+static int prefetch_failures; // in a row, whichever the track
 #define PREFETCH_RETRY_MS 4000
+#define PREFETCH_RETRY_MAX_MS 64000
+
+// Longer after every failure in a row: a service that is refusing is left alone.
+static uint32_t prefetch_retry_ms(void) {
+	uint32_t wait = PREFETCH_RETRY_MS;
+	for (int i = 1; i < prefetch_failures && wait < PREFETCH_RETRY_MAX_MS; i++) {
+		wait *= 2;
+	}
+	return wait;
+}
 
 static void *prefetch_main(void *arg);
 
@@ -1382,6 +1393,12 @@ static void prefetch_urgent(const char *wanted_path) {
 // sidecar files (tags and cover), so everything is ready by the time its turn
 // comes.
 static bool prepare_track(const ytm_track_t *track, char *path, size_t size) {
+	// The track asked for may have been the one whose download was waited for:
+	// it is on the card now, with its tags, and there is nothing to ask.
+	if (ytmcache_find(track->id, path, size)) {
+		return true;
+	}
+
 	// On the heap, not the stack: the struct carries the signed segment URLs
 	// and runs to just under three kilobytes, which is a lot on a service
 	// thread's stack (ytm.h says so, and it is that function's only usage
@@ -1390,7 +1407,7 @@ static bool prepare_track(const ytm_track_t *track, char *path, size_t size) {
 	if (!stream) {
 		return false;
 	}
-	if (!ytm_track_stream(track->id, stream)) {
+	if (!ytm_track_stream(track->id, stream, NULL)) {
 		free(stream);
 		return false;
 	}
@@ -1446,54 +1463,62 @@ static bool prepare_track(const ytm_track_t *track, char *path, size_t size) {
 	return true;
 }
 
-// Starts playback of `tracks` at `index`, queueing the whole array. Shared by
-// a tap on a row (the list on screen) and by Start mix (the list that just
-// arrived from the service), which differ only in where the rows come from.
-static void do_play_list(const ytm_track_t *tracks, int count, int index) {
-	if (index < 0 || index >= count) {
-		return;
-	}
+static void refused_async(void *user) {
+	(void)user;
+	toast_plain("ytm_refusing_retry");
+}
 
-	const ytm_track_t *track = &tracks[index];
+static void on_refused(void) { gui_post(refused_async, NULL); }
+
+// The first part of playing a track: its audio on the card, whole or enough of
+// it to start, with `path` and `mime` filled. False with result_error set.
+static bool fetch_first(const ytm_track_t *track, char *path, size_t size, char *mime, size_t mime_size) {
 	if (!track->streamable) {
 		snprintf(result_error, sizeof(result_error), "%s", tr("stream_not_in_subscription"));
-		return;
+		return false;
 	}
 
 	// Whatever was downloading for another track is no longer needed: the
 	// bandwidth belongs to this one.
 	streamturn_abandon_all();
 
-	ytm_stream_t *stream = calloc(1, sizeof(*stream));
-	if (!stream) {
-		snprintf(result_error, sizeof(result_error), "%s", tr("download_failed"));
-		return;
-	}
+	// Already on the card in full: nothing to ask the service for.
+	if (ytmcache_find(track->id, path, size)) {
+		const char *dot = strrchr(path, '.');
+		snprintf(mime, mime_size, "%s",
+				 dot && strcmp(dot, ".opus") == 0  ? "audio/opus"
+				 : dot && strcmp(dot, ".m4a") == 0 ? "audio/mp4"
+												   : "audio/aac");
+	} else {
+		ytm_stream_t *stream = calloc(1, sizeof(*stream));
+		if (!stream) {
+			snprintf(result_error, sizeof(result_error), "%s", tr("download_failed"));
+			return false;
+		}
 
-	if (!ytm_track_stream(track->id, stream)) {
-		const char *why = ytm_last_error();
-		snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
+		if (!ytm_track_stream(track->id, stream, on_refused)) {
+			const char *why = ytm_last_error();
+			snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
+			free(stream);
+			return false;
+		}
+
+		int duration = track->duration > 0 ? track->duration : stream->duration_secs;
+		if (!ytmcache_start(track->id, stream, duration, path, size)) {
+			// The cache says what went wrong: no card, no network, card full. The
+			// generic "download failed" is only for when even it does not know.
+			const char *why = ytmcache_last_error();
+			snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
+			free(stream);
+			return false;
+		}
+
+		// Only the MIME type is still needed from the manifest, and everything
+		// after this takes a while: holding three kilobytes through the queue
+		// build would be three kilobytes wasted.
+		snprintf(mime, mime_size, "%s", stream->mime);
 		free(stream);
-		return;
 	}
-
-	char path[512];
-	int duration = track->duration > 0 ? track->duration : stream->duration_secs;
-	if (!ytmcache_start(track->id, stream, duration, path, sizeof(path))) {
-		// The cache says what went wrong: no card, no network, card full. The
-		// generic "download failed" is only for when even it does not know.
-		const char *why = ytmcache_last_error();
-		snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
-		free(stream);
-		return;
-	}
-
-	// Only the MIME type is still needed from the manifest, and everything
-	// after this takes a while: holding three kilobytes through the queue
-	// build would be three kilobytes wasted.
-	char mime[sizeof(stream->mime)];
-	snprintf(mime, sizeof(mime), "%s", stream->mime);
-	free(stream);
 
 	// One more track in the cache; it prunes itself from time to time.
 	ytmcache_note_played(path);
@@ -1502,6 +1527,13 @@ static void do_play_list(const ytm_track_t *tracks, int count, int index) {
 	// metadata, and a moment later would be too late.
 	ytmcache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
 							  track->track_number, NULL);
+	return true;
+}
+
+// Plays the fetched track at `index` of `tracks`, with the whole array as the
+// queue.
+static void start_queue(const ytm_track_t *tracks, int count, int index, const char *path, const char *mime) {
+	const ytm_track_t *track = &tracks[index];
 
 	// --- the queue: the whole list, not only what has downloaded ------------
 	//
@@ -1571,6 +1603,31 @@ static void do_play_list(const ytm_track_t *tracks, int count, int index) {
 
 	// The following tracks are prefetched on their own thread.
 	prefetch_submit(start);
+}
+
+// Starts playback of `tracks` at `index`, queueing the whole array. Shared by
+// a tap on a row (the list on screen) and by Start mix (the list that just
+// arrived from the service), which differ only in where the rows come from.
+static void do_play_list(const ytm_track_t *tracks, int count, int index) {
+	char path[512];
+	char mime[64];
+	if (index >= 0 && index < count && fetch_first(&tracks[index], path, sizeof(path), mime, sizeof(mime))) {
+		start_queue(tracks, count, index, path, mime);
+	}
+}
+
+// The mix that follows a searched song, asked for on a thread of its own while
+// the song itself is being fetched.
+typedef struct {
+	long seed;
+	ytm_track_t *tracks;
+	int count;
+} mix_fetch_t;
+
+static void *mix_fetch_main(void *arg) {
+	mix_fetch_t *fetch = arg;
+	fetch->count = ytm_start_mix(fetch->seed, fetch->tracks, YTM_MIX_MAX - 1);
+	return NULL;
 }
 
 static void do_play(int index) { do_play_list(result_tracks, result_count, index); }
@@ -1694,7 +1751,7 @@ static void *prefetch_main(void *arg) {
 		// A track that just failed is not retried at once: the watchdog would
 		// requeue it every second, hammering YouTube Music sixty times a minute for the
 		// same answer.
-		if (id == prefetch_failed_id && lv_tick_get() - prefetch_failed_ms < PREFETCH_RETRY_MS) {
+		if (id == prefetch_failed_id && lv_tick_get() - prefetch_failed_ms < prefetch_retry_ms()) {
 			usleep(300 * 1000);
 			continue;
 		}
@@ -1742,8 +1799,12 @@ static void *prefetch_main(void *arg) {
 			fprintf(stderr, "ytm: %ld does not download: %s\n", track.id, ytmcache_last_error());
 			prefetch_failed_id = id;
 			prefetch_failed_ms = lv_tick_get();
-		} else if (prefetch_failed_id == id) {
-			prefetch_failed_id = 0;
+			prefetch_failures++;
+		} else {
+			prefetch_failures = 0;
+			if (prefetch_failed_id == id) {
+				prefetch_failed_id = 0;
+			}
 		}
 
 		// Either way this request is done: the watchdog recomputes on its next
@@ -1995,9 +2056,23 @@ static void *worker_main(void *arg) {
 				snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("no_results"));
 				break;
 			}
+			mix_fetch_t fetch = {.seed = hits[pick].id, .tracks = mix};
+			pthread_t mix_thread;
+			bool threaded = pthread_create(&mix_thread, NULL, mix_fetch_main, &fetch) == 0;
+			char path[512];
+			char mime[64];
+			bool ready = fetch_first(&hits[pick], path, sizeof(path), mime, sizeof(mime));
+			if (threaded) {
+				pthread_join(mix_thread, NULL);
+			} else if (ready) {
+				mix_fetch_main(&fetch);
+			}
+			if (!ready) {
+				break;
+			}
 			int total = 0;
 			queue[total++] = hits[pick];
-			int m = ytm_start_mix(hits[pick].id, mix, YTM_MIX_MAX - 1);
+			int m = fetch.count;
 			for (int i = 0; i < m && total < YTM_MIX_MAX; i++) {
 				bool seen = false;
 				for (int j = 0; j < total && !seen; j++) {
@@ -2007,7 +2082,7 @@ static void *worker_main(void *arg) {
 					queue[total++] = mix[i];
 				}
 			}
-			do_play_list(queue, total, 0);
+			start_queue(queue, total, 0, path, mime);
 			break;
 		}
 

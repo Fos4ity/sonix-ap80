@@ -115,9 +115,12 @@ bool sysserver_safe_bare(const char *text, char *out, size_t out_size) {
 	return sanitise(text, out, out_size, "\"\\$`;&|<>()'*?[]{}#~! \t");
 }
 
-static int g_timeout_ms = SYSSERVER_TIMEOUT_MS;
-
-static int sysserver_connect(void) {
+// The timeout belongs to the call, not to the process. It used to live in one
+// file-global that every caller wrote before connecting and restored after:
+// two threads asking the daemon at once -- DLNA's TURN_ON waiting up to half a
+// minute while a Wi-Fi status check waits two seconds -- overwrote each
+// other's value, and the loser's answer arrived as a spurious timeout.
+static int sysserver_connect(int timeout_ms) {
 	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0) {
 		return -1;
@@ -142,7 +145,7 @@ static int sysserver_connect(void) {
 	}
 
 	// Never block the startup path on a daemon that may be wedged.
-	struct timeval tv = {.tv_sec = g_timeout_ms / 1000, .tv_usec = (g_timeout_ms % 1000) * 1000};
+	struct timeval tv = {.tv_sec = timeout_ms / 1000, .tv_usec = (timeout_ms % 1000) * 1000};
 	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
@@ -154,7 +157,7 @@ bool sysserver_available(void) {
 		return false;
 	}
 
-	int fd = sysserver_connect();
+	int fd = sysserver_connect(SYSSERVER_TIMEOUT_MS);
 	if (fd < 0) {
 		return false;
 	}
@@ -162,16 +165,19 @@ bool sysserver_available(void) {
 	return true;
 }
 
-// sysserver_request() with a socket timeout other than the default, which is
-// restored afterwards.
+static int sysserver_request_full(const char *command, char *reply, size_t reply_size, int timeout_ms);
+
+// sysserver_request() with a socket timeout other than the default.
 int sysserver_request_timeout(const char *command, char *reply, size_t reply_size, int timeout_ms) {
-	g_timeout_ms = timeout_ms > 0 ? timeout_ms : SYSSERVER_TIMEOUT_MS;
-	int rc = sysserver_request(command, reply, reply_size);
-	g_timeout_ms = SYSSERVER_TIMEOUT_MS;
-	return rc;
+	return sysserver_request_full(command, reply, reply_size,
+			timeout_ms > 0 ? timeout_ms : SYSSERVER_TIMEOUT_MS);
 }
 
 int sysserver_request(const char *command, char *reply, size_t reply_size) {
+	return sysserver_request_full(command, reply, reply_size, SYSSERVER_TIMEOUT_MS);
+}
+
+static int sysserver_request_full(const char *command, char *reply, size_t reply_size, int timeout_ms) {
 	// Callers that do not care about the text still need somewhere for the
 	// reply to land: the daemon writes one whether it is read or not.
 	char discard[128];
@@ -184,13 +190,17 @@ int sysserver_request(const char *command, char *reply, size_t reply_size) {
 		return -1;
 	}
 
-	int fd = sysserver_connect();
+	int fd = sysserver_connect(timeout_ms);
 	if (fd < 0) {
 		return -1;
 	}
 
-	// The daemon parses its commands with sscanf on a C string, so the
-	// terminator goes over the wire with the rest of it.
+	// Stock hiby_player sends exactly strlen(command) bytes. sys_server clears
+	// its receive buffer before recv(), so the command is still terminated there.
+	// Do not transmit our NUL as part of the command: the DLNA worker uses the
+	// received length while escaping the renderer name, and strchr(unsafe, '\0')
+	// matches the terminator. Including it therefore adds a trailing backslash
+	// to `dmrd -f "%s" &`, leaving the shell with an unterminated quoted string.
 	//
 	// MSG_NOSIGNAL matters here: without it, a daemon that closes the connection
 	// (wrong protocol version, busy) raises SIGPIPE, whose default action kills
@@ -199,7 +209,7 @@ int sysserver_request(const char *command, char *reply, size_t reply_size) {
 	char shown[256];
 	const char *safe = safe_command(command, shown, sizeof(shown));
 
-	size_t len = strlen(command) + 1;
+	size_t len = strlen(command);
 	if (send(fd, command, len, MSG_NOSIGNAL) != (ssize_t)len) {
 		fprintf(stderr, "sysserver: sending \"%s\" failed: %s\n", safe, strerror(errno));
 		close(fd);

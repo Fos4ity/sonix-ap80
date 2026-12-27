@@ -266,6 +266,7 @@ typedef struct {
 	char url[YTM_URL_MAX];
 	long content_length; // bytes, from the player response; 0 when unknown
 	char user_agent[200]; // the client the URL was issued to: googlevideo checks it
+	int client;			  // that client, for ytm_stream_again()
 
 	// YTM_STREAM_DASH
 	char init_url[YTM_URL_MAX];
@@ -279,7 +280,15 @@ typedef struct {
 // The struct is large (nearly three kilobytes of URLs: signed DASH ones run past
 // five hundred characters each). The caller allocates it, and it must not go on
 // the stack of a small thread.
-bool ytm_track_stream(long track_id, ytm_stream_t *out);
+//
+// `on_refused`, when given, is called from this thread the first time YouTube
+// turns the request away; more attempts follow, and they take seconds.
+bool ytm_track_stream(long track_id, ytm_stream_t *out, void (*on_refused)(void));
+
+// A new address for a stream whose current one stopped being served part way
+// through. True with `stream` pointing at the very same bytes, so the download
+// can carry on where it was. Blocks.
+bool ytm_stream_again(long track_id, ytm_stream_t *stream);
 
 // The URL of a DASH segment: `media_template` with $Number$ substituted. False
 // when it does not fit.

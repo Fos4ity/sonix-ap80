@@ -48,6 +48,9 @@ int library_track_count(void);
 // library_scan_skipped_folders() returns an array the caller frees with
 // library_scan_folders_free(), NULL with *count 0 for the whole card.
 char **library_scan_skipped_folders(int *count);
+// Whether `name`, at the root of the card, is the player's own folder or a
+// backup of it: never scanned, and not offered in the folder picker.
+bool library_is_player_folder(const char *root, const char *name);
 void library_scan_skipped_set(const char *const *names, int count);
 
 // The chosen folders as older versions kept them (read only to carry them over).
@@ -290,7 +293,13 @@ typedef enum {
 	// The tracks given at least the value's number of stars (library_rating),
 	// for the tracks' lists only.
 	LIBRARY_FILTER_RATED,
+	// The tracks that belong to no album: no album tag, so no album list
+	// shows them. For the tracks' lists only; the value is
+	// LIBRARY_NO_ALBUM_VALUE and only says the filter is on.
+	LIBRARY_FILTER_NO_ALBUM,
 } library_filter_t;
+
+#define LIBRARY_NO_ALBUM_VALUE "1"
 
 // Streams the whole result set, sorted by the collation, one row per call:
 // `name` is never NULL; `path` and `artist` are non-NULL for tracks only.

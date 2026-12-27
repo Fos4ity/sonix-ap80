@@ -3,6 +3,7 @@
  */
 
 #include "power.h"
+#include "src/system/audio/powersound.h"
 
 // LVGL 9.2 made lv_timer_t opaque. There is a lv_timer_set_period() but no
 // getter, and both places here have to read the period before changing it.
@@ -1356,6 +1357,10 @@ void power_shutdown(void) {
 
 	// And the listening time of the track playing, for the statistics.
 	playcount_flush();
+
+	// The power-off chime, if one is chosen, while the screen is still on:
+	// playback stops for it, after everything above has noted where it was.
+	powersound_shutdown();
 
 	// The time goes into the RTC before anything else, exactly as the stock
 	// player does on its way out: whatever the clock has learned since it was
