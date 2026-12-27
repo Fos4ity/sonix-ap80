@@ -725,6 +725,7 @@ typedef struct {
 	bool fallback_m4a; // the stream turned out not to be fragmented
 	http_stream_t http;
 	bool http_open;
+	int readdressed; // how often a new address was asked for
 
 	// DASH
 	mp4flac_t unwrap;
@@ -919,8 +920,14 @@ static void download_end(download_t *d, bool ok) {
 // connection, a timeout or a busy server is tried again, briefly, before the
 // track is given up on; a retry starts the same range afresh, so nothing is
 // written twice.
+//
+// YouTube stops serving some addresses part way through (403): the track then
+// carries on from a new one.
+#define READDRESS_MAX 2
+
 static bool fetch_range(download_t *d, long from, long to, char **piece, size_t *piece_len) {
 	char headers[400];
+again:
 	snprintf(headers, sizeof(headers), "%s%s%sRange: bytes=%ld-%ld\r\n", d->stream.user_agent[0] ? "User-Agent: " : "",
 			 d->stream.user_agent, d->stream.user_agent[0] ? "\r\n" : "", from, to);
 	http_req_t req = {0};
@@ -945,6 +952,12 @@ static bool fetch_range(download_t *d, long from, long to, char **piece, size_t 
 		free(*piece);
 		*piece = NULL;
 		*piece_len = 0;
+		if (status == 403 && d->readdressed < READDRESS_MAX && current_generation() == d->generation) {
+			d->readdressed++;
+			if (ytm_stream_again(d->track_id, &d->stream)) {
+				goto again;
+			}
+		}
 		bool transient = status <= 0 || status == 206 || whole || status == 408 || status == 429 || status >= 500;
 		if (!transient || attempt >= RANGE_ATTEMPTS || current_generation() != d->generation) {
 			set_error(why && why[0] ? why : tr("ytm_cannot_reach_ytm"));

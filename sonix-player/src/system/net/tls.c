@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 // ---------------------------------------------------------------------------
@@ -28,6 +29,7 @@
 typedef struct ssl_ctx_st SSL_CTX;
 typedef struct ssl_st SSL;
 typedef struct ssl_method_st SSL_METHOD;
+typedef struct ssl_session_st SSL_SESSION;
 
 #define SSL_VERIFY_PEER 0x01
 
@@ -81,6 +83,12 @@ struct openssl_api {
 	int (*SSL_get_error)(const SSL *, int ret);
 	long (*SSL_get_verify_result)(const SSL *);
 
+	// Session resumption. Optional: without them every handshake is a full one.
+	SSL_SESSION *(*SSL_get1_session)(SSL *);
+	int (*SSL_set_session)(SSL *, SSL_SESSION *);
+	int (*SSL_SESSION_is_resumable)(const SSL_SESSION *);
+	void (*SSL_SESSION_free)(SSL_SESSION *);
+
 	// libcrypto
 	unsigned long (*ERR_get_error)(void);
 	void (*ERR_error_string_n)(unsigned long e, char *buf, size_t len);
@@ -102,7 +110,99 @@ static char card_root[256];
 
 struct tls_conn {
 	SSL *ssl;
+	bool failed; // a fatal error was seen: its session is not to be resumed
+	char host[256];
 };
+
+// ---------------------------------------------------------------------------
+// Sessions kept for the next connection
+// ---------------------------------------------------------------------------
+//
+// Every request opens its own connection. Resuming the host's last session
+// skips the certificate exchange, the slow half of a handshake on this CPU,
+// and it is what YouTube wants to see: it turns its app clients away on most
+// connections that start with a full handshake and accepts them on resumed
+// ones (measured by InnerTubeX, github.com/MetrolistGroup/innertubex).
+//
+// Only sessions of connections that passed verification get here, and one is
+// only ever offered to the exact host name it was verified for.
+
+#define SESSION_HOSTS 12
+
+static struct {
+	char host[256];
+	SSL_SESSION *session;
+	unsigned long used; // the smallest is replaced when the table is full
+} sessions[SESSION_HOSTS];
+static unsigned long session_clock;
+static pthread_mutex_t session_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void session_offer(SSL *ssl, const char *host) {
+	if (!api.SSL_get1_session) {
+		return;
+	}
+	pthread_mutex_lock(&session_lock);
+	for (int i = 0; i < SESSION_HOSTS; i++) {
+		if (sessions[i].session && strcasecmp(sessions[i].host, host) == 0) {
+			api.SSL_set_session(ssl, sessions[i].session); // takes its own reference
+			sessions[i].used = ++session_clock;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&session_lock);
+}
+
+// Takes over the reference to `session`; NULL forgets the host.
+static void session_store(const char *host, SSL_SESSION *session) {
+	if (!api.SSL_get1_session) {
+		return;
+	}
+	pthread_mutex_lock(&session_lock);
+	int slot = -1;
+	for (int i = 0; i < SESSION_HOSTS && slot < 0; i++) {
+		if (sessions[i].session && strcasecmp(sessions[i].host, host) == 0) {
+			slot = i;
+		}
+	}
+	if (slot < 0 && session) {
+		slot = 0;
+		for (int i = 0; i < SESSION_HOSTS; i++) {
+			if (!sessions[i].session) {
+				slot = i;
+				break;
+			}
+			if (sessions[i].used < sessions[slot].used) {
+				slot = i;
+			}
+		}
+	}
+	if (slot >= 0) {
+		if (sessions[slot].session) {
+			api.SSL_SESSION_free(sessions[slot].session);
+		}
+		sessions[slot].session = session;
+		sessions[slot].used = ++session_clock;
+		snprintf(sessions[slot].host, sizeof(sessions[slot].host), "%s", session ? host : "");
+	}
+	pthread_mutex_unlock(&session_lock);
+}
+
+// Asked at the end of the connection: with TLS 1.3 the ticket only arrives
+// with the first answer.
+static void session_keep(tls_conn_t *c) {
+	if (!api.SSL_get1_session || c->failed) {
+		return;
+	}
+	SSL_SESSION *session = api.SSL_get1_session(c->ssl);
+	if (!session) {
+		return;
+	}
+	if (api.SSL_SESSION_is_resumable(session)) {
+		session_store(c->host, session);
+	} else {
+		api.SSL_SESSION_free(session);
+	}
+}
 
 // ---------------------------------------------------------------------------
 // Loading
@@ -164,6 +264,21 @@ static bool load_symbols(void) {
 	BIND(lib_crypto, ERR_get_error);
 	BIND(lib_crypto, ERR_error_string_n);
 	BIND(lib_crypto, X509_verify_cert_error_string);
+
+	static const char *const session_names[] = {"SSL_get1_session", "SSL_set_session", "SSL_SESSION_is_resumable",
+											   "SSL_SESSION_free"};
+	void *session_syms[4];
+	bool all = true;
+	for (int i = 0; i < 4; i++) {
+		session_syms[i] = dlsym(lib_ssl, session_names[i]);
+		all = all && session_syms[i];
+	}
+	if (all) {
+		memcpy(&api.SSL_get1_session, &session_syms[0], sizeof(void *));
+		memcpy(&api.SSL_set_session, &session_syms[1], sizeof(void *));
+		memcpy(&api.SSL_SESSION_is_resumable, &session_syms[2], sizeof(void *));
+		memcpy(&api.SSL_SESSION_free, &session_syms[3], sizeof(void *));
+	}
 
 	// Only for the log line, and its name changed between 1.0 and 1.1.
 	void *v = dlsym(lib_crypto, "OpenSSL_version");
@@ -419,8 +534,11 @@ tls_conn_t *tls_client(int fd, const char *hostname, char *err, size_t err_size)
 		return NULL;
 	}
 
+	session_offer(ssl, hostname);
+
 	int ret = api.SSL_connect(ssl);
 	if (ret != 1) {
+		session_store(hostname, NULL); // in case the session was the reason
 		if (err) {
 			explain_failure(ssl, ret, err, err_size);
 		}
@@ -434,6 +552,7 @@ tls_conn_t *tls_client(int fd, const char *hostname, char *err, size_t err_size)
 		return NULL;
 	}
 	c->ssl = ssl;
+	snprintf(c->host, sizeof(c->host), "%s", hostname);
 	return c;
 }
 
@@ -458,6 +577,7 @@ int tls_read(tls_conn_t *c, void *buf, int len) {
 	if (code == SSL_ERROR_SYSCALL && errno == 0) {
 		return 0;
 	}
+	c->failed = c->failed || code == SSL_ERROR_SSL;
 	return -1;
 }
 
@@ -480,6 +600,7 @@ void tls_free(tls_conn_t *c) {
 		return;
 	}
 	if (c->ssl) {
+		session_keep(c);
 		// One try, no waiting for the peer's answer. The socket is about to be
 		// closed anyway, and a station that has stopped talking must not be
 		// able to hold the thread here.
