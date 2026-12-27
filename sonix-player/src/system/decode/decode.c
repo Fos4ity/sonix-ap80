@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -87,6 +88,7 @@ static bool file_version_same(const file_version_t *a, const file_version_t *b) 
 typedef struct {
 	mp4_file_t *mp4;
 	aacdec_t *aac;
+	uint16_t track_volume; // MP4 tkhd, 8.8 fixed point (256 is unity)
 
 	uint32_t frame_index; // the next access unit to decode
 	uint32_t frame_total;
@@ -123,6 +125,7 @@ typedef struct {
 typedef struct {
 	mp4_file_t *mp4;
 	alacdec_t *alac;
+	uint16_t track_volume; // MP4 tkhd, 8.8 fixed point (256 is unity)
 
 	uint32_t frame_index; // the next access unit to decode
 	uint32_t frame_total;
@@ -177,6 +180,11 @@ typedef struct {
 	long *marks; // offset of frame number i * mark_stride
 	int mark_count;
 	int mark_stride;
+	int mark_capacity;
+
+	// How far the bookmarks of a growing file have got.
+	long grow_scanned;
+	uint32_t grow_frames;
 
 	unsigned char in[ADTS_IN_CHUNK];
 	int in_have;
@@ -240,6 +248,35 @@ static long adts_skip_id3(FILE *f) {
 	return at;
 }
 
+// A bookmark for frame number `count`, when it is one that gets one. False when
+// memory ran out.
+static bool adts_bookmark(adts_state_t *s, uint32_t count, long frame_at) {
+	if ((count % (uint32_t)s->mark_stride) != 0) {
+		return true;
+	}
+	if (s->mark_count == s->mark_capacity) {
+		int grown = s->mark_capacity ? s->mark_capacity * 2 : 256;
+		long *bigger = realloc(s->marks, (size_t)grown * sizeof(*bigger));
+		if (!bigger) {
+			return false;
+		}
+		s->marks = bigger;
+		s->mark_capacity = grown;
+	}
+	s->marks[s->mark_count++] = frame_at;
+
+	// A very long file must not grow the index without bound: keep every second
+	// bookmark and double the stride.
+	if (s->mark_count >= ADTS_MAX_MARKS) {
+		for (int i = 1; i * 2 < s->mark_count; i++) {
+			s->marks[i] = s->marks[i * 2];
+		}
+		s->mark_count = (s->mark_count + 1) / 2;
+		s->mark_stride *= 2;
+	}
+	return true;
+}
+
 // The walk over the headers. Reads in blocks and steps through memory: one
 // fseek per frame on an SD card would be slower than reading the whole file.
 static bool adts_scan(adts_state_t *s) {
@@ -249,7 +286,6 @@ static bool adts_scan(adts_state_t *s) {
 
 	s->mark_stride = ADTS_MARK_STRIDE;
 	s->mark_count = 0;
-	int mark_capacity = 0;
 
 	unsigned char buf[ADTS_IN_CHUNK];
 	int have = 0;
@@ -279,28 +315,8 @@ static bool adts_scan(adts_state_t *s) {
 			}
 		}
 
-		// A bookmark, every so many frames.
-		if ((count % (uint32_t)s->mark_stride) == 0) {
-			if (s->mark_count == mark_capacity) {
-				int grown = mark_capacity ? mark_capacity * 2 : 256;
-				long *bigger = realloc(s->marks, (size_t)grown * sizeof(*bigger));
-				if (!bigger) {
-					break; // without bookmarks it still plays, it just seeks worse
-				}
-				s->marks = bigger;
-				mark_capacity = grown;
-			}
-			s->marks[s->mark_count++] = frame_at;
-
-			// A very long file must not grow the index without bound: keep
-			// every second bookmark and double the stride.
-			if (s->mark_count >= ADTS_MAX_MARKS) {
-				for (int i = 1; i * 2 < s->mark_count; i++) {
-					s->marks[i] = s->marks[i * 2];
-				}
-				s->mark_count = (s->mark_count + 1) / 2;
-				s->mark_stride *= 2;
-			}
+		if (!adts_bookmark(s, count, frame_at)) {
+			break; // without bookmarks it still plays, it just seeks worse
 		}
 
 		count++;
@@ -324,10 +340,9 @@ static bool adts_scan(adts_state_t *s) {
 }
 
 // The growing-file opening: the header of the first frame, and nothing that
-// needs the end of the file. The frame count and the bookmark table are left
-// empty, so the length is reported as unknown (growfile_span knows how far it
-// has got) and a seek inside a still-downloading track is refused rather than
-// left waiting for bytes minutes away.
+// needs the end of the file. The frame count is left empty, so the length is
+// reported as unknown, and the bookmark table is filled as seeks need it
+// (adts_grow_index).
 static bool adts_probe_growing(adts_state_t *s) {
 	unsigned char head[4096];
 	size_t got = 0;
@@ -382,7 +397,51 @@ static bool adts_probe_growing(adts_state_t *s) {
 	}
 	s->in_have = 0;
 	s->in_used = 0;
+	s->mark_stride = ADTS_MARK_STRIDE;
+	s->grow_scanned = s->first_frame_at;
 	return true;
+}
+
+// The walk of adts_scan() over a growing file, a piece at a time: carries on
+// from where it stopped, over what has arrived, until frame number `frame` has
+// arrived in full. Never waits, and leaves the file position where it was.
+static void adts_grow_index(adts_state_t *s, uint32_t frame) {
+	if (s->grow_frames > frame) {
+		return;
+	}
+	long was_at = growfile_tell(s->grow);
+	long available = growfile_available(s->grow);
+	unsigned char buf[ADTS_IN_CHUNK];
+	long buf_at = 0;
+	long have = 0;
+
+	while (s->grow_frames <= frame && s->grow_scanned + ADTS_HEADER_BYTES <= available) {
+		long in_buf = s->grow_scanned - buf_at;
+		if (in_buf < 0 || in_buf + ADTS_HEADER_BYTES > have) {
+			long want = available - s->grow_scanned;
+			if (want > (long)sizeof(buf)) {
+				want = (long)sizeof(buf);
+			}
+			if (!growfile_seek(s->grow, s->grow_scanned, 0)) {
+				break;
+			}
+			have = (long)growfile_read(s->grow, buf, (size_t)want);
+			buf_at = s->grow_scanned;
+			in_buf = 0;
+			if (have < ADTS_HEADER_BYTES) {
+				break;
+			}
+		}
+		int length = adts_frame_length(buf + in_buf);
+		if (length == 0 || s->grow_scanned + length > available ||
+			!adts_bookmark(s, s->grow_frames, s->grow_scanned)) {
+			break;
+		}
+		s->grow_frames++;
+		s->grow_scanned += length;
+	}
+
+	growfile_seek(s->grow, was_at, 0);
 }
 
 // The walk above, kept for the file it was made on: an hour-long .aac behind a
@@ -924,6 +983,39 @@ static void aac_state_free(aac_state_t *s) {
 	free(s);
 }
 
+// ISO BMFF tkhd volume is a linear 8.8 fixed-point gain. Keep it separate
+// from ReplayGain/Sound Check: it is part of the container's track mix and
+// applies even when user loudness normalization is disabled.
+static void mp4_apply_volume_s16(short *samples, size_t count, uint16_t volume) {
+	if (!samples || volume == 0x0100) {
+		return;
+	}
+	for (size_t i = 0; i < count; i++) {
+		int64_t value = (int64_t)samples[i] * volume / 256;
+		if (value > INT16_MAX) {
+			value = INT16_MAX;
+		} else if (value < INT16_MIN) {
+			value = INT16_MIN;
+		}
+		samples[i] = (short)value;
+	}
+}
+
+static void mp4_apply_volume_s32(int32_t *samples, size_t count, uint16_t volume) {
+	if (!samples || volume == 0x0100) {
+		return;
+	}
+	for (size_t i = 0; i < count; i++) {
+		int64_t value = (int64_t)samples[i] * volume / 256;
+		if (value > INT32_MAX) {
+			value = INT32_MAX;
+		} else if (value < INT32_MIN) {
+			value = INT32_MIN;
+		}
+		samples[i] = (int32_t)value;
+	}
+}
+
 // Pulls the next access unit out of the container and pushes it through the
 // decoder. Returns false at the end of the file (or on a container error, which
 // for a book means the same thing: stop).
@@ -957,6 +1049,7 @@ static bool aac_fill(decoder_t *dec) {
 			dec->channels = aacdec_channels(s->aac);
 			dec->sample_rate = aacdec_sample_rate(s->aac);
 		}
+		mp4_apply_volume_s16(s->pcm, (size_t)frames * (size_t)dec->channels, s->track_volume);
 
 		s->pcm_frames = frames;
 		s->pcm_read = 0;
@@ -1007,6 +1100,7 @@ static bool alac_fill(decoder_t *dec) {
 		if (frames <= 0)
 			continue; // empty or unreadable frame: carry on
 
+		mp4_apply_volume_s32(s->pcm, (size_t)frames * (size_t)dec->channels, s->track_volume);
 		s->pcm_frames = frames;
 		s->pcm_read = 0;
 
@@ -2296,8 +2390,7 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 				free(dec);
 				return NULL;
 			}
-			// The end is not written yet: no total, and no bookmark table, so
-			// the player shows the length as unknown and seeking is refused.
+			// The end is not written yet, so there is no total.
 			dec->sample_rate = s->header_rate;
 			dec->channels = s->header_channels > 0 ? s->header_channels : 2;
 			dec->total_pcm_frames = 0;
@@ -2392,9 +2485,8 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 	case DECODE_FORMAT_OPUS:
 		if (growfile_is_growing(filepath)) {
 			// Still arriving: hand opusfile a growfile-backed stream. The read
-			// waits for the next piece instead of answering end-of-file, and
-			// the stream is non-seekable, so no duration is promised and no
-			// seek is attempted into bytes that are minutes away.
+			// waits for the next piece instead of answering end-of-file. No
+			// duration is promised, and seeks stay inside what has arrived.
 			dec->growing = growfile_open(filepath);
 			dec->impl.opus = dec->growing ? opusdec_open_growing(dec->growing) : NULL;
 			if (!dec->impl.opus) {
@@ -2459,6 +2551,7 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 				return NULL;
 			}
 			s->mp4 = mp4;
+			s->track_volume = mp4_audio_volume(mp4);
 			dec->impl.alac = s;
 			// From here on this is no longer an AAC file, and the rest of the
 			// module has to know it.
@@ -2498,6 +2591,7 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 			return NULL;
 		}
 		s->mp4 = mp4;
+		s->track_volume = mp4_audio_volume(mp4);
 		dec->impl.aac = s;
 
 		int asc_len = cfg_len;
@@ -2905,6 +2999,30 @@ uint64_t decoder_seekable_limit(decoder_t *dec) {
 	return (uint64_t)((double)dec->total_pcm_frames * share * 0.90);
 }
 
+// PCM frames per ADTS frame: the real figure once the decoder has spoken,
+// otherwise the textbook one.
+static uint32_t adts_per_frame(const adts_state_t *s) {
+	int per_frame = s->sized ? aacdec_frame_size(s->aac) : 1024;
+	return per_frame > 0 ? (uint32_t)per_frame : 1024;
+}
+
+uint64_t decoder_grow_reach(decoder_t *dec, uint64_t want) {
+	if (!dec || !dec->growing) {
+		return 0;
+	}
+	if (dec->format == DECODE_FORMAT_OPUS) {
+		return opusdec_grow_reach(dec->impl.opus, want);
+	}
+	if (dec->format == DECODE_FORMAT_AAC_ADTS) {
+		adts_state_t *s = dec->impl.adts;
+		uint64_t per_frame = adts_per_frame(s);
+		adts_grow_index(s, (uint32_t)(want / per_frame));
+		uint64_t reach = (uint64_t)s->grow_frames * per_frame;
+		return reach < want ? reach : want;
+	}
+	return 0;
+}
+
 bool decoder_is_growing(const decoder_t *dec) {
 	if (!dec || !dec->growing) {
 		return false;
@@ -3046,16 +3164,14 @@ int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 
 	case DECODE_FORMAT_AAC_ADTS: {
 		adts_state_t *s = dec->impl.adts;
+		if (s->growing && decoder_grow_reach(dec, frame_index) < frame_index) {
+			return 0; // that point has not arrived
+		}
 		if (dec->sample_rate <= 0 || s->mark_count == 0) {
 			return 0;
 		}
 
-		// Samples per frame: the real figure once the decoder has spoken,
-		// otherwise the textbook one.
-		int per_frame = s->sized ? aacdec_frame_size(s->aac) : 1024;
-		if (per_frame <= 0) {
-			per_frame = 1024;
-		}
+		uint32_t per_frame = adts_per_frame(s);
 
 		// The frame covering the requested point, and the bookmark just before
 		// it: the restart happens there, with a few frames of run-up because a
@@ -3069,7 +3185,7 @@ int decoder_seek_to_frame(decoder_t *dec, uint64_t frame_index) {
 		}
 		uint32_t at_frame = (uint32_t)mark * (uint32_t)s->mark_stride;
 
-		if (fseek(s->f, s->marks[mark], SEEK_SET) != 0) {
+		if (s->growing ? !growfile_seek(s->grow, s->marks[mark], 0) : fseek(s->f, s->marks[mark], SEEK_SET) != 0) {
 			return 0;
 		}
 

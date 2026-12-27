@@ -30,9 +30,9 @@ opusdec_t *opusdec_open(const char *filepath);
 
 // The same for a cache file that is still being written: opusfile reads through
 // `g`, whose read waits for the next piece instead of reporting the end of what
-// has arrived. The stream is non-seekable (seeking to its end is refused), so
-// the duration is unknown and op_pcm_seek() fails rather than waiting. The
-// caller keeps ownership of `g` and closes it when the decoder is closed.
+// has arrived. The duration is unknown, but opusdec_seek() works anywhere inside
+// what has arrived. The caller keeps ownership of `g` and closes it when the
+// decoder is closed.
 opusdec_t *opusdec_open_growing(growfile_t *g);
 
 void opusdec_close(opusdec_t *o);
@@ -46,5 +46,9 @@ uint64_t opusdec_total_frames(const opusdec_t *o);
 uint64_t opusdec_read_s16(opusdec_t *o, uint64_t frames, short *out);
 
 bool opusdec_seek(opusdec_t *o, uint64_t frame);
+
+// For a decoder from opusdec_open_growing(): `want` when that frame has arrived,
+// otherwise the furthest frame that has. Never waits.
+uint64_t opusdec_grow_reach(opusdec_t *o, uint64_t want);
 
 #endif /* OPUS_DECODE_H */

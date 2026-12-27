@@ -34,6 +34,7 @@
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/audio/usbaudio.h"
+#include "src/system/audio/powersound.h"
 #include "src/system/audio/audio.h"
 #include "src/system/library/audiobookdb.h"
 #include "src/system/bluetooth/bluetooth.h"
@@ -2235,6 +2236,15 @@ static void test_screen_cb(lv_timer_t *t) {
 		switch_screen(appearance_screen);
 	} else if (which && strcmp(which, "settings") == 0) {
 		switch_screen(settings_screen);
+	} else if (which && strcmp(which, "screensaver") == 0) {
+		extern void screensaver_show(void);
+		if (getenv("SONIX_TEST_PLAY")) {
+			device_state_play_file(getenv("SONIX_TEST_PLAY"));
+		}
+		screensaver_show();
+	} else if (which && strcmp(which, "screensettings") == 0) {
+		extern void settings_test_open_screen_page(void);
+		settings_test_open_screen_page();
 	} else if (which && strcmp(which, "player") == 0) {
 		switch_screen(player_screen);
 	} else if (which && strcmp(which, "about") == 0) {
@@ -2870,41 +2880,51 @@ int main(int argc, char **argv) {
 	usbaudio_init();
 	usbaudio_poll();
 
-	// "Remember volume": the saved levels replace audio_init's default. Every
-	// output's, not only the one in use, because which output is in force at
-	// boot depends on what is plugged in or connected: loading one level would
-	// start another output at the wrong level and then write that level over
-	// the right one.
+	// "Volume at startup": the saved levels, or the one chosen level, replace
+	// audio_init's default.
 	//
-	// The two sockets fall back to the 3.5 mm level and USB-C to whatever the
-	// jack was left at: a player updating from a build that kept one level for
-	// all of them comes up exactly where it was, and the levels part company
-	// from the first time each output is used.
-	if (config_get_int("player", "remember_volume", 0)) {
-		int wired = (int)config_get_int("player", "volume", get_volume_percent());
-		int balanced = (int)config_get_int("player", "volume_balanced", wired);
-		int usb = (int)config_get_int("player", "volume_usb", wired);
-		int bt = (int)config_get_int("wireless", "bt_volume", wired);
-		volume_profile_init(wired, bt);
-		volume_profile_set_level(VOLUME_OUTPUT_BALANCED, balanced);
-		volume_profile_set_level(VOLUME_OUTPUT_USB, usb);
-
-		// Which one the player is actually on right now. The routing watcher
-		// would settle it within a second anyway, but a second of the wrong
-		// loudness in a pair of headphones is exactly the second that matters.
-		int level = wired;
-		if (bluetooth_audio_active()) {
-			level = bt;
-			volume_profile_set_output(VOLUME_OUTPUT_BLUETOOTH);
-		} else if (usbaudio_active()) {
-			level = usb;
-			volume_profile_set_output(VOLUME_OUTPUT_USB);
-		} else if (headphone_jack_state() == JACK_BALANCED) {
-			level = balanced;
-			volume_profile_set_output(VOLUME_OUTPUT_BALANCED);
-		}
-		set_volume_percent(level);
+	// Which output the player is actually on is settled first. The routing
+	// watcher would do it within a second anyway, but a second of the wrong
+	// loudness in a pair of headphones is exactly the second that matters.
+	volume_output_t start_out = VOLUME_OUTPUT_PHONES;
+	if (bluetooth_audio_active()) {
+		start_out = VOLUME_OUTPUT_BLUETOOTH;
+	} else if (usbaudio_active()) {
+		start_out = VOLUME_OUTPUT_USB;
+	} else if (headphone_jack_state() == JACK_BALANCED) {
+		start_out = VOLUME_OUTPUT_BALANCED;
 	}
+	if (config_get_int("player", "remember_volume", 0)) {
+		// Every output's level, not only the one in use, because which output is
+		// in force at boot depends on what is plugged in or connected: loading
+		// one level would start another output at the wrong level and then write
+		// that level over the right one.
+		//
+		// The two sockets fall back to the 3.5 mm level and USB-C to whatever
+		// the jack was left at: a player updating from a build that kept one
+		// level for all of them comes up exactly where it was, and the levels
+		// part company from the first time each output is used.
+		int wired = (int)config_get_int("player", "volume", get_volume_percent());
+		int levels[VOLUME_OUTPUT_COUNT];
+		levels[VOLUME_OUTPUT_PHONES] = wired;
+		levels[VOLUME_OUTPUT_BALANCED] = (int)config_get_int("player", "volume_balanced", wired);
+		levels[VOLUME_OUTPUT_USB] = (int)config_get_int("player", "volume_usb", wired);
+		levels[VOLUME_OUTPUT_BLUETOOTH] = (int)config_get_int("wireless", "bt_volume", wired);
+		volume_profile_init(wired, levels[VOLUME_OUTPUT_BLUETOOTH]);
+		volume_profile_set_level(VOLUME_OUTPUT_BALANCED, levels[VOLUME_OUTPUT_BALANCED]);
+		volume_profile_set_level(VOLUME_OUTPUT_USB, levels[VOLUME_OUTPUT_USB]);
+		volume_profile_set_output(start_out);
+		set_volume_percent(levels[start_out]);
+	} else {
+		// No output has a level of its own yet, so each one takes over the level
+		// in hand the first time the sound moves to it.
+		volume_profile_set_output(start_out);
+		set_volume_percent((int)config_get_int("player", "start_volume", START_VOLUME_DEFAULT));
+	}
+
+	// The start-up chime, at the volume just restored. It gives way to a
+	// remembered track that starts while it plays.
+	powersound_startup();
 
 	// "Remember track", once the first frames are on screen (see the timer).
 	//

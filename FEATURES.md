@@ -14,6 +14,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Tidal and Qobuz** read the app keys from the original HiBy player on your own device; a subscription is still needed.
 - **Not yet confirmed on the AP80 Pro Max**: Bluetooth receiver mode, the SD card showing up on a computer over USB while Sonix runs, and the battery screen when the player is switched off. They are in the program, but have not been checked on this player yet. Reports are welcome.
 - **Only in this port**: YouTube Music, Navidrome / Subsonic, Audiobookshelf, Rockbox DSP effects, PEQdB targets for AutoEq, skins, fonts, icon packs and more. See the [README](README.md).
+- **Also only in this port** (since 2.1.3): clock screensaver, single tracks, folders as playlists, power sound and a fixed volume at startup, described below.
 - **Also only in this port** (since 2.1.2): SD card check, level meter, cover search, more lyrics sources and the power-off timer, described below.
 - **Also only in this port** (since 2.1): listening statistics, Discover, star ratings with a Top rated playlist, the Cover player layout, and audiobooks from any album folder. They are described in the sections below.
 
@@ -39,7 +40,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Browse** - go through the folders of the card as they are. The browser remembers the folder and scroll position it was left at, and the scroll of the folders above it, so going back up after a restart lands where you left that folder; with nothing remembered it opens the restored track's folder when **Remember track** is on, then `Music`, then the card root.
 - **Search** across tracks, albums and artists.
 - **Sorting** - by name (A-Z or Z-A), by date added (newest or oldest first) or by year.
-- **A-Z bar** on the side when you scroll a long list.
+- **A-Z bar** on the side when you scroll a long list. It can be turned off for the cover grid in *Settings > Music > Library*.
 - **Sorting works with every alphabet**, ignores upper and lower case and accents, and skips words like "The" at the start (you can turn that off).
 - **Albums with the same name stay apart** when they belong to different artists or folders.
 - **Multi-disc albums are one album** - names like "Album (CD1)" and "Album (CD2)", or CD01 / CD02 folders, are shown as one album with a heading for each disc.
@@ -58,11 +59,13 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Go to current track** - the lists open on what is playing.
 - **Favourites** and **Most played** - the player counts how many times you listen to every track.
 - **Star ratings** *(this port)* - rate a track from 1 to 5 stars from its menu. *Top rated* in Playlists lists the tracks with 4 or 5 stars, *All tracks* can be sorted by rating, and *Music > Library > Show ratings* puts the stars in the lists.
+- **Single tracks** *(this port)* - a tile on the Music page with the tracks that have no album tag.
 - **Listening statistics** *(this port)* - the *Statistics* tile on the Music page shows listening time and plays per week, month, year and all time, a chart by day, a calendar of the year, and top artists, albums, tracks and genres. It is all counted on the player.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
 - **Playlists** - create, rename, reorder and delete. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
 - **Use card playlists** - the `.m3u` and `.m3u8` files in the card's `Playlists` folder become your playlists, so you can keep them on a computer and copy them over. They are read only on the player, and the songs must be listed with paths relative to the playlist file. The player's own playlists come back when you turn it off.
+- **Folders as playlists** *(this port)* - every folder inside `Playlists` or `Music/Playlists` on the card shows on the Playlists page under *Folders on your card*, with its tracks in file-name order.
 
 ## Playback
 
@@ -92,7 +95,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 
 ## Lyrics
 
-- Swipe on the cover to show the lyrics. Synced lyrics follow the song line by line, and the screen stays on while you read them.
+- Swipe on the cover to show the lyrics. Synced lyrics follow the song line by line, and the screen stays on while you read them. In bilingual lyrics, where the words and their translation share a time, both light up together.
 - Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file.
 - **Download from LRCLIB** - when a track has no lyrics, the player can look for them online and you pick the one you want (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
 - *(this port)* The search also asks NetEase Cloud Music and YouTube Music, and shows where each result comes from. If nothing is found you can change the title and artist and search again.
@@ -114,7 +117,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 ## Volume and outputs
 
 - **The same volume curve** as the stock player.
-- **Remember volume** - one level for each output: 3.5 mm, 4.4 mm, USB-C and Bluetooth.
+- **Volume at startup** - the last used level, kept for each output (3.5 mm, 4.4 mm, USB-C and Bluetooth), or a fixed level you set.
 - **Volume limit** - a maximum volume for each output.
 - **Volume steps** - how much one press of the volume key changes the volume, from 1 to 10 percent.
 - **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off.
@@ -221,7 +224,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Dark and light theme**, 36 ready-made accent colours (or any colour with the hue and saturation sliders), and a **dynamic tint** that colours the whole interface with the accent.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
 - **Brightness** down to 1%, **screen-off time**, **double tap to wake** (not on the AP80 Pro Max), and **rotate the screen** by 180°.
-- **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder. With the cover you can add a moving spectrum visualizer, Neon or LED (*Settings > Screen > Screensaver > Visualizer*).
+- **Screensaver** - shows the cover of what is playing, pictures from the `Screensaver` folder, or a big clock in one of three styles: Cards, Large or Dots. With the cover you can add a moving spectrum visualizer, Neon or LED (*Settings > Screen > Screensaver > Visualizer*).
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II, 480x800 on the R1 or 360x640 on the AP80 Pro Max.
 - **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
@@ -234,6 +237,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.
 - **LED** - on or off, and off in standby.
 - *(this port)* **Power-off timer** - switch the player off after 15 minutes to 3 hours, even while music plays. *Settings > Power > Power-off timer.* Auto power-off when idle also has its own control-centre button.
+- *(this port)* **Power sound** - an optional short sound at switch-on and switch-off: Soft, Bell or Retro. *Settings > Power > Power sound.*
 - **Power menu** - slide to power off or restart.
 
 ## System

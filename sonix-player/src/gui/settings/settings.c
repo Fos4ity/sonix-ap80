@@ -72,6 +72,9 @@ static lv_obj_t *screensaver_switch;
 static lv_obj_t *screensaver_pills;
 static lv_obj_t *screensaver_album_pill;
 static lv_obj_t *screensaver_images_pill;
+static lv_obj_t *screensaver_clock_pill;
+static lv_obj_t *screensaver_face_card;
+static lv_obj_t *screensaver_face_pills[SCREENSAVER_CLOCK_STYLES];
 static lv_obj_t *screensaver_show_date_row;
 static lv_obj_t *screensaver_show_date_switch;
 static lv_obj_t *screensaver_viz_card;
@@ -109,6 +112,14 @@ static void screensaver_refresh(void) {
 	screensaver_source_t source = screensaver_source();
 	settingsrow_pill_active(screensaver_album_pill, source == SCREENSAVER_SOURCE_ALBUM);
 	settingsrow_pill_active(screensaver_images_pill, source == SCREENSAVER_SOURCE_IMAGES);
+	settingsrow_pill_active(screensaver_clock_pill, source == SCREENSAVER_SOURCE_CLOCK);
+	// The clock's own look, offered only while the clock is what shows.
+	if (screensaver_face_card) {
+		lv_obj_set_hidden(screensaver_face_card, !on || source != SCREENSAVER_SOURCE_CLOCK);
+		for (int i = 0; i < SCREENSAVER_CLOCK_STYLES; i++) {
+			settingsrow_pill_active(screensaver_face_pills[i], (int)screensaver_clock_style() == i);
+		}
+	}
 	// The visualizer takes the album artwork's place, so it is offered only
 	// with the screensaver on and showing the album.
 	if (screensaver_viz_card) {
@@ -159,6 +170,14 @@ static void screensaver_viz_cb(lv_event_t *e) {
 		return;
 	}
 	screensaver_set_visualizer((screensaver_visualizer_t)(intptr_t)lv_event_get_user_data(e));
+	screensaver_refresh();
+}
+
+static void screensaver_face_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	screensaver_set_clock_style((screensaver_clock_style_t)(intptr_t)lv_event_get_user_data(e));
 	screensaver_refresh();
 }
 
@@ -369,6 +388,8 @@ static void build_screen_page(gui_config_t *cfg) {
 		settingsrow_pill(screensaver_pills, "screensaver_source_album", SCREENSAVER_SOURCE_ALBUM, screensaver_source_cb);
 	screensaver_images_pill =
 		settingsrow_pill(screensaver_pills, "screensaver_source_images", SCREENSAVER_SOURCE_IMAGES, screensaver_source_cb);
+	screensaver_clock_pill =
+		settingsrow_pill(screensaver_pills, "screensaver_source_clock", SCREENSAVER_SOURCE_CLOCK, screensaver_source_cb);
 
 	screensaver_show_date_row = lv_obj_create(screensaver_card);
 	lv_obj_set_size(screensaver_show_date_row, lv_pct(100), LV_SIZE_CONTENT);
@@ -393,6 +414,16 @@ static void build_screen_page(gui_config_t *cfg) {
 	if (screensaver_get_show_date()) {
 		lv_obj_add_state(screensaver_show_date_switch, LV_STATE_CHECKED);
 	}
+
+	// The look of the big clock.
+	lv_obj_t *face_row;
+	screensaver_face_card = settingsrow_pills(container, "screensaver_clock_style", &face_row);
+	screensaver_face_pills[SCREENSAVER_CLOCK_CARDS] =
+		settingsrow_pill(face_row, "screensaver_clock_cards", SCREENSAVER_CLOCK_CARDS, screensaver_face_cb);
+	screensaver_face_pills[SCREENSAVER_CLOCK_LARGE] =
+		settingsrow_pill(face_row, "screensaver_clock_large", SCREENSAVER_CLOCK_LARGE, screensaver_face_cb);
+	screensaver_face_pills[SCREENSAVER_CLOCK_DOTS] =
+		settingsrow_pill(face_row, "screensaver_clock_dots", SCREENSAVER_CLOCK_DOTS, screensaver_face_cb);
 
 	// What can stand in for the artwork: nothing, or one of two spectrums.
 	lv_obj_t *viz_row;
@@ -709,3 +740,8 @@ void settings_init(gui_config_t *cfg) {
 	devoptions_row = settingsrow_add(container, "developer_options", NULL, switch_screen_cb, devoptions_screen);
 	settings_refresh_devoptions();
 }
+
+#ifdef HOST_BUILD
+// Simulator only: Settings > Screen without tapping to it (SONIX_TEST_SCREEN).
+void settings_test_open_screen_page(void) { switch_screen(screensettings_screen); }
+#endif

@@ -325,6 +325,21 @@ bool growfile_seek(growfile_t *g, long offset, int origin) {
 
 long growfile_tell(growfile_t *g) { return g ? g->pos : 0; }
 
+long growfile_available(growfile_t *g) {
+	if (!g) {
+		return 0;
+	}
+	pthread_mutex_lock(&lock);
+	slot_t *slot = find_locked(g->path);
+	long done = slot ? slot->done : -1;
+	pthread_mutex_unlock(&lock);
+	if (done >= 0) {
+		return done;
+	}
+	struct stat st;
+	return fstat(fileno(g->f), &st) == 0 ? (long)st.st_size : 0;
+}
+
 bool growfile_take_starved(growfile_t *g) {
 	if (!g || !g->starved) {
 		return false;

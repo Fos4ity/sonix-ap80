@@ -45,6 +45,11 @@ void settingsrow_title_corner_below(lv_obj_t *title, bool below);
 // place of the text look's big heading.
 void settingsrow_big_heading_for(lv_obj_t *head, lv_obj_t *title, lv_obj_t *screen);
 
+// For a tab's root page (Library, Settings), which has no back button: the
+// heading starts at the page's content edge instead of leaving room for a
+// chevron that is never there. `buttons` as above.
+void settingsrow_title_as_root(lv_obj_t *title, gui_config_t *cfg, int buttons);
+
 // The heading a settingsrow_page() built, for a page whose title changes after
 // it is built (Language names itself in two languages and one of them moves).
 lv_obj_t *settingsrow_page_title(lv_obj_t *screen);
