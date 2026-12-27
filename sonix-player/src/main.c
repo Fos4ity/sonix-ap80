@@ -2552,6 +2552,11 @@ int main(int argc, char **argv) {
 	// of ~190 pictures from the card takes about three seconds on the AP80,
 	// and those were three seconds of black screen.
 	iconpack_init();
+	// The start screen worked the palette out before the pack was in, and a
+	// skin counts as worn whole only with its pack on. Work it out again, or
+	// the shapes that come with the skin (the text look's rows without cards,
+	// square corners) stay off until a setting is touched.
+	theme_look_changed();
 	splash_step(25);
 
 	// Nothing in HiBy OS mounts the microSD on its own: mdev has no rule for
