@@ -14,6 +14,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Tidal and Qobuz** read the app keys from the original HiBy player on your own device; a subscription is still needed.
 - **Not yet confirmed on the AP80 Pro Max**: Bluetooth receiver mode, the SD card showing up on a computer over USB while Sonix runs, and the battery screen when the player is switched off. They are in the program, but have not been checked on this player yet. Reports are welcome.
 - **Only in this port**: YouTube Music, Navidrome / Subsonic, Audiobookshelf, Rockbox DSP effects, PEQdB targets for AutoEq, skins, fonts, icon packs and more. See the [README](README.md).
+- **Also only in this port** (since 2.1.3): clock screensaver, single tracks, folders as playlists, power sound and a fixed volume at startup, described below.
 - **Also only in this port** (since 2.1.2): SD card check, level meter, cover search, more lyrics sources and the power-off timer, described below.
 - **Also only in this port** (since 2.1): listening statistics, Discover, star ratings with a Top rated playlist, the Cover player layout, and audiobooks from any album folder. They are described in the sections below.
 
@@ -58,11 +59,13 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Go to current track** - the lists open on what is playing.
 - **Favourites** and **Most played** - the player counts how many times you listen to every track.
 - **Star ratings** *(this port)* - rate a track from 1 to 5 stars from its menu. *Top rated* in Playlists lists the tracks with 4 or 5 stars, *All tracks* can be sorted by rating, and *Music > Library > Show ratings* puts the stars in the lists.
+- **Single tracks** *(this port)* - a tile on the Music page with the tracks that have no album tag.
 - **Listening statistics** *(this port)* - the *Statistics* tile on the Music page shows listening time and plays per week, month, year and all time, a chart by day, a calendar of the year, and top artists, albums, tracks and genres. It is all counted on the player.
 - **Selection** - long press a track, album or artist to select more, then add them all to the queue, to the favourites or to a playlist, or remove them from a playlist.
 - **Delete tracks** from the card, after asking (turn it on in the settings first).
 - **Playlists** - create, rename, reorder and delete. You can back them up to the card as `.m3u` files that other players can read, and import `.m3u` playlists back, even when some files were moved.
 - **Use card playlists** - the `.m3u` and `.m3u8` files in the card's `Playlists` folder become your playlists, so you can keep them on a computer and copy them over. They are read only on the player, and the songs must be listed with paths relative to the playlist file. The player's own playlists come back when you turn it off.
+- **Folders as playlists** *(this port)* - every folder inside `Playlists` or `Music/Playlists` on the card shows on the Playlists page under *Folders on your card*, with its tracks in file-name order.
 
 ## Playback
 
@@ -234,6 +237,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.
 - **LED** - on or off, and off in standby.
 - *(this port)* **Power-off timer** - switch the player off after 15 minutes to 3 hours, even while music plays. *Settings > Power > Power-off timer.* Auto power-off when idle also has its own control-centre button.
+- *(this port)* **Power sound** - an optional short sound at switch-on and switch-off: Soft, Bell or Retro. *Settings > Power > Power sound.*
 - **Power menu** - slide to power off or restart.
 
 ## System

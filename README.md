@@ -540,6 +540,41 @@ The card check, level meter and spectrum come from Ribbon UI, and the
 Bluetooth fixes from the edlf and mr-f0xx Sonix forks (see Credits). Your
 sign-ins, keys and settings are kept by the update.
 
+New in 2.1.3:
+
+- **YouTube Music plays more reliably.** YouTube sometimes turns a request away,
+  and the player then showed *YouTube is refusing playback right now*. Sonix now
+  asks again at once in a way YouTube accepts, picks up a download that was cut
+  off, and starts songs faster. YouTube can still refuse now and then.
+- **Fix: seeking in YouTube Music** works while the song is still downloading,
+  instead of jumping back to where it was playing.
+- **Fix: crossfade** goes on into the next song without the short pause after
+  the overlap.
+- **Volume at startup.** Start with the last used volume or always with a level
+  you set. Tap the gear on the Music page, then *Volume*.
+- **Clock screensaver** in three styles: Cards, Large and Dots, with the date
+  and the song that is playing. *Settings > Screen > Screensaver.*
+- **Single tracks.** A new tile on the Music page lists the songs that have no
+  album tag.
+- **Folders as playlists.** Each folder you put inside `Playlists` (or
+  `Music/Playlists`) on the card shows on the Playlists page, under *Folders on
+  your card*.
+- **Power sound.** An optional short sound when the player is switched on and
+  off: Soft, Bell or Retro. *Settings > Power > Power sound*; off by default.
+- **Lists** stay where you were when you open them again, instead of jumping to
+  the top, and the A-Z bar in the cover grid can be turned off.
+- **USB DACs and USB-C headphones**: the volume acts on the right control of the
+  DAC, and switching between music, AirPlay and other sources is cleaner.
+- **DLNA**: the player shows up in phone apps more reliably.
+- **Smaller fixes:** playlist import is no longer limited to 24 playlists;
+  bilingual lyrics light up both lines; the power menu wakes a dark screen;
+  Sonix's own game sounds no longer appear among your music; `.m4a` files that
+  carry their own volume play at the right level; Developer options can be
+  turned off again.
+
+Many of these come from upstream Sonix contributors and other Sonix forks (see
+Credits). Your sign-ins, keys and settings are kept by the update.
+
 ## How it works
 
 ```
@@ -680,6 +715,14 @@ This fork stands on other people's work. Thank you.
 | Bluetooth: no skipped or cut-off songs on quick track changes | [edlf/sonix-player](https://github.com/edlf/sonix-player) | edlf | GPL v3 |
 | Album covers | [Cover Art Archive](https://coverartarchive.org) | the Internet Archive and MusicBrainz communities | covers from the service |
 | More downloaded lyrics | NetEase Cloud Music, YouTube Music | their services | data from the service |
+| Playlist import without the 24 entry limit | Sonix Player pull request 214 | Mohamed Junaid Chaudhry | GPL v3 |
+| Power menu wakes a dark screen | Sonix Player pull request 220 | Jerome Santini | GPL v3 |
+| Clean handoff between sources on a USB DAC | Sonix Player pull request 222 | Ed Johnson-Williams | GPL v3 |
+| Volume control of USB DACs | [edlf/sonix-player](https://github.com/edlf/sonix-player) | edlf | GPL v3 |
+| Bilingual lyrics light up both lines, status bar clock repaint | Sonix Player fork | Ruben | GPL v3 |
+| DLNA start-up fixes, volume stored in `.m4a` files, idea of the power sound | [mr-f0xx/sonix-player-tempotec-v1](https://github.com/mr-f0xx/sonix-player-tempotec-v1) | mr-f0xx | GPL v3 |
+| YouTube Music: interrupted downloads are fetched again; turning Developer options off | [trianayulianto/sonix-ap80](https://github.com/trianayulianto/sonix-ap80) (fork of this port) | Triana Yulianto | GPL v3 |
+| Folders on the card as playlists | jomarin-tech's Sonix fork | jomarin-tech | GPL v3 |
 | `.m4b` files that showed 0:00 | [chrsgrhm/sonix-player](https://github.com/chrsgrhm/sonix-player) | Chris Graham | GPL v3 |
 | Target curves for AutoEq (Diamond β, HiFiEndgame, PEQdB Ultra and the others in the list) | [PEQdB](https://peqdb.com/) studio; the curves' own authors are named there (Diamond: S. Chala, *An Optimized Headphone Target Response Curve*) | PEQdB and the authors of each curve | curve values only, as differences from AutoEq's target |
 | AutoEq targets the differences are taken from | [AutoEq](https://github.com/jaakkopasanen/AutoEq) `targets/` | Jaakko Pasanen | curve values only |
