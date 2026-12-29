@@ -73,6 +73,7 @@ typedef struct {
 	bool es9219;			   // ESS ES9219: two digital filters, no NOS, no DRE (alsa-controls.h)
 	bool tap_wake;			   // the touch controller can wake the screen (power.h)
 	bool one_flank;			   // every button on the right flank (remap.c)
+	bool volume_wheel;		   // a wheel over prev, play and next, all on the right flank (remap.c)
 	bool media_keys_swapped;   // KEY_NEXTSONG is the upper skip key, not next (system.c)
 } sysinfo_model_t;
 

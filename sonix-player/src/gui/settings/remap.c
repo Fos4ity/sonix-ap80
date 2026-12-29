@@ -36,6 +36,11 @@ lv_obj_t *remap_screen;
 // play/pause over next -- so there it is one photo, the media side's files, cut
 // off at the bottom and sitting on the bottom edge, with four taller rows.
 //
+// The AP80 Pro Max has everything on its right flank too: the volume wheel,
+// then previous, play/pause and next. Its picture is a drawing
+// (ap80/tools/remap_ap80_picture.py) of the whole flank, with the wheel's upper
+// half standing for volume up and its lower half for volume down.
+//
 // The photos live in /usr/resource/sonix/gui rather than in the binary, and are
 // loaded when the page opens and freed when it closes: a picture seen once a
 // year does not stay resident on a 64 MB device.
@@ -53,6 +58,8 @@ lv_obj_t *remap_screen;
 #define PHOTO_PLAY_LIGHT SONIX_RESOURCE_DIR "/gui/remap-play-light.png"
 #define PHOTO_VOL_DARK SONIX_RESOURCE_DIR "/gui/remap-vol-dark.png"
 #define PHOTO_VOL_LIGHT SONIX_RESOURCE_DIR "/gui/remap-vol-light.png"
+#define PHOTO_AP80_DARK SONIX_RESOURCE_DIR "/gui/remap-ap80-dark.png"
+#define PHOTO_AP80_LIGHT SONIX_RESOURCE_DIR "/gui/remap-ap80-light.png"
 #define PHOTO_MAX_BYTES (2 * 1024 * 1024)
 
 // Length of the leader line tying a row to its button, and the row heights.
@@ -92,6 +99,16 @@ static const hit_t R1_HITS[] = {
 	{KEYMAP_BTN_VOL_DOWN, 254, 64},
 	{KEYMAP_BTN_PLAY, 360, 66},
 	{KEYMAP_BTN_NEXT, 426, 67},
+};
+
+// The AP80 Pro Max's right flank, top to bottom. The wheel is one part with two
+// zones: turned up and turned down.
+static const hit_t AP80_HITS[] = {
+	{KEYMAP_BTN_VOL_UP, 121, 49},
+	{KEYMAP_BTN_VOL_DOWN, 170, 49},
+	{KEYMAP_BTN_PREV, 256, 58},
+	{KEYMAP_BTN_PLAY, 315, 58},
+	{KEYMAP_BTN_NEXT, 375, 58},
 };
 
 // How wide the touch zone over a flank is: the buttons sit on its outer edge,
@@ -637,6 +654,7 @@ void remap_init(gui_config_t *cfg) {
 		model = sysinfo_model_by_panel(cfg->screen_width, cfg->screen_height);
 	}
 	bool one_flank = model && model->one_flank;
+	bool wheel = model && model->volume_wheel;
 
 	lv_obj_t *title = settingsrow_title(remap_screen, cfg, "remap_buttons");
 	settingsrow_title_corner_slots(title, cfg, 0);
@@ -649,12 +667,26 @@ void remap_init(gui_config_t *cfg) {
 	// Sizes are those of the files; positions put the photos where the design
 	// has them. The R3 Pro II's right flank starts under the title and its left
 	// flank runs four pixels past the bottom edge; the R1's photo stands on the
-	// bottom edge.
-	play_side.hits = one_flank ? R1_HITS : PLAY_HITS;
-	play_side.hit_count = one_flank ? (int)(sizeof(R1_HITS) / sizeof(R1_HITS[0]))
-									: (int)(sizeof(PLAY_HITS) / sizeof(PLAY_HITS[0]));
+	// bottom edge, and so does the AP80's picture, a little above it.
+	if (wheel) {
+		play_side.dark = PHOTO_AP80_DARK;
+		play_side.light = PHOTO_AP80_LIGHT;
+		play_side.hits = AP80_HITS;
+		play_side.hit_count = (int)(sizeof(AP80_HITS) / sizeof(AP80_HITS[0]));
+	} else if (one_flank) {
+		play_side.hits = R1_HITS;
+		play_side.hit_count = (int)(sizeof(R1_HITS) / sizeof(R1_HITS[0]));
+	} else {
+		play_side.hits = PLAY_HITS;
+		play_side.hit_count = (int)(sizeof(PLAY_HITS) / sizeof(PLAY_HITS[0]));
+	}
 	play_side.rows_on_right = true;
-	if (one_flank) {
+	if (wheel) {
+		play_side.w = 126;
+		play_side.h = 520;
+		play_side.x = 0;
+		play_side.y = cfg->screen_height - play_side.h - 8;
+	} else if (one_flank) {
 		play_side.w = 229;
 		play_side.h = 663;
 		play_side.x = 0;
@@ -667,7 +699,7 @@ void remap_init(gui_config_t *cfg) {
 	}
 	build_side(&play_side, cfg);
 
-	if (!one_flank) {
+	if (!one_flank && !wheel) {
 		vol_side.hits = VOL_HITS;
 		vol_side.hit_count = (int)(sizeof(VOL_HITS) / sizeof(VOL_HITS[0]));
 		vol_side.rows_on_right = false;
@@ -676,7 +708,7 @@ void remap_init(gui_config_t *cfg) {
 		vol_side.x = cfg->screen_width - vol_side.w;
 		vol_side.y = cfg->screen_height - vol_side.h + 4;
 		build_side(&vol_side, cfg);
-	} else {
+	} else if (one_flank) {
 		// Under the last row, in the column the rows use.
 		const hit_t *last = &R1_HITS[sizeof(R1_HITS) / sizeof(R1_HITS[0]) - 1];
 		int col_x = play_side.x + play_side.w + LEADER_W;
