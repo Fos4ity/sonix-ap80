@@ -526,10 +526,14 @@ static char started_file[512];
 // restarted to be sought in -- has not been left.
 static bool history_same_listen;
 
-static void history_leave_for(const char *next, double position) {
+static bool history_leaves(const char *next, double position) {
 	bool same = next && strcmp(next, current_metadata_file) == 0 && (position > 0 || history_same_listen);
 	history_same_listen = false;
-	if (!same) {
+	return !same;
+}
+
+static void history_leave_for(const char *next, double position) {
+	if (history_leaves(next, position)) {
 		playhistory_left();
 	}
 }
@@ -568,7 +572,16 @@ static void load_and_play_at(const char *filepath, double position) {
 	// the track can change under a held button -- the queue advances on its
 	// own when the outgoing one ends.
 	scrub_cancel();
-	history_leave_for(filepath, position);
+
+	// The history is a write to the card, and a slow card holds it up for longer
+	// than the end of the last track has queued. A track that was read ahead is
+	// started first: it does not need the card to begin. Any other one would be
+	// read from the card at the same time, so there the write goes first.
+	bool leaves = history_leaves(filepath, position);
+	if (leaves && !readahead_done(filepath)) {
+		playhistory_left();
+		leaves = false;
+	}
 
 	// A file and a stream cannot both have the output. Starting a track ends
 	// the radio outright -- not merely stops it -- because from here on the
@@ -598,6 +611,9 @@ static void load_and_play_at(const char *filepath, double position) {
 	// stop here rather than hand the decoder a path to nothing.
 	for (int i = 0; i < prepare_cb_count; i++) {
 		if (!prepare_cbs[i](current_metadata_file)) {
+			if (leaves) {
+				playhistory_left();
+			}
 			queue_persist();
 			return;
 		}
@@ -610,6 +626,9 @@ static void load_and_play_at(const char *filepath, double position) {
 		audio_play_at(current_metadata_file, position);
 	} else {
 		audio_play(current_metadata_file);
+	}
+	if (leaves) {
+		playhistory_left(); // before note_started() puts this track in its place
 	}
 	note_started(false);
 
@@ -1386,45 +1405,57 @@ bool device_state_advance_auto(char *out_path, size_t out_size) {
 #define READAHEAD_LEAD_SECS 20.0
 #define READAHEAD_SETTLE_SECS 3.0
 
-void device_state_read_ahead(double position, double total) {
-	// Only where gapless can use it: what it buys is the next track opening
-	// before the queue held at the end of this one runs out.
-	if (!audio_get_gapless() || radio_is_active() || total <= 0.0 || position < READAHEAD_SETTLE_SECS ||
-		total - position > READAHEAD_LEAD_SECS) {
-		return;
-	}
+// And how far into a track the next one is read a first time, for a press of
+// the next key: in a shuffled queue that is a file from anywhere on the card.
+#define READAHEAD_EARLY_SECS 8.0
+
+// The track that will follow on its own, in `next`. False when there is none, or
+// none that is known yet.
+static bool next_to_read_ahead(char *next, size_t size) {
 	// The same ends device_state_advance_auto() stops at. At the end of the
 	// queue, which record or folder follows (if any) is decided when the track
 	// ends, so there is nothing to read ahead of.
 	if (audiobook_is_playing() && !audiobook_has_next_part()) {
-		return;
+		return false;
 	}
 	if (!audiobook_is_playing() && !playlist_is_ordered() &&
 		playlist_get_mode() == PLAYBACK_MODE_STOP_AFTER) {
-		return;
+		return false;
 	}
 	if (playlist_at_end() && playlist_get_mode() != PLAYBACK_MODE_REPEAT_ONE) {
-		return;
+		return false;
 	}
+	// This track again is already read.
+	return playlist_peek_auto(next, size) && strcmp(next, current_metadata_file) != 0;
+}
 
-	char next[512];
-	if (!playlist_peek_auto(next, sizeof(next)) || strcmp(next, current_metadata_file) == 0) {
-		return; // nothing next, or this track again, which is already read
-	}
-	// Asked once per track: the poll comes round twice a second.
-	static char asked[512];
-	if (strcmp(next, asked) == 0) {
+void device_state_read_ahead(double position, double total) {
+	if (radio_is_active() || total <= 0.0 || position < READAHEAD_SETTLE_SECS) {
 		return;
 	}
-	snprintf(asked, sizeof(asked), "%s", next);
-	readahead_file(next);
-	// Crossfade needs a second decoder on the next track before the overlap
-	// begins. Hand it the same path the pages were warmed for. With crossfade
-	// off, clear any path left over from the previous track. Books and podcast
-	// episodes never crossfade: their parts are one continuous recording, and
-	// overlapping them would talk over the end of one part with the next.
-	bool spoken = audiobook_is_playing() || podcastcache_is_episode(current_metadata_file);
-	audio_crossfade_prepare_next(audio_get_crossfade() && !spoken ? next : NULL);
+	char next[512];
+	static char early[512]; // read once per track, long before it is due
+	if (total - position > READAHEAD_LEAD_SECS) {
+		if (position >= READAHEAD_EARLY_SECS && next_to_read_ahead(next, sizeof(next)) && strcmp(next, early) != 0) {
+			snprintf(early, sizeof(early), "%s", next);
+			readahead_file(next);
+		}
+		return;
+	}
+	if (!next_to_read_ahead(next, sizeof(next))) {
+		// The play mode can have changed since the last poll.
+		audio_prepare_next(NULL, false);
+		return;
+	}
+	readahead_file(next); // asked again at every poll, read once a minute at most
+	// The engine opens the same file before this track ends: at the overlap
+	// with crossfade on, right before the end otherwise. Books and podcast
+	// episodes are left out: they never crossfade, since their parts are one
+	// continuous recording, and they start where they were left and not
+	// necessarily from the top.
+	bool spoken = audiobook_is_playing() || podcastcache_is_episode(current_metadata_file) ||
+				  podcastcache_is_episode(next);
+	audio_prepare_next(spoken ? NULL : next, audio_get_crossfade());
 }
 
 // Re-anchors the queue to the track that is actually loaded. If the two ever

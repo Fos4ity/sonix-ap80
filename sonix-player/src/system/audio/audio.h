@@ -140,11 +140,13 @@ void audio_set_fade(bool enabled, int seconds);
 void audio_set_crossfade(bool enabled, int seconds);
 bool audio_get_crossfade(void);
 
-// Hand the next track's path to the crossfade engine before it is needed. The
-// read-ahead hook calls this in the last seconds of a track; the playback
-// thread opens a second decoder for that path when it reaches the overlap.
-// Cheap to call, and safe to repeat for the same path. Passing NULL clears it.
-void audio_crossfade_prepare_next(const char *path);
+// Hand the next track's path to the engine before it is needed. The read-ahead
+// hook calls this in the last seconds of a track; the playback thread opens a
+// second decoder for that path, at the overlap with crossfade on and `overlap`
+// true, and otherwise shortly before the end, so that a gapless change of track
+// waits for nothing. Cheap to call, and safe to repeat for the same path.
+// Passing NULL clears it.
+void audio_prepare_next(const char *path, bool overlap);
 
 void audio_resume();
 

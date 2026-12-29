@@ -1,6 +1,7 @@
 #include "audio.h"
 #include "visualizer.h"
 #include "levelmeter.h"
+#include "readahead.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/decode/decode.h"
@@ -555,6 +556,17 @@ static int carry_fed;		  // how many of them after the overlap ended
 static bool xfade_feed;
 static bool xfade_continue;
 
+// The same hand-over without an overlap. A track that has been read ahead is
+// opened while the one before it is still playing its last seconds, and carried
+// past the end like the decoder of an overlap: the output goes from one track
+// into the other without waiting for the interface, for the file to be opened,
+// or for its first frames to come off the card. xfade_overlaps is false for a
+// next track that must not be crossfaded into; xfade_handover says that the
+// track which just ended left its successor in the carry. Under audio_mutex.
+#define PRELOAD_SECS 3.0
+static bool xfade_overlaps;
+static bool xfade_handover;
+
 void audio_set_crossfade(bool enabled, int seconds) {
 	crossfade_enabled = enabled;
 	crossfade_secs = crossfade_clamp_seconds(seconds);
@@ -563,11 +575,12 @@ void audio_set_crossfade(bool enabled, int seconds) {
 
 bool audio_get_crossfade(void) { return crossfade_enabled; }
 
-void audio_crossfade_prepare_next(const char *path) {
+void audio_prepare_next(const char *path, bool overlap) {
 	pthread_mutex_lock(&audio_mutex);
 	if (path && *path) {
 		snprintf(xfade_next_path, sizeof(xfade_next_path), "%s", path);
 		xfade_prepared = true;
+		xfade_overlaps = overlap;
 	} else {
 		xfade_next_path[0] = '\0';
 		xfade_prepared = false;
@@ -893,6 +906,10 @@ static int pcm_forced_buffer_ms;
 // interface is busy. The check comes round every HOLD_FEED_SLICE_MS.
 #define GAPLESS_FED_HOLD_MS 3000
 #define HOLD_FEED_SLICE_MS 40
+
+// SCHED_RR priority of a thread the output depends on, while a stream plays; see
+// playback_follow().
+#define PLAYBACK_RT_PRIORITY 10
 
 // How long a file that is still downloading is waited on before it is declared
 // unreadable. Six seconds in half-second steps: long enough for a slow network
@@ -1289,7 +1306,7 @@ static bool carry_feed_stream(snd_pcm_t *pcm, snd_pcm_uframes_t frames, int chan
 		carry_frames += got;
 		carry_fed += (int)got;
 		pthread_mutex_lock(&audio_mutex);
-		if (xfade_rewind_secs > 0.0) {
+		if (!xfade_continue) { // audio_play() has not read it yet
 			xfade_rewind_secs = (double)carry_frames / rate;
 		}
 		pthread_mutex_unlock(&audio_mutex);
@@ -1326,6 +1343,54 @@ static bool gapless_keep_fed(void) {
 	}
 	pthread_mutex_unlock(&held_lock);
 	return fed;
+}
+
+// Opening a file takes as long as the card makes it take, and on one that was
+// not read ahead that can be longer than what the held stream has queued. So
+// while a decoder opens, the stream is kept fed from a thread of its own.
+typedef struct {
+	pthread_mutex_t lock;
+	pthread_cond_t wake;
+	bool done;
+} hold_feeder_t;
+
+static void *hold_feeder_main(void *arg) {
+	hold_feeder_t *f = arg;
+	thread_be_realtime(NULL, PLAYBACK_RT_PRIORITY);
+	pthread_mutex_lock(&f->lock);
+	while (!f->done) {
+		struct timespec until;
+		clock_gettime(CLOCK_REALTIME, &until);
+		until.tv_nsec += HOLD_FEED_SLICE_MS * 1000000L;
+		until.tv_sec += until.tv_nsec / 1000000000L;
+		until.tv_nsec %= 1000000000L;
+		pthread_cond_timedwait(&f->wake, &f->lock, &until);
+		if (!f->done) {
+			gapless_keep_fed();
+		}
+	}
+	pthread_mutex_unlock(&f->lock);
+	return NULL;
+}
+
+// decoder_open(), with the held stream kept fed meanwhile. The carry must be
+// empty: it belongs to the playback thread.
+static decoder_t *open_while_holding(const char *filepath, decode_format_t format) {
+	if (carry_dec || !gapless_keep_fed()) {
+		return decoder_open(filepath, format);
+	}
+	hold_feeder_t f = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, false};
+	pthread_t thread;
+	bool feeding = pthread_create(&thread, NULL, hold_feeder_main, &f) == 0;
+	decoder_t *dec = decoder_open(filepath, format);
+	if (feeding) {
+		pthread_mutex_lock(&f.lock);
+		f.done = true;
+		pthread_cond_signal(&f.wake);
+		pthread_mutex_unlock(&f.lock);
+		pthread_join(thread, NULL);
+	}
+	return dec;
 }
 
 // The track ended on its own and the format can be reused, so keep the PCM.
@@ -2677,8 +2742,6 @@ static snd_pcm_sframes_t pcm_write_bluetooth(snd_pcm_t *pcm, const void *buf, sn
 // Nothing is playing in either case, so there is nothing for the priority to
 // protect: the thread steps down to the interface's level until the stream
 // starts, and goes back up from the first write that finds it running.
-#define PLAYBACK_RT_PRIORITY 10
-
 static bool playback_rt;
 
 static void playback_set_rt(bool on) {
@@ -3765,8 +3828,9 @@ typedef struct {
 	decoder_t *dec;
 	void *buf; // one chunk of the next track
 	char path[1024];
-	bool active;
+	bool active;  // mixing: false while `dec` only waits for the end (PRELOAD_SECS)
 	bool decided;
+	bool preload_decided;
 	double secs;	 // how long the overlap is
 	double elapsed;  // seconds into it
 	uint64_t frames; // of the next track, mixed in so far
@@ -3812,13 +3876,9 @@ static void xfade_mix(xfade_t *x, void *buffer, uint64_t frames, int channels, i
 // `carried`: the decoder of this very track, already past what was heard of it
 // in the overlap with the one before (see carry_dec), or NULL to open the file.
 static void play_decoded_file(const char *filepath, decode_format_t format, decoder_t *carried) {
-	// A held stream is still playing while the file opens: top it up first. Not
-	// ahead of a carried track, which has nothing to open and would come after
-	// that silence.
-	if (!carried) {
-		gapless_keep_fed();
-	}
-	decoder_t *dec = carried ? carried : decoder_open(filepath, format);
+	// A held stream is still playing while the file opens, and is kept fed with
+	// silence. A carried track has nothing to open and would come after it.
+	decoder_t *dec = carried ? carried : open_while_holding(filepath, format);
 	if (!dec) {
 		// A busy card (a cover decoding, the library scanning) can make the
 		// first open fail transiently; one more try costs nothing and saves
@@ -3827,7 +3887,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format, deco
 			gapless_keep_fed();
 			usleep(HOLD_FEED_SLICE_MS * 1000);
 		}
-		dec = decoder_open(filepath, format);
+		dec = open_while_holding(filepath, format);
 	}
 
 	// A file still downloading is not a broken file: it is not all there yet.
@@ -3855,7 +3915,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format, deco
 			gapless_keep_fed();
 			usleep(HOLD_FEED_SLICE_MS * 1000);
 		}
-		dec = decoder_open(filepath, format);
+		dec = open_while_holding(filepath, format);
 	}
 
 	if (!dec) {
@@ -4331,7 +4391,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format, deco
 		// and ask crossfade.c whether these two streams can be mixed. If they
 		// cannot, xfade.decided stops us asking again every buffer: gapless and
 		// the sequential fade carry on exactly as before.
-		if (!xfade.decided && crossfade_enabled && gapless_enabled && !passthrough && !pure_now() &&
+		if (!xfade.decided && crossfade_enabled && xfade_overlaps && gapless_enabled && !passthrough && !pure_now() &&
 			!output_is_bluetooth() && total_frames > 0 && sample_rate > 0) {
 			double reached = (double)bytes_played / frame_bytes;
 			double remaining = (double)((int64_t)total_frames - (int64_t)reached) / sample_rate;
@@ -4370,6 +4430,36 @@ static void play_decoded_file(const char *filepath, decode_format_t format, deco
 							decoder_close(candidate);
 						}
 					}
+				}
+			}
+		}
+
+		// --- the next track, opened ahead of the end ---------------------------
+		//
+		// Only where the end of this track will hold the stream for it, and only
+		// once the read-ahead is done: opened from the card it could take longer
+		// than what this track has queued. Not with the sequential fade, which
+		// has to see the next track from its first sample. A format that does
+		// not match goes through a new stream anyway.
+		if (!xfade.preload_decided && !xfade.dec && gapless_enabled && !fade_enabled && !passthrough &&
+			decim_factor == 1 && total_frames > 0 && !pcm_is_bluetooth(pcm_handle) &&
+			(double)((int64_t)total_frames - bytes_played / frame_bytes) / sample_rate <= PRELOAD_SECS) {
+			pthread_mutex_lock(&audio_mutex);
+			bool have_next = xfade_prepared && xfade_next_path[0] && strcmp(xfade_next_path, filepath) != 0;
+			bool overlap_first = crossfade_enabled && xfade_overlaps && !pure_now() && !xfade.decided;
+			if (have_next && !overlap_first) {
+				snprintf(xfade.path, sizeof(xfade.path), "%s", xfade_next_path);
+			}
+			pthread_mutex_unlock(&audio_mutex);
+			if (have_next && !overlap_first && readahead_done(xfade.path)) {
+				xfade.preload_decided = true;
+				decoder_t *candidate = decoder_open(xfade.path, decode_detect_format(xfade.path));
+				if (candidate && !decoder_is_growing(candidate) && !decoder_passthrough(candidate) &&
+					decoder_sample_rate(candidate) == sample_rate && decoder_channels(candidate) == channels &&
+					(decoder_source_bits(candidate) > 16 ? 32 : 16) == out_bits) {
+					xfade.dec = candidate;
+				} else if (candidate) {
+					decoder_close(candidate);
 				}
 			}
 		}
@@ -4525,18 +4615,25 @@ static void play_decoded_file(const char *filepath, decode_format_t format, deco
 			audio_command = AUDIO_CMD_STOP;
 			playback_status = AUDIO_STATUS_STOPPED;
 			track_completed = natural_end;
-			if (xfade.active && natural_end) {
+			// A next track opened ahead counts only while it is still the next.
+			bool hand_over = natural_end && xfade.dec &&
+							 (xfade.active || (xfade_prepared && strcmp(xfade.path, xfade_next_path) == 0));
+			if (hand_over) {
 				// The head of the next track went out with this one's tail. The
 				// next audio_play() of that path carries on from there. Said
 				// together with the end of the track: whoever sees the one has
 				// to see the other.
 				xfade_rewind_secs = (double)xfade.frames / sample_rate;
 				xfade_prepared = false;
-				xfade_feed = true;
+				xfade_handover = true;
+				// Its ReplayGain is worked out when the interface moves to it. A
+				// track not heard yet waits for that rather than start at the
+				// level of this one.
+				xfade_feed = xfade.active || replaygain_mode() == REPLAYGAIN_OFF;
 			}
 			pthread_mutex_unlock(&audio_mutex);
 			played_to_the_end = natural_end;
-			if (xfade.active && natural_end) {
+			if (hand_over) {
 				carry_drop();
 				carry_dec = xfade.dec;
 				carry_frames = xfade.frames;
@@ -4968,17 +5065,19 @@ int audio_play(const char *filepath) {
 	// its first seconds already went out with that mix. Go on from there: with
 	// the decoder the mix used (carry_take), or with a seek if it is gone. Any
 	// other path drops the pending rewind: a manual play is from the top.
-	bool feeding = xfade_feed;
 	xfade_feed = false;
 	xfade_continue = false;
-	if (xfade_rewind_secs > 0.0 && xfade_next_path[0] && strcmp(xfade_next_path, filepath) == 0) {
-		seek_request = true;
-		seek_target_secs = xfade_rewind_secs;
+	if (xfade_handover && xfade_next_path[0] && strcmp(xfade_next_path, filepath) == 0) {
+		if (xfade_rewind_secs > 0.0) {
+			seek_request = true;
+			seek_target_secs = xfade_rewind_secs;
+		}
 		xfade_continue = true;
-		xfade_feed = feeding; // until the playback thread takes it over
-		fprintf(stderr, "audio[%ld]: crossfade: resuming '%s' at %.1f s already heard in the overlap\n", log_ms(), filepath,
-				xfade_rewind_secs);
+		xfade_feed = true; // until the playback thread takes it over
+		fprintf(stderr, "audio[%ld]: '%s' carries on at %.1f s, opened ahead of the end of the last track\n", log_ms(),
+				filepath, xfade_rewind_secs);
 	}
+	xfade_handover = false;
 	xfade_rewind_secs = 0.0;
 	xfade_next_path[0] = '\0';
 	xfade_prepared = false;
@@ -5008,6 +5107,7 @@ int audio_play_at(const char *filepath, double start_secs) {
 	write_fail_retry_used = false;
 	xfade_feed = false;
 	xfade_continue = false;
+	xfade_handover = false;
 	audio_command = AUDIO_CMD_PLAY;
 	playback_status = AUDIO_STATUS_PLAYING;
 	if (start_secs > 0) {
@@ -5035,6 +5135,7 @@ int audio_play_paused(const char *filepath, double start_secs) {
 	write_fail_retry_used = false;
 	xfade_feed = false;
 	xfade_continue = false;
+	xfade_handover = false;
 	audio_command = AUDIO_CMD_PAUSE;
 	playback_status = AUDIO_STATUS_PAUSED;
 	if (start_secs > 0) {
@@ -5239,6 +5340,7 @@ void audio_stop(void) {
 	xfade_prepared = false;
 	xfade_feed = false;
 	xfade_continue = false;
+	xfade_handover = false;
 	pthread_mutex_unlock(&audio_mutex);
 	playback_wake();
 }

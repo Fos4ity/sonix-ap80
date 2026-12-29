@@ -13,6 +13,11 @@
 // when the card has been read recently, but on a file never read before, with
 // covers being decoded beside it, enough to miss the queue and leave a gap.
 //
+// Without gapless the stream starts again for every track, on one full buffer:
+// under a second, while the interface reads the same card for the cover and
+// writes the history and the queue to it. A read held up behind those writes
+// for longer than that is a stutter in the first moments of the track.
+//
 // So while a track plays, the parts of the next one that opening it reads are
 // read here first, into the kernel's page cache: the start of the file up to
 // and a little past where its audio begins, its end (where many formats keep
@@ -32,8 +37,12 @@
 void readahead_set_picture_known(bool (*known)(const char *path));
 
 // Reads ahead the parts of `path` that opening it will need. Returns at once;
-// asking for the file already read, or being read, does nothing. Anything
+// asking for a file being read, or read in the last minute, does nothing. Anything
 // that is not a plain file (a track of a CUE sheet, a stream) is ignored.
 void readahead_file(const char *path);
+
+// Whether `path` is the file last read ahead, and the read ended within the last
+// minute: opening it now finds what it needs in memory.
+bool readahead_done(const char *path);
 
 #endif // READAHEAD_H

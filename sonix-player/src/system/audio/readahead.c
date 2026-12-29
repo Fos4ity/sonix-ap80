@@ -17,7 +17,13 @@
 // decoder's first reads and the frames that fill the queue; and how much of
 // the end of the file, where ID3v1 and APEv2 tags, an Ogg stream's last page
 // (its length) and the trailing chunks of a WAV live.
-#define HEAD_BYTES (1024L * 1024L)
+//
+// The head has to last until the interface is done with the card after a change
+// of track, some six seconds. A fortieth of the file is that for a song of four
+// minutes, whatever its bitrate.
+#define HEAD_MIN_BYTES (1024L * 1024L)
+#define HEAD_MAX_BYTES (3L * 1024L * 1024L)
+#define HEAD_FRACTION 40
 #define TAIL_BYTES (512L * 1024L)
 
 // How far into a file the tags and headers before the audio are followed. A
@@ -80,6 +86,11 @@ static bool started;
 static bool (*picture_known)(const char *path);
 static char wanted[1024]; // the file asked for
 static char done[1024];	  // the file last finished, whatever the outcome
+static long done_ms;	  // and when
+
+// How long what was read is counted on to be still in memory: with the track
+// playing being read through the same page cache, not for ever.
+#define FRESH_MS (60L * 1000L)
 
 static long now_ms(void) {
 	struct timespec ts;
@@ -314,7 +325,9 @@ static int plan(int fd, off_t size, range_t *out, holes_t *holes) {
 	if (audio > META_MAX_BYTES) {
 		audio = META_MAX_BYTES;
 	}
-	off_t head_end = audio + HEAD_BYTES;
+	off_t head = size / HEAD_FRACTION;
+	head = head < HEAD_MIN_BYTES ? HEAD_MIN_BYTES : head > HEAD_MAX_BYTES ? HEAD_MAX_BYTES : head;
+	off_t head_end = audio + head;
 	if (head_end > size) {
 		head_end = size;
 	}
@@ -410,6 +423,7 @@ static void *worker_main(void *arg) {
 		pthread_mutex_lock(&lock);
 		if (finished) {
 			snprintf(done, sizeof(done), "%s", path);
+			done_ms = now_ms();
 		}
 		pthread_mutex_unlock(&lock);
 
@@ -429,6 +443,16 @@ void readahead_set_picture_known(bool (*known)(const char *path)) {
 	pthread_mutex_unlock(&lock);
 }
 
+bool readahead_done(const char *path) {
+	if (!path || !path[0]) {
+		return false;
+	}
+	pthread_mutex_lock(&lock);
+	bool finished = strcmp(done, path) == 0 && now_ms() - done_ms < FRESH_MS;
+	pthread_mutex_unlock(&lock);
+	return finished;
+}
+
 void readahead_file(const char *path) {
 	if (!path || !path[0] || strlen(path) >= sizeof(wanted)) {
 		return;
@@ -442,8 +466,11 @@ void readahead_file(const char *path) {
 
 	pthread_mutex_lock(&lock);
 	if (strcmp(wanted, path) == 0) {
-		pthread_mutex_unlock(&lock);
-		return; // already asked for: being read, or read
+		if (strcmp(done, path) != 0 || now_ms() - done_ms < FRESH_MS) {
+			pthread_mutex_unlock(&lock);
+			return; // already asked for: being read, or read not long ago
+		}
+		done[0] = '\0'; // read again: what is still in memory costs nothing
 	}
 	snprintf(wanted, sizeof(wanted), "%s", path);
 	bool start = !started;
