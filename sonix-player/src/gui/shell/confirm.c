@@ -215,6 +215,7 @@ void confirm_show(const char *title, const char *message, const char *ok_text, v
 
 	if (cancel_btn) {
 		lv_obj_set_hidden(cancel_btn, false);
+		lv_obj_set_hidden(lv_obj_get_parent(cancel_btn), false);
 	}
 
 	lv_obj_set_hidden(veil, false);
@@ -237,5 +238,13 @@ void confirm_notice(const char *title, const char *message) {
 	// was never put.
 	if (cancel_btn) {
 		lv_obj_set_hidden(cancel_btn, true);
+	}
+}
+
+// A card with nothing to press: the program closes it, or ends under it.
+void confirm_wait(const char *title, const char *message) {
+	confirm_show(title, message, "ok", NULL, NULL);
+	if (cancel_btn) {
+		lv_obj_set_hidden(lv_obj_get_parent(cancel_btn), true);
 	}
 }

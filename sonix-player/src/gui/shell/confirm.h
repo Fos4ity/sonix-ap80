@@ -22,6 +22,9 @@ void confirm_show(const char *title, const char *message, const char *ok_label, 
 // Dismissing it does nothing beyond closing it.
 void confirm_notice(const char *title, const char *message);
 
+// Shows a message without buttons.
+void confirm_wait(const char *title, const char *message);
+
 void confirm_close(void);
 
 #endif /* CONFIRM_H */
