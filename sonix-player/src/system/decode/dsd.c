@@ -163,17 +163,21 @@ static bool parse_dff(dsd_file_t *d) {
 		}
 		uint64_t size = be64d(ch + 4);
 		uint64_t body = pos + 12;
+		// A size that reaches past the end of what holds the chunk is wrong, and
+		// that end is as far as it goes.
+		bool fits = size < end - body;
+		uint64_t next = fits ? body + size + (size & 1) : end; // padded to an even length
 		if (memcmp(ch, "PROP", 4) == 0 && size >= 4) {
 			(void)read_at(d->fd, body, ch + 12, 4);
 		}
 
 		if (!inside && memcmp(ch, "PROP", 4) == 0 && memcmp(ch + 12, "SND ", 4) == 0) {
 			// Walk into it: FS, CHNL and the rest live one level down.
-			outer_pos = body + size + (size & 1);
+			outer_pos = next;
 			outer_end = end;
 			inside = true;
 			pos = body + 4; // past the "SND " type
-			end = body + size;
+			end = fits ? body + size : end;
 			continue;
 		}
 		if (memcmp(ch, "FS  ", 4) == 0 && size >= 4) {
@@ -197,8 +201,7 @@ static bool parse_dff(dsd_file_t *d) {
 			return false; // compressed DSD; not unpacked here
 		}
 
-		// Every chunk is padded to an even length, and the size does not say so.
-		pos = body + size + (size & 1);
+		pos = next;
 	}
 	return false;
 }
@@ -300,6 +303,10 @@ static bool produce(dsd_file_t *d) {
 		// Two bytes of stream per frame, sixteen bits, with the marker on top
 		// and the two bytes below it -- the earliest bit first.
 		int pairs = available / 2;
+		if (pairs == 0) {
+			d->chan_read = d->chan_len; // an odd byte at the end is not a frame
+			continue;
+		}
 		if (pairs > d->pcm_capacity) {
 			pairs = d->pcm_capacity;
 		}

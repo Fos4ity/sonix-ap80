@@ -107,7 +107,9 @@ alacdec_t *alacdec_open(const unsigned char *cookie, int cookie_len) {
 	// The decoder writes (bits/8) bytes per sample per channel, at most one
 	// frameLength at a time.
 	a->raw_capacity = a->frame_samples * channels * (bits / 8);
-	a->raw = malloc((size_t)a->raw_capacity);
+	// And one sample more: alac.c writes a stereo frame in pairs, so in a file that
+	// says mono the last pair goes one sample past the end.
+	a->raw = malloc((size_t)a->raw_capacity + (size_t)(bits / 8));
 
 	// A compressed access unit can only be marginally larger than the
 	// uncompressed one; maxFrameBytes would be the right measure but not every

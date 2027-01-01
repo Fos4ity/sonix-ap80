@@ -17,6 +17,10 @@
 #define MAX_RUNS 200000	   // ceiling on stsc/stts entries held in memory
 #define SIZE_WINDOW 1024   // sample sizes cached at a time
 #define MAX_SMALL_BOX (4 * 1024 * 1024)
+
+// Longer than any frame of the two codecs: the longest ALAC one that is played,
+// 65536 samples of 24-bit stereo, is 384 KB.
+#define MAX_AUDIO_FRAME (1024 * 1024)
 #define MAX_DEPTH 12
 // How many iTunes "----" freeform atoms to keep. Players that a MusicBrainz
 // Picard-tagged library realistically carries -- MusicBrainz IDs, personnel,
@@ -183,7 +187,7 @@ typedef struct {
 } box_t;
 
 static bool read_box(const mp4_file_t *m, uint64_t off, uint64_t limit, box_t *out) {
-	if (off + 8 > limit) {
+	if (off > limit || limit - off < 8) {
 		return false;
 	}
 	unsigned char head[16];
@@ -195,7 +199,7 @@ static bool read_box(const mp4_file_t *m, uint64_t off, uint64_t limit, box_t *o
 	uint64_t content = off + 8;
 
 	if (size == 1) {
-		if (off + 16 > limit || !read_at(m, off + 8, head + 8, 8)) {
+		if (limit - off < 16 || !read_at(m, off + 8, head + 8, 8)) {
 			return false;
 		}
 		size = be64(head + 8);
@@ -204,7 +208,7 @@ static bool read_box(const mp4_file_t *m, uint64_t off, uint64_t limit, box_t *o
 		size = limit - off; // "to the end of the enclosing box"
 	}
 
-	if (size < content - off || off + size > limit) {
+	if (size < content - off || size > limit - off) {
 		return false;
 	}
 
@@ -1040,6 +1044,13 @@ static void parse_boxes(mp4_file_t *m, uint64_t start, uint64_t end, track_t *cu
 					current->sample_count = be32(b + 8);
 					current->size_table_off = box.content + 12;
 					current->size_field_bits = 32;
+					// No more samples than there is room for: in the table, or in
+					// the file when they are all of one size.
+					uint64_t room = current->uniform_size ? m->file_size / current->uniform_size
+														  : (box.body_size - 12) / 4;
+					if (current->sample_count > room) {
+						current->sample_count = (uint32_t)room;
+					}
 				}
 			}
 			break;
@@ -1052,6 +1063,10 @@ static void parse_boxes(mp4_file_t *m, uint64_t start, uint64_t end, track_t *cu
 					current->size_field_bits = b[7]; // 4, 8 or 16
 					current->sample_count = be32(b + 8);
 					current->size_table_off = box.content + 12;
+					uint64_t room = current->size_field_bits ? (box.body_size - 12) * 8 / (uint64_t)current->size_field_bits : 0;
+					if (current->sample_count > room) {
+						current->sample_count = (uint32_t)room;
+					}
 				}
 			}
 			break;
@@ -1276,6 +1291,10 @@ static bool frame_location(mp4_file_t *m, int track_index, uint32_t index, uint6
 		return false;
 	}
 
+	if (t->uniform_size) {
+		base += (uint64_t)(index - chunk_first_sample) * t->uniform_size;
+		chunk_first_sample = index; // nothing left to add up
+	}
 	for (uint32_t i = chunk_first_sample; i < index; i++) {
 		uint32_t s = 0;
 		if (!size_at(m, track_index, i, &s)) {
@@ -1546,6 +1565,9 @@ int mp4_read_audio_frame(mp4_file_t *m, uint32_t index, unsigned char *buf, uint
 	uint32_t size = 0;
 	if (!frame_location(m, m->audio, index, &offset, &size) || size == 0) {
 		return 0;
+	}
+	if (size > MAX_AUDIO_FRAME) {
+		return 0; // the table is damaged
 	}
 	if (size > buf_size) {
 		return -(int)size;

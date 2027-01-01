@@ -24,8 +24,9 @@
 #define WHOLE_FRAME_MAX_BYTES (8 * 1024 * 1024)
 
 // Far above anything an encoder writes -- an hour at 44.1 kHz is about 540
-// frames -- and small enough that the table can always be allocated.
-#define MAX_FRAMES (1u << 20)
+// frames, and 17000 in the oldest files -- and small enough, at three and a half
+// megabytes with the table read from the file, that it can always be allocated.
+#define MAX_FRAMES (1u << 17)
 
 typedef struct {
 	int64_t pos;  // where the frame's bytes start, aligned to the word grid
@@ -225,7 +226,7 @@ static bool parse_header(FILE *f, const char *name, ape_info_t *info, bool want_
 		}
 	}
 
-	if (!totalframes || totalframes > MAX_FRAMES) {
+	if (!totalframes || totalframes > MAX_FRAMES || (int64_t)totalframes * 4 > file_size) {
 		fprintf(stderr, "ape: %s declares %u frames\n", name, (unsigned)totalframes);
 		return false;
 	}
