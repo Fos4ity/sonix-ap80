@@ -736,6 +736,7 @@ This fork stands on other people's work. Thank you.
 | Icons | [Lucide](https://lucide.dev), [Phosphor](https://phosphoricons.com), [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (Mosaic pack) | their contributors | ISC, MIT, MIT |
 | SonixOS start screen (logo mark and word) | [Sonix Player](https://github.com/Tartarus6/sonix-player) boot logo | the Sonix authors | GPL v3 |
 | Fonts | Inter, Lexend, Nunito, Noto Sans, Source Sans 3, Atkinson Hyperlegible, Comfortaa, JetBrains Mono, Merriweather, Oswald, Quicksand, Space Grotesk, Doto; Open Sans (Mosaic font) | their designers | SIL OFL 1.1; Open Sans: Apache 2.0 (licence file next to each font) |
+| Damaged files no longer hang playback, CUE track and HE-AAC lengths, safer settings file, library kept when the card cannot be read | [stevenfamy/sonix-pivot](https://github.com/stevenfamy/sonix-pivot) (Sonix fork) | Steven Famy | GPL v3 |
 
 The Rockbox effects were rewritten from fixed point to floating point to fit Sonix's
 audio path; the original copyright notices are kept in
