@@ -58,8 +58,9 @@ char **library_scan_folders(int *count);
 void library_scan_folders_free(char **names, int count);
 
 // Starts a scan of `root`, wiping whatever was indexed before. Returns false
-// if a scan is already running or the database is not open. A Detect changes
-// run in progress is stopped first: the scan does everything it would.
+// if a scan is already running, the database is not open or the card cannot be
+// read, with the index left as it was. A Detect changes run in progress is
+// stopped first: the scan does everything it would.
 bool library_scan_start(const char *root);
 
 // "Detect changes": at startup and whenever the card comes back -- put in

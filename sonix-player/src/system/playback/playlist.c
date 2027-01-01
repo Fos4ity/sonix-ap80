@@ -239,10 +239,36 @@ bool playlist_is_playable_file(const char *name) {
 	return false;
 }
 
-// How many long files the cue sheets of one folder may claim between them.
-// One sheet per album is the normal case; a handful covers a box set kept in a
-// single folder.
-#define PLAYLIST_CUE_CLAIM_MAX 8
+void cue_claims_add(cue_claims_t *claims, const char *audio_path) {
+	const char *slash = strrchr(audio_path, '/');
+	char *name = strdup(slash ? slash + 1 : audio_path);
+	char **grown = name ? realloc(claims->names, (claims->count + 1) * sizeof(*grown)) : NULL;
+	if (!grown) {
+		free(name);
+		return;
+	}
+	claims->names = grown;
+	claims->names[claims->count++] = name;
+}
+
+// Case-blind, as the card is: a sheet need not spell the name the way the
+// folder does.
+bool cue_claims_has(const cue_claims_t *claims, const char *name) {
+	for (size_t i = 0; i < claims->count; i++) {
+		if (strcasecmp(claims->names[i], name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void cue_claims_free(cue_claims_t *claims) {
+	for (size_t i = 0; i < claims->count; i++) {
+		free(claims->names[i]);
+	}
+	free(claims->names);
+	*claims = (cue_claims_t){0};
+}
 
 // A folder's track and its place on the record, while the folder is sorted.
 typedef struct {
@@ -560,19 +586,18 @@ static void order_shuffle_upcoming(void) {
 // The sheet is parsed into a buffer allocated for the call: thirty-five
 // kilobytes is too much for a stack, and this runs rarely enough that keeping
 // one around costs more than it saves.
-static size_t load_folder_cues(const char *folder, char claimed[][512], size_t claim_max) {
+static void load_folder_cues(const char *folder, cue_claims_t *claims) {
 	DIR *dir = opendir(folder);
 	if (!dir) {
-		return 0;
+		return;
 	}
 
 	cue_sheet_t *sheet = malloc(sizeof(*sheet));
 	if (!sheet) {
 		closedir(dir);
-		return 0;
+		return;
 	}
 
-	size_t claims = 0;
 	struct dirent *de;
 	while ((de = readdir(dir)) != NULL) {
 		if (de->d_name[0] == '.' || !cue_is_sheet(de->d_name)) {
@@ -592,27 +617,24 @@ static size_t load_folder_cues(const char *folder, char claimed[][512], size_t c
 				break;
 			}
 		}
-		const char *slash = strrchr(sheet->audio_path, '/');
-		if (claims < claim_max) {
-			snprintf(claimed[claims], 512, "%s", slash ? slash + 1 : sheet->audio_path);
-			claims++;
-		}
+		cue_claims_add(claims, sheet->audio_path);
 	}
 
 	free(sheet);
 	closedir(dir);
-	return claims;
 }
 
 void playlist_load_folder(const char *folder, const char *selected_filename) {
 	playlist_clear();
 
-	char claimed[PLAYLIST_CUE_CLAIM_MAX][512];
-	size_t claims = load_folder_cues(folder, claimed, PLAYLIST_CUE_CLAIM_MAX);
+	cue_claims_t claims = {0};
+	load_folder_cues(folder, &claims);
 
 	DIR *dir = opendir(folder);
-	if (!dir)
+	if (!dir) {
+		cue_claims_free(&claims);
 		return;
+	}
 
 	char full[768];
 	struct dirent *de;
@@ -620,11 +642,7 @@ void playlist_load_folder(const char *folder, const char *selected_filename) {
 	while ((de = readdir(dir)) != NULL) {
 		if (!playlist_is_playable_file(de->d_name))
 			continue;
-		bool skip = false;
-		for (size_t i = 0; i < claims && !skip; i++) {
-			skip = strcmp(claimed[i], de->d_name) == 0;
-		}
-		if (skip)
+		if (cue_claims_has(&claims, de->d_name))
 			continue; // a sheet in this folder already queued it, track by track
 		snprintf(full, sizeof(full), "%s/%s", folder, de->d_name);
 		if (!push_path(full))
@@ -638,6 +656,7 @@ void playlist_load_folder(const char *folder, const char *selected_filename) {
 	}
 
 	closedir(dir);
+	cue_claims_free(&claims);
 
 	sort_folder(folder);
 

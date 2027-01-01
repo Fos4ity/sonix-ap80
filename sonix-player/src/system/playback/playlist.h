@@ -115,6 +115,17 @@ bool playlist_at_end(void);
 // naming something unplayable is a row that does nothing.
 bool playlist_is_playable_file(const char *name);
 
+// The big files the cue sheets of one folder cut up, by name: their tracks
+// stand for them. Zero-initialised to start with.
+typedef struct {
+	char **names;
+	size_t count;
+} cue_claims_t;
+
+void cue_claims_add(cue_claims_t *claims, const char *audio_path);
+bool cue_claims_has(const cue_claims_t *claims, const char *name);
+void cue_claims_free(cue_claims_t *claims);
+
 // The card, as the browser sees it: the only tree the folder walk below is
 // allowed to move around in. Set once at startup from the same path the browser
 // and the playlists are given.

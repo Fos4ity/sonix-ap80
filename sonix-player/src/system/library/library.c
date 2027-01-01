@@ -408,6 +408,10 @@ static volatile bool scan_cancel;
 // transaction that will not commit. The walk stops on scan_cancel, and this
 // says the stop was a fault rather than the user pressing back.
 static volatile bool scan_db_failed;
+
+// Part of the card did not answer: a folder is missing from what the run saw,
+// or some of its names are. Nothing is concluded from what was not seen.
+static bool scan_incomplete;
 // The user asked the scan to stop, as opposed to the scan stopping itself on a
 // database fault.
 static volatile bool scan_stop_asked;
@@ -1916,6 +1920,7 @@ static void rescue_user_tables(const char *damaged) {
 // opens a new one in its place with what can be carried out of the old one.
 // Called with no scan writing: before a full scan starts, or from the scan
 // thread itself once its run has failed.
+#define DAMAGED_KEPT 3
 static bool replace_damaged(void) {
 	char path[sizeof(db_file)];
 	char aside[sizeof(db_file) + 16];
@@ -1925,7 +1930,12 @@ static bool replace_damaged(void) {
 	if (!path[0]) {
 		return false;
 	}
+	// Beside the ones put aside before: each may hold playlists the next does
+	// not. The last name is used again once all are taken.
 	snprintf(aside, sizeof(aside), "%s.damaged", path);
+	for (int i = 2; i <= DAMAGED_KEPT && access(aside, F_OK) == 0; i++) {
+		snprintf(aside, sizeof(aside), "%s.damaged%d", path, i);
+	}
 	snprintf(journal, sizeof(journal), "%s-journal", path);
 	snprintf(aside_journal, sizeof(aside_journal), "%s-journal", aside);
 
@@ -4020,6 +4030,17 @@ static void namelist_free(namelist_t *l) {
 	namelist_init(l);
 }
 
+// Case-blind, as the card is: a sheet's FILE line need not spell the name the
+// way the folder does, and the index matches paths the same way.
+static bool namelist_has(const namelist_t *l, const char *name) {
+	for (int i = 0; i < l->count; i++) {
+		if (strcasecmp(l->names[i], name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Everything the player can play, with two deliberate exclusions.
 //
 // This list must stay in step with decode_detect_format() plus WAV (which has
@@ -4921,7 +4942,16 @@ static void lookup_names(sqlite3_stmt *lookup, sqlite3_stmt *link, const char *p
 	}
 }
 
-static void insert_track(const char *path, const char *filename, const song_metadata_t *tags, const struct stat *st) {
+// The two the quality badge is worked out from, and whether an MP4 is lossless.
+// Zero when the container does not give them up cheaply.
+typedef struct {
+	int rate;
+	int bits;
+	bool alac;
+} stream_format_t;
+
+static void insert_track(const char *path, const char *filename, const song_metadata_t *tags, const struct stat *st,
+						 const stream_format_t *format) {
 	if (!stmt_track) {
 		return;
 	}
@@ -4966,14 +4996,9 @@ static void insert_track(const char *path, const char *filename, const song_meta
 	sqlite3_bind_text(stmt_track, column++, character, -1, SQLITE_TRANSIENT);	 // character
 	sqlite3_bind_int64(stmt_track, column++, (sqlite3_int64)st->st_size);		 // size
 
-	// The two the quality badge is worked out from. Zero when the container
-	// does not give them up cheaply -- see probe_stream_format().
-	int rate = 0, bits = 0;
-	bool alac = false;
-	probe_stream_format(path, filename, &rate, &bits, &alac);
-	sqlite3_bind_int(stmt_track, column++, rate);									 // sample_rate
-	sqlite3_bind_int(stmt_track, column++, bits);									 // bit
-	sqlite3_bind_int(stmt_track, column++, alac ? FORMAT_ALAC : format_of(filename)); // format
+	sqlite3_bind_int(stmt_track, column++, format->rate);									 // sample_rate
+	sqlite3_bind_int(stmt_track, column++, format->bits);									 // bit
+	sqlite3_bind_int(stmt_track, column++, format->alac ? FORMAT_ALAC : format_of(filename)); // format
 	sqlite3_bind_text(stmt_track, column++, album_artist, -1, SQLITE_TRANSIENT); // album_artist
 	sqlite3_bind_int64(stmt_track, column++, (sqlite3_int64)st->st_ctime);		 // ctime
 	sqlite3_bind_int64(stmt_track, column++, (sqlite3_int64)st->st_mtime);		 // mtime
@@ -5288,9 +5313,13 @@ static bool is_video_file(const char *path, const char *name) {
 // Indexes one file: read the tags, write the row, commit every so often. Split
 // out of the walk, which has two phases with this sitting between them.
 static void scan_indexed(const char *path, const char *name, const song_metadata_t *tags, const struct stat *st) {
+	// Reads the file, so before the lock every list waits on.
+	stream_format_t format = {0};
+	probe_stream_format(path, name, &format.rate, &format.bits, &format.alac);
+
 	pthread_mutex_lock(&db_lock);
 	if (db) {
-		insert_track(path, name, tags, st);
+		insert_track(path, name, tags, st, &format);
 		scan_found++;
 
 		if (scan_found % SCAN_COMMIT_EVERY == 0) {
@@ -5330,27 +5359,29 @@ static void scan_indexed(const char *path, const char *name, const song_metadata
 // a track: it is the container the sheet cuts up. The list is reset for each
 // directory and only consulted inside it, which is safe because the walk
 // finishes a directory's files before descending (see scan_directory).
-#define CUE_CLAIMED_MAX 16
-static char cue_claimed[CUE_CLAIMED_MAX][512];
-static int cue_claimed_count;
+static namelist_t cue_claimed;
 
 // Rows a sheet took out after they were indexed: their album, artist and genre
 // names went in with them, and are pruned once the walk is over.
 static bool cue_claimed_rows;
 
-static void cue_claim(const char *audio_path) {
-	if (cue_claimed_count >= CUE_CLAIMED_MAX) {
-		return;
+// `sheet` is the .cue, or the audio itself when it carries its own markers.
+static void cue_claim(const char *sheet, const char *audio_path) {
+	if (!namelist_push(&cue_claimed, audio_path, INT_MAX)) {
+		fprintf(stderr, "library: no memory to note that %s is cut up by a sheet\n", audio_path);
 	}
-	snprintf(cue_claimed[cue_claimed_count], sizeof(cue_claimed[0]), "%s", audio_path);
-	cue_claimed_count++;
 
 	// The sheet may have been read after the file it claims was already
-	// indexed, so the row is removed as well as skipped later.
+	// indexed, so its row is removed as well as skipped later -- and, for a
+	// .cue put beside a WAV with markers, the tracks those gave.
+	const char *sql = "DELETE FROM MEDIA_TABLE WHERE path = ?1";
+	if (cue_is_sheet(sheet)) {
+		sql = "DELETE FROM MEDIA_TABLE WHERE path = ?1 OR (path >= ?1 || '?track=' AND path < ?1 || '?track>')";
+	}
 	pthread_mutex_lock(&db_lock);
 	if (db) {
 		sqlite3_stmt *stmt = NULL;
-		if (sqlite3_prepare_v2(db, "DELETE FROM MEDIA_TABLE WHERE path = ?1", -1, &stmt, NULL) == SQLITE_OK) {
+		if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
 			sqlite3_bind_text(stmt, 1, audio_path, -1, SQLITE_STATIC);
 			sqlite3_step(stmt);
 			sqlite3_finalize(stmt);
@@ -5362,15 +5393,6 @@ static void cue_claim(const char *audio_path) {
 		}
 	}
 	pthread_mutex_unlock(&db_lock);
-}
-
-static bool cue_claims(const char *path) {
-	for (int i = 0; i < cue_claimed_count; i++) {
-		if (strcmp(cue_claimed[i], path) == 0) {
-			return true;
-		}
-	}
-	return false;
 }
 
 // Raised whenever what a sheet is taken to cut up changes: a row written under
@@ -5527,7 +5549,7 @@ static bool scan_cue_sheet(const char *path, const struct stat *st) {
 	}
 
 	if (cue->track_count > 0) {
-		cue_claim(cue->audio_path);
+		cue_claim(path, cue->audio_path);
 	}
 	if (cue_is_sheet(path) && cue->track_count > 0) {
 		pthread_mutex_lock(&db_lock);
@@ -5553,7 +5575,7 @@ static void scan_one_file(const char *child, const char *name, const struct stat
 		scan_cue_sheet(child, st);
 		return;
 	}
-	if (cue_claims(child)) {
+	if (namelist_has(&cue_claimed, child)) {
 		return; // a sheet in this folder already indexed it, track by track
 	}
 
@@ -5756,18 +5778,31 @@ static bool walked_subdir(const char *path, const struct dirent *de, int depth, 
 	return !(depth == 0 && scan_folder_skipped(name));
 }
 
+static void scan_unread(const char *path) {
+	fprintf(stderr, "library: %s could not be read to the end\n", path);
+	scan_incomplete = true;
+}
+
 // The next batch of a directory's subfolders: the first `skip` of them in
 // readdir order are passed over. True when there are more after the batch.
 static bool collect_subdirs(const char *path, int depth, int skip, bool by_type, namelist_t *out) {
 	namelist_init(out);
 	DIR *dir = opendir(path);
 	if (!dir) {
+		scan_unread(path);
 		return false;
 	}
 	bool more = false;
 	int seen = 0;
-	struct dirent *de;
-	while (!scan_cancel && (de = readdir(dir)) != NULL) {
+	while (!scan_cancel) {
+		errno = 0;
+		struct dirent *de = readdir(dir);
+		if (!de) {
+			if (errno != 0) {
+				scan_unread(path);
+			}
+			break;
+		}
 		if (!walked_subdir(path, de, depth, by_type) || seen++ < skip) {
 			continue;
 		}
@@ -5790,16 +5825,15 @@ static void scan_directory(const char *path, int depth) {
 	}
 
 	struct stat dir_st;
-	if (stat(path, &dir_st) != 0) {
-		return;
-	}
-	DIR *dir = opendir(path);
+	DIR *dir = stat(path, &dir_st) == 0 ? opendir(path) : NULL;
 	if (!dir) {
+		scan_unread(path);
 		return;
 	}
+	bool whole = true; // every name in it was read and looked at
 
 	set_scan_folder(path);
-	cue_claimed_count = 0; // the claims below belong to this directory only
+	namelist_free(&cue_claimed); // the claims below belong to this directory only
 	folder_sig_t sig = {0, 0};
 
 	namelist_t subdirs;
@@ -5815,8 +5849,13 @@ static void scan_directory(const char *path, int depth) {
 	namelist_t wavs;
 	namelist_init(&wavs);
 
-	struct dirent *de;
-	while (!scan_cancel && (de = readdir(dir)) != NULL) {
+	while (!scan_cancel) {
+		errno = 0;
+		struct dirent *de = readdir(dir);
+		if (!de) {
+			whole &= errno == 0;
+			break;
+		}
 		// ".", "..", the player's own hidden folders -- and the folders a
 		// desktop leaves behind, which do not begin with a dot.
 		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name)) {
@@ -5844,6 +5883,7 @@ static void scan_directory(const char *path, int depth) {
 		// the stat() below resolves them.
 		struct stat st;
 		if (lstat(child, &st) != 0) {
+			whole &= errno == ENOENT;
 			continue;
 		}
 		if (S_ISLNK(st.st_mode)) {
@@ -5903,16 +5943,22 @@ static void scan_directory(const char *path, int depth) {
 			continue;
 		}
 		struct stat st;
-		if (stat(child, &st) != 0 || !S_ISREG(st.st_mode)) {
+		if (stat(child, &st) != 0) {
+			whole &= errno == ENOENT;
 			continue;
 		}
-		scan_one_file(child, wavs.names[i], &st);
+		if (S_ISREG(st.st_mode)) {
+			scan_one_file(child, wavs.names[i], &st);
+		}
 	}
 	namelist_free(&wavs);
 
 	// Every file of this folder is in: Detect changes may skip it from now on
-	// for as long as it looks the same.
-	if (!scan_cancel) {
+	// for as long as it looks the same. One not read to the end is looked into
+	// again.
+	if (!whole) {
+		scan_unread(path);
+	} else if (!scan_cancel) {
 		pthread_mutex_lock(&db_lock);
 		folder_mark(path, dir_st.st_mtime, &sig);
 		pthread_mutex_unlock(&db_lock);
@@ -5947,6 +5993,7 @@ static void prune_names(void);
 
 // A scan: the tables emptied, the card walked, every file read.
 static void full_scan_run(void) {
+	scan_incomplete = false;
 	if (scan_skip_count > 0) {
 		printf("library: scanning %s, %d folder(s) left out\n", scan_root, scan_skip_count);
 	} else {
@@ -6163,17 +6210,6 @@ static void bind_under(sqlite3_stmt *stmt, const char *folder) {
 	sqlite3_reset(stmt);
 	sqlite3_bind_text(stmt, 1, low, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_text(stmt, 2, high, -1, SQLITE_TRANSIENT);
-}
-
-// Case-blind, as the card is: a sheet's FILE line need not spell the name the
-// way the folder does, and the index matches paths the same way.
-static bool namelist_has(const namelist_t *l, const char *name) {
-	for (int i = 0; i < l->count; i++) {
-		if (strcasecmp(l->names[i], name) == 0) {
-			return true;
-		}
-	}
-	return false;
 }
 
 static int name_cmp(const void *a, const void *b) {
@@ -6473,6 +6509,7 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 		if (depth == 0) {
 			w->root_failed = true;
 		}
+		scan_unread(path);
 		return;
 	}
 	set_scan_folder(path);
@@ -6485,11 +6522,13 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 	bool overflow = false;		// more files than a list holds
 	bool dirs_listed = true;	// every subfolder in `dirs`
 	bool more_subdirs = false; // subfolders past the batch in `subdirs`
+	bool whole = true;		   // every name in it was read and looked at
 
 	for (;;) {
 		errno = 0;
 		struct dirent *de = readdir(dir);
 		if (!de || scan_cancel) {
+			whole &= errno == 0;
 			break;
 		}
 		if (de->d_name[0] == '.' || playlist_is_junk_name(de->d_name)) {
@@ -6513,6 +6552,7 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 		if (!is_dir && !is_file) {
 			struct stat st;
 			if (lstat(child, &st) != 0) {
+				whole &= errno == ENOENT;
 				continue;
 			}
 			if (S_ISLNK(st.st_mode) && (stat(child, &st) != 0 || !S_ISREG(st.st_mode))) {
@@ -6552,7 +6592,10 @@ static void update_folder(const char *path, int depth, walk_t *w) {
 	}
 	// A read that failed partway, or names that did not all fit, is not the
 	// folder: comparing it would take the unread names for missing files.
-	bool readable = errno == 0 && !overflow;
+	bool readable = whole && !overflow;
+	if (!whole) {
+		scan_unread(path);
+	}
 	closedir(dir);
 
 	if (overflow) {
@@ -7294,7 +7337,7 @@ static int update_index(const namelist_t *files, bool replace) {
 			replaced += forget_file(path);
 		}
 		const char *slash = strrchr(path, '/');
-		cue_claimed_count = 0; // the claims were settled while collecting
+		namelist_free(&cue_claimed); // the claims were settled while collecting
 		scan_one_file(path, slash ? slash + 1 : path, &st);
 
 		if (replace && cue_is_sheet(path)) {
@@ -7303,7 +7346,7 @@ static int update_index(const namelist_t *files, bool replace) {
 			if (claimed[0] && file_tracks(path) == 0 && file_tracks(claimed) == 0 && stat(claimed, &audio_st) == 0 &&
 				S_ISREG(audio_st.st_mode)) {
 				const char *name = strrchr(claimed, '/');
-				cue_claimed_count = 0;
+				namelist_free(&cue_claimed);
 				scan_one_file(claimed, name ? name + 1 : claimed, &audio_st);
 			}
 		}
@@ -7317,6 +7360,7 @@ static library_update_event_t update_outcome;
 static int update_added, update_removed, update_replaced;
 
 static void update_run(void) {
+	scan_incomplete = false;
 	uint32_t started_ms = now_ms();
 	printf("library: looking for changes in %s%s\n", scan_root,
 		   scan_skip_count > 0 ? " (some folders left out)" : "");
@@ -7712,7 +7756,9 @@ static void *scan_thread_func(void *arg) {
 			full_scan_run();
 		}
 		if (!scan_cancel && !scan_db_failed) {
-			playlists_follow_library();
+			if (!scan_incomplete) {
+				playlists_follow_library();
+			}
 			if (update_listener) {
 				update_listener(LIBRARY_UPDATE_SCANNED, 0, 0, 0);
 			}
@@ -7720,7 +7766,8 @@ static void *scan_thread_func(void *arg) {
 		break;
 	case SCAN_UPDATE:
 		update_run();
-		if (update_outcome == LIBRARY_UPDATE_FINISHED && !scan_cancel && !scan_db_failed) {
+		if (update_outcome == LIBRARY_UPDATE_FINISHED && !scan_cancel && !scan_db_failed &&
+			!scan_incomplete) {
 			playlists_follow_library();
 		}
 		break;
@@ -7811,7 +7858,26 @@ static bool scan_launch(const char *root, scan_mode_t mode) {
 	return true;
 }
 
+// Whether the card gives its names. The library's own folder is on it, so there
+// is always one: a card that shows none is on its way out.
+static bool card_readable(const char *root) {
+	DIR *dir = root && root[0] ? opendir(root) : NULL;
+	if (!dir) {
+		return false;
+	}
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL && (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)) {
+	}
+	closedir(dir);
+	return de != NULL;
+}
+
 bool library_scan_start(const char *root) {
+	// A scan begins by emptying the index: not for a card it cannot then read.
+	if (!card_readable(root)) {
+		fprintf(stderr, "library: %s cannot be read; not scanning\n", root ? root : "the card");
+		return false;
+	}
 	if (scan_running && scan_mode != SCAN_FULL) {
 		library_scan_stop_and_wait();
 	}
