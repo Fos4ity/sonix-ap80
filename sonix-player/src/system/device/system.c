@@ -2184,7 +2184,30 @@ static bool repeat_held(int code, bool headset) {
 	return false;
 }
 
+// Whether a notch of the volume wheel goes to the list on screen. Only on a
+// player that has a wheel, and not with the screen off: nobody is looking at a
+// list then.
+static bool wheel_goes_to_list(keymap_button_t button) {
+	if (button != KEYMAP_BTN_VOL_UP && button != KEYMAP_BTN_VOL_DOWN) {
+		return false;
+	}
+	const sysinfo_model_t *model = sysinfo_model();
+	return keymap_wheel_scrolls() && model && model->volume_wheel && power_screen_is_on();
+}
+
+static void do_mapped_action(keymap_button_t button);
+
 static void run_mapped_action(keymap_button_t button) {
+	if (wheel_goes_to_list(button)) {
+		gui_notify_wheel(button == KEYMAP_BTN_VOL_UP);
+		return;
+	}
+	do_mapped_action(button);
+}
+
+void input_wheel_action(bool up) { do_mapped_action(up ? KEYMAP_BTN_VOL_UP : KEYMAP_BTN_VOL_DOWN); }
+
+static void do_mapped_action(keymap_button_t button) {
 	switch (effective_action(button)) {
 	case KEYMAP_ACTION_PLAY_PAUSE:
 		gui_notify_key(GUI_KEY_PLAY_PAUSE);

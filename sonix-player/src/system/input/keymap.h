@@ -67,6 +67,12 @@ keymap_action_t keymap_get(keymap_button_t button);
 // read the table on every press rather than caching it.
 void keymap_set(keymap_button_t button, keymap_action_t action);
 
+// On a player whose volume keys are a wheel: turning it scrolls the list on
+// screen, and does what the two keys are set to wherever nothing scrolls, in
+// the player and with the screen off. Off, it always does what they are set to.
+bool keymap_wheel_scrolls(void);
+void keymap_set_wheel_scrolls(bool on);
+
 // The double click: one button whose second press, coming quickly after the
 // first, does another action -- and held, holds that action (a seek for next
 // or previous, a repeat for the volume). KEYMAP_BTN_COUNT or

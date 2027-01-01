@@ -55,6 +55,9 @@ static keymap_action_t double_action = KEYMAP_ACTION_NONE;
 static volatile int skip_mode = SEEK_SKIP_TRACK;
 static volatile int seek_step = 10;
 
+// The wheel scrolls lists. Same threading again.
+static volatile bool wheel_scrolls;
+
 static keymap_button_t button_from_key(const char *name) {
 	if (name) {
 		for (int i = 0; i < KEYMAP_BTN_COUNT; i++) {
@@ -73,6 +76,8 @@ void keymap_init(void) {
 	}
 	double_button = button_from_key(config_get("keys", "double_button", NULL));
 	double_action = action_from_key(config_get("keys", "double_action", NULL), KEYMAP_ACTION_NONE);
+
+	wheel_scrolls = config_get_bool("keys", "wheel_scrolls", false);
 
 	skip_mode = seekpolicy_mode_from_name(config_get("keys", "skip_mode", "track"));
 	seek_step = seekpolicy_clamp_step((int)config_get_int("keys", "seek_step", 10));
@@ -113,6 +118,14 @@ void keymap_set_double(keymap_button_t button, keymap_action_t action) {
 	double_action = action;
 	config_set("keys", "double_button", button < KEYMAP_BTN_COUNT ? KEYS[button] : "none");
 	config_set("keys", "double_action", ACTION_KEYS[action]);
+	config_save();
+}
+
+bool keymap_wheel_scrolls(void) { return wheel_scrolls; }
+
+void keymap_set_wheel_scrolls(bool on) {
+	wheel_scrolls = on;
+	config_set_bool("keys", "wheel_scrolls", on);
 	config_save();
 }
 
