@@ -973,6 +973,10 @@ static bool pause_shown;
 static int32_t pause_progress;		   // the number above, where it was last put
 static uint32_t cover_base_scale = LV_SCALE_NONE; // the picture's scale with nothing added
 static int art_base_box, art_base_top; // the frame of the framed arrangements
+// Where that frame goes on a panel too short for its usual place: its top, and
+// what stays free between it and the title.
+#define ART_TOP_SHORT 80
+#define ART_FOOT_GAP 10
 
 static void pause_visuals_build(void) {
 	if (pause_veil || !cover_panel) {
@@ -3822,6 +3826,12 @@ static void apply_custom_art_layout(void) {
 
 	int box = layout_carousel_now ? 280 : 300;
 	int top_y = layout_carousel_now ? 116 : 106;
+	if (top_y + box > cover_box_h - ART_FOOT_GAP) {
+		// A panel too short for that: higher up, and as large as fits above its
+		// edge, which would cut the picture off.
+		top_y = ART_TOP_SHORT;
+		box = LV_MIN(box, cover_box_h - ART_FOOT_GAP - top_y);
+	}
 	lv_obj_set_size(art_frame, box, box);
 	lv_obj_align(art_frame, LV_ALIGN_TOP_MID, 0, top_y);
 	lv_obj_set_style_bg_opa(art_frame, LV_OPA_TRANSP, 0);
@@ -3848,6 +3858,9 @@ static void apply_custom_art_layout(void) {
 		lv_obj_set_style_bg_color(carousel_next_frame, theme()->surface, 0);
 		lv_obj_set_hidden(carousel_prev_frame, false);
 		lv_obj_set_hidden(carousel_next_frame, false);
+		// Level with the middle of the picture between them.
+		lv_obj_set_y(carousel_prev_frame, top_y + (box - lv_obj_get_style_height(carousel_prev_frame, 0)) / 2);
+		lv_obj_set_y(carousel_next_frame, top_y + (box - lv_obj_get_style_height(carousel_next_frame, 0)) / 2);
 		// Where the words have them now (see lyrics_progress_apply).
 		int32_t aside = -(int32_t)cover_box_w * lyrics_progress / LYRICS_FULL * 2;
 		lyrics_shift(carousel_prev_frame, aside);
