@@ -41,7 +41,7 @@ static const struct {
 };
 #define LAYOUT_COUNT ((int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0])))
 static lv_obj_t *layout_pill[LAYOUT_COUNT];
-static lv_obj_t *backdrop_pill[3];
+static lv_obj_t *backdrop_pill[5];
 static lv_obj_t *radius_pill[4];
 static lv_obj_t *vu_pill[4];
 static lv_obj_t *vu_row;
@@ -85,7 +85,7 @@ static void refresh_pills(void) {
 	}
 
 	player_backdrop_mode_t bm = player_backdrop_mode_get();
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 5; i++) {
 		settingsrow_pill_active(backdrop_pill[i], (int)bm == i);
 	}
 
@@ -316,6 +316,8 @@ void playerstylepage_init(gui_config_t *cfg) {
 	lv_obj_t *backdrop_pills;
 	settingsrow_pills(container, "Player backdrop", &backdrop_pills);
 	backdrop_pill[0] = settingsrow_pill(backdrop_pills, "Blurred art", PLAYER_BACKDROP_BLUR, backdrop_cb);
+	backdrop_pill[3] = settingsrow_pill(backdrop_pills, "playerstyle_backdrop_colours", PLAYER_BACKDROP_COLOURS, backdrop_cb);
+	backdrop_pill[4] = settingsrow_pill(backdrop_pills, "playerstyle_backdrop_drift", PLAYER_BACKDROP_DRIFT, backdrop_cb);
 	backdrop_pill[1] = settingsrow_pill(backdrop_pills, "Theme solid", PLAYER_BACKDROP_THEME, backdrop_cb);
 	backdrop_pill[2] = settingsrow_pill(backdrop_pills, "Pitch black", PLAYER_BACKDROP_BLACK, backdrop_cb);
 

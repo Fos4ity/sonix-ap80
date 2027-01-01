@@ -82,6 +82,8 @@ typedef enum {
 	PLAYER_BACKDROP_BLUR = 0,  // blurred album art behind controls (default)
 	PLAYER_BACKDROP_THEME = 1, // active theme panel/wallpaper
 	PLAYER_BACKDROP_BLACK = 2, // pitch black (#000000)
+	PLAYER_BACKDROP_COLOURS = 3, // the whole page in the colours of the cover
+	PLAYER_BACKDROP_DRIFT = 4, // the same, the colours drifting slowly
 } player_backdrop_mode_t;
 
 typedef enum {

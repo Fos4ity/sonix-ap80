@@ -63,6 +63,7 @@
 #include "src/system/streaming/ytmcache.h"
 #include "src/system/streaming/ytmsync.h"
 #include "src/system/core/utils.h"
+#include "src/gui/nowplaying/colourfield.h"
 #include "src/system/audio/waveform.h"
 #include "src/system/net/wifi.h"
 #include "src/gui/shell/motion.h"
@@ -195,6 +196,10 @@ static void cvs_on_open(void);
 static bool glass_page_wanted(void);
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
+// The page in the colours of the sleeve (colourback.inc, included below).
+static const lv_image_dsc_t *colback_picture(void);
+static void colback_sync(void);
+static void colback_take(void);
 static double progress_anchor_secs;
 static uint32_t progress_anchor_tick;
 static bool progress_running;
@@ -2283,6 +2288,9 @@ static void lyrics_scroll_cb(lv_event_t *e) {
 // The blurred sleeve the words sit on: Studio's own, or the one made for the
 // other two arrangements. NULL while there is none.
 static const lv_image_dsc_t *lyrics_backdrop(void) {
+	if (colback_picture()) {
+		return colback_picture();
+	}
 	if (layout_studio_now) {
 		return current_backdrop.pixels ? &current_backdrop.dsc : NULL;
 	}
@@ -2341,6 +2349,7 @@ static void lyrics_look(bool on) {
 	lv_obj_set_style_text_color(lyrics_note, ink, 0);
 	lv_obj_set_style_text_color(lyrics_head_title, ink, 0);
 	lv_obj_set_style_text_color(lyrics_head_artist, dark_words ? lv_color_make(200, 200, 200) : theme()->text_secondary, 0);
+	colback_sync();
 }
 
 // What travels with the sleeve: it goes out to the left as the words come in.
@@ -3496,6 +3505,7 @@ static void studio_refresh_cover(void) {
 			lv_obj_set_hidden(studio_bg, true);
 		}
 	}
+	colback_sync();
 }
 
 // In the standard arrangement the title is lowered until the middle of its
@@ -3973,6 +3983,7 @@ static void apply_layout(void) {
 
 	paint_alt_tint();
 	bar_over_player_update(); // Studio's bar blurs nothing of its own
+	colback_sync();
 }
 
 // Decides which arrangement the thing now playing gets, and moves the pieces
@@ -4267,7 +4278,7 @@ static void reload_cover(const char *filepath) {
 	}
 
 	// Backdrop gone: the chrome goes back to following the theme (unless Pitch Black).
-	set_over_cover(backdrop_mode == PLAYER_BACKDROP_BLACK);
+	set_over_cover(backdrop_mode == PLAYER_BACKDROP_BLACK || colback_picture());
 	album_tone = 0;
 	paint_alt_tint();
 
@@ -4516,6 +4527,8 @@ static void apply_cover_result(void) {
 		lyrics_look(true); // Studio's backdrop has arrived, or there is none
 	}
 	cover_incoming_id = 0;
+	colback_take();
+	colback_sync();
 
 	// Studio draws both of these itself -- the sleeve smaller and the blurred
 	// copy across the whole screen -- so it is told here, where they land,
@@ -6159,7 +6172,7 @@ static void apply_player_visual_style(void) {
 				set_over_cover(true);
 			} else {
 				lv_obj_set_style_bg_image_src(player_menu, NULL, 0);
-				set_over_cover(false);
+				set_over_cover(colback_picture() != NULL);
 			}
 		}
 	}
@@ -6170,12 +6183,13 @@ static void apply_player_visual_style(void) {
 	if (queue_position_label) {
 		lv_obj_set_hidden(queue_position_label, !show_queue_pos);
 	}
+	colback_sync();
 }
 
 player_backdrop_mode_t player_backdrop_mode_get(void) { return backdrop_mode; }
 
 void player_backdrop_mode_set(player_backdrop_mode_t mode) {
-	if (mode < PLAYER_BACKDROP_BLUR || mode > PLAYER_BACKDROP_BLACK) {
+	if (mode < PLAYER_BACKDROP_BLUR || mode > PLAYER_BACKDROP_DRIFT) {
 		mode = PLAYER_BACKDROP_BLUR;
 	}
 	if (backdrop_mode == mode) {
@@ -6858,6 +6872,7 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 #include "src/gui/nowplaying/textplayer.inc"
 #include "src/gui/nowplaying/turntable.inc"
 #include "src/gui/nowplaying/coverscreen.inc"
+#include "src/gui/nowplaying/colourback.inc"
 
 // ---------------------------------------------------------------------------
 // The level meter over the foot of the sleeve (vumeter.h)
@@ -7529,6 +7544,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_clickable(studio_bg, false);
 	lv_obj_set_hidden(studio_bg, true);
 	lv_obj_move_background(studio_bg);
+	colback_create((int)cfg->screen_width, (int)cfg->screen_height);
 
 	studio_box_w = cover_size;
 	studio_box_h = (int)cfg->screen_height - STUDIO_CONTROLS_H - 2 * (menu_gap - PLAYER_MENU_GAP);
@@ -7661,7 +7677,7 @@ void player_init(gui_config_t *cfg) {
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 
 	int bm = (int)config_get_int("screen", "player_backdrop_mode", PLAYER_BACKDROP_BLUR);
-	if (bm < PLAYER_BACKDROP_BLUR || bm > PLAYER_BACKDROP_BLACK) bm = PLAYER_BACKDROP_BLUR;
+	if (bm < PLAYER_BACKDROP_BLUR || bm > PLAYER_BACKDROP_DRIFT) bm = PLAYER_BACKDROP_BLUR;
 	backdrop_mode = (player_backdrop_mode_t)bm;
 
 	art_radius = (int)config_get_int("screen", "player_art_radius", 14);
