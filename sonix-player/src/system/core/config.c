@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +56,13 @@ struct config_store {
 
 static config_entry_t main_entries[CONFIG_MAX_ENTRIES];
 static config_entry_t ebook_entries[EBOOK_MAX_ENTRIES];
+
+// The settings are read and set from every thread. `table_lock` is held for as
+// long as a look at the table takes and never while a file is written, because
+// the playback thread reads settings too; `save_lock` is held for the writing,
+// so that two threads saving do not share the one temporary file.
+static pthread_mutex_t table_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t save_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static config_store_t g_main = {main_entries, CONFIG_MAX_ENTRIES, 0, "", false, "config"};
 static config_store_t g_ebook = {ebook_entries, EBOOK_MAX_ENTRIES, 0, "", false, "ebook config"};
@@ -145,7 +153,9 @@ bool config_store_init(config_store_t *store, const char *path) {
 bool config_init(const char *path) { return config_store_init(&g_main, path); }
 
 const char *config_store_get(config_store_t *store, const char *section, const char *key, const char *fallback) {
+	pthread_mutex_lock(&table_lock);
 	config_entry_t *entry = find(store, section, key);
+	pthread_mutex_unlock(&table_lock);
 	return entry ? entry->value : fallback;
 }
 
@@ -160,10 +170,16 @@ long config_store_get_int(config_store_t *store, const char *section, const char
 	return (end && end != value) ? parsed : fallback;
 }
 
-void config_store_set(config_store_t *store, const char *section, const char *key, const char *value) {
-	if (!store || !section || !key || !value) {
+static void set_locked(config_store_t *store, const char *section, const char *key, const char *value) {
+	if (!store || !section || !key || !value || strpbrk(section, "\r\n") || strpbrk(key, "\r\n")) {
 		return;
 	}
+
+	// One line each in the file: what follows a line break, as in a file name off
+	// a card, would be read back as settings of its own.
+	char line[sizeof(store->entries->value)];
+	snprintf(line, sizeof(line), "%.*s", (int)strcspn(value, "\r\n"), value);
+	value = line;
 
 	config_entry_t *entry = find(store, section, key);
 	if (entry) {
@@ -185,6 +201,12 @@ void config_store_set(config_store_t *store, const char *section, const char *ke
 	snprintf(entry->key, sizeof(entry->key), "%s", key);
 	snprintf(entry->value, sizeof(entry->value), "%s", value);
 	store->dirty = true;
+}
+
+void config_store_set(config_store_t *store, const char *section, const char *key, const char *value) {
+	pthread_mutex_lock(&table_lock);
+	set_locked(store, section, key, value);
+	pthread_mutex_unlock(&table_lock);
 }
 
 void config_store_set_int(config_store_t *store, const char *section, const char *key, long value) {
@@ -232,9 +254,10 @@ int config_store_move_section(config_store_t *from, config_store_t *to, const ch
 	}
 	int moved = 0;
 	int kept = 0;
+	pthread_mutex_lock(&table_lock);
 	for (int i = 0; i < from->count; i++) {
 		if (strcmp(from->entries[i].section, section) == 0) {
-			config_store_set(to, section, from->entries[i].key, from->entries[i].value);
+			set_locked(to, section, from->entries[i].key, from->entries[i].value);
 			moved++;
 			continue;
 		}
@@ -247,24 +270,16 @@ int config_store_move_section(config_store_t *from, config_store_t *to, const ch
 		from->count = kept;
 		from->dirty = true;
 	}
+	pthread_mutex_unlock(&table_lock);
 	return moved;
 }
 
-bool config_store_save(config_store_t *store) {
-	if (!store || !store->path[0] || !store->dirty) {
-		return true;
-	}
-
-	// Write beside the real file and rename over it. Rename is atomic, so a power
-	// cut leaves either the old settings or the new ones, never half a file,
-	// which on the next boot would read as no settings at all.
-	char temp[560];
-	snprintf(temp, sizeof(temp), "%s.tmp", store->path);
-
-	FILE *f = fopen(temp, "w");
+// The whole file as text, allocated, or NULL. Under `table_lock`.
+static char *render(const config_store_t *store, size_t *len) {
+	char *text = NULL;
+	FILE *f = open_memstream(&text, len);
 	if (!f) {
-		fprintf(stderr, "%s: cannot write %s: keeping settings in memory only\n", store->name, temp);
-		return false;
+		return NULL;
 	}
 
 	fprintf(f, "# sonix_player settings. Rewritten by the player; hand edits are read back.\n");
@@ -290,17 +305,61 @@ bool config_store_save(config_store_t *store) {
 		}
 	}
 
-	bool ok = (fflush(f) == 0);
-	fclose(f);
+	bool ok = !ferror(f);
+	if (fclose(f) != 0 || !ok) {
+		free(text);
+		return NULL;
+	}
+	return text;
+}
+
+// Write beside the real file and rename over it. Rename is atomic, so a power
+// cut leaves either the old settings or the new ones, never half a file, which
+// on the next boot would read as no settings at all. The new file is on the
+// flash before it takes the name: the rename alone can get there first.
+static bool replace_file(const config_store_t *store, const char *text, size_t len) {
+	char temp[560];
+	snprintf(temp, sizeof(temp), "%s.tmp", store->path);
+
+	FILE *f = fopen(temp, "w");
+	if (!f) {
+		fprintf(stderr, "%s: cannot write %s: keeping settings in memory only\n", store->name, temp);
+		return false;
+	}
+	bool ok = fwrite(text, 1, len, f) == len && fflush(f) == 0 && fsync(fileno(f)) == 0;
+	ok = fclose(f) == 0 && ok;
 
 	if (!ok || rename(temp, store->path) != 0) {
 		unlink(temp);
 		fprintf(stderr, "%s: could not replace %s\n", store->name, store->path);
 		return false;
 	}
-
-	store->dirty = false;
 	return true;
+}
+
+bool config_store_save(config_store_t *store) {
+	if (!store || !store->path[0]) {
+		return true;
+	}
+
+	pthread_mutex_lock(&save_lock);
+	pthread_mutex_lock(&table_lock);
+	bool dirty = store->dirty;
+	size_t len = 0;
+	char *text = dirty ? render(store, &len) : NULL;
+	// From here on a change is one this file does not have.
+	store->dirty = false;
+	pthread_mutex_unlock(&table_lock);
+
+	bool ok = !dirty || (text && replace_file(store, text, len));
+	free(text);
+	if (!ok) {
+		pthread_mutex_lock(&table_lock);
+		store->dirty = true;
+		pthread_mutex_unlock(&table_lock);
+	}
+	pthread_mutex_unlock(&save_lock);
+	return ok;
 }
 
 bool config_save(void) { return config_store_save(&g_main); }

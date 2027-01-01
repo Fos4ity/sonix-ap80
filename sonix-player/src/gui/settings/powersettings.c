@@ -165,6 +165,7 @@ static void standby_input_accept_cb(lv_event_t *e) {
 	long minutes = strtol(text ? text : "", &end, 10);
 	if (end == text || !end || *end != '\0' || minutes < STANDBY_MIN_MINUTES || minutes > STANDBY_MAX_MINUTES) return;
 	standby_set_minutes((int)minutes);
+	config_save();
 	if (standby_slider) {
 		standby_slider_syncing = true;
 		lv_slider_set_value(standby_slider, standby_after_index(), LV_ANIM_OFF);
@@ -207,7 +208,6 @@ static void standby_value_click_cb(lv_event_t *e) {
 static void standby_set_minutes(int minutes) {
 	minutes = standby_minutes_clamped(minutes);
 	config_set_int("power", "standby_mem_seconds", minutes * 60);
-	config_save();
 	powersettings_apply();
 	standby_update_value_label();
 }
@@ -316,7 +316,6 @@ static void charge_changed_cb(lv_event_t *e) {
 	(void)e;
 	int index = (int)lv_slider_get_value(charge_slider);
 	config_set_int("power", "charge_limit", CHARGE_LIMIT_MIN + (index * CHARGE_LIMIT_STEP));
-	config_save();
 	powersettings_apply();
 	refresh_labels();
 }
@@ -341,7 +340,6 @@ static void auto_off_changed_cb(lv_event_t *e) {
 	(void)e;
 	int index = (int)lv_slider_get_value(auto_off_slider);
 	config_set_int("power", "auto_off_minutes", AUTO_OFF[index].minutes);
-	config_save();
 	powersettings_apply();
 	refresh_labels();
 }
@@ -387,6 +385,12 @@ static void auto_off_toggled_cb(lv_event_t *e) {
 	config_save();
 	powersettings_apply();
 	refresh_labels();
+}
+
+// Written once, when the finger lifts.
+static void standby_slider_released_cb(lv_event_t *e) {
+	(void)e;
+	config_save();
 }
 
 static void standby_slider_changed_cb(lv_event_t *e) {
@@ -443,7 +447,6 @@ static void off_timer_changed_cb(lv_event_t *e) {
 	(void)e;
 	int index = (int)lv_slider_get_value(off_timer_slider);
 	config_set_int("power", "off_timer_minutes", OFF_TIMER[index].minutes);
-	config_save();
 	if (power_off_timer_remaining_s()) {
 		power_off_timer_start((uint32_t)OFF_TIMER[index].minutes);
 	}
@@ -559,6 +562,8 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_shadow_width(standby_slider, 8, LV_PART_KNOB);
 	theme_apply_slider_knob(standby_slider);
 	lv_obj_add_event_cb(standby_slider, standby_slider_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_add_event_cb(standby_slider, standby_slider_released_cb, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(standby_slider, standby_slider_released_cb, LV_EVENT_PRESS_LOST, NULL);
 
 	standby_custom_btn = lv_btn_create(standby_stepper);
 	lv_obj_set_size(standby_custom_btn, LV_SIZE_CONTENT, 64);

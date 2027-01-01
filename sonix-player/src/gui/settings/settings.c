@@ -241,7 +241,6 @@ static void screen_off_changed_cb(lv_event_t *e) {
 	(void)e;
 	int index = (int)lv_slider_get_value(screen_off_slider);
 	config_set_int("power", "screen_off_seconds", SCREEN_OFF[index].seconds);
-	config_save();
 	settings_apply_screen_off();
 	lv_label_set_text(screen_off_value, tr(SCREEN_OFF[index].label));
 }
@@ -532,7 +531,6 @@ static void volume_step_changed_cb(lv_event_t *e) {
 		return;
 	}
 	config_set_int("other", "volume_step", step);
-	config_save();
 	input_set_volume_step(step);
 	lv_label_set_text_fmt(volume_step_value, "%d", step);
 }

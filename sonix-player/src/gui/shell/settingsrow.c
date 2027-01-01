@@ -17,6 +17,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
+#include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 
 // Matches the floating back button, which the heading sits beside.
@@ -723,6 +724,13 @@ static void settingsrow_refresh_theme(void) {
 
 // The Adwaita slider shared by every card that carries one: thin round trough,
 // accent fill, plain white knob lifted by a shadow.
+// A setting is written to the file once, when the finger lifts, and not at
+// every step it is dragged over. Nothing changed, nothing written.
+static void slider_released_cb(lv_event_t *e) {
+	(void)e;
+	config_save();
+}
+
 static lv_obj_t *make_slider(lv_obj_t *card, int steps, lv_event_cb_t cb) {
 	lv_obj_t *slider = lv_slider_create(card);
 	lv_obj_set_width(slider, lv_pct(100));
@@ -767,6 +775,8 @@ static lv_obj_t *make_slider(lv_obj_t *card, int steps, lv_event_cb_t cb) {
 	if (cb) {
 		lv_obj_add_event_cb(slider, cb, LV_EVENT_VALUE_CHANGED, NULL);
 	}
+	lv_obj_add_event_cb(slider, slider_released_cb, LV_EVENT_RELEASED, NULL);
+	lv_obj_add_event_cb(slider, slider_released_cb, LV_EVENT_PRESS_LOST, NULL);
 	return slider;
 }
 
