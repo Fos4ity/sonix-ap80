@@ -212,6 +212,7 @@ This is everything Sonix Player can do today. The list comes from the original S
 ## Buttons and remotes
 
 - **Remap buttons** - give each media and volume button another action.
+- **Volume wheel** (AP80 Pro Max) - choose whether turning it changes the **Volume** or **Scrolls lists** (Settings > Buttons). Scrolling moves one row per notch, and more when you turn it fast. In Now Playing, in the Control centre, with the screen off and on pages with nothing to scroll it still changes the volume.
 - **Double click** - two quick presses of a button do the action you choose.
 - **Skip buttons** - choose **Track change** (a short press changes track, holding seeks) or **Seek** (a short press seeks, holding repeats; on the R1, holding play rewinds). **Seek step** sets the music jump to 10, 30 or 60 seconds; books and podcasts use their own skip sizes.
 - **In-line remote** - on wired headphones: one click play/pause, two clicks next chapter or track, three clicks previous, hold rewind, click then hold fast-forward. USB-C headphones with buttons work too.

@@ -90,6 +90,7 @@
 #include "src/gui/shell/toast.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/shell/volume_overlay.h"
+#include "src/gui/shell/wheelscroll.h"
 #include "src/gui/wireless/wifisettings.h"
 #include "src/gui/wireless/wifitransfer.h"
 #include "src/gui/wireless/wireless.h"
@@ -589,6 +590,15 @@ static void key_async_cb(void *user_data) {
 // top of this file. The same list carries the player's progress timer, the one
 // that advances the queue when a track ends.
 void gui_notify_key(gui_key_t key) { gui_post(key_async_cb, (void *)(uintptr_t)key); }
+
+static void wheel_async_cb(void *user_data) {
+	bool up = user_data != NULL;
+	if (!wheelscroll_turn(up)) {
+		input_wheel_action(up);
+	}
+}
+
+void gui_notify_wheel(bool up) { gui_post(wheel_async_cb, (void *)(uintptr_t)(up ? 1 : 0)); }
 
 static void volume_async_cb(void *user_data) {
 	int percent = (int)(intptr_t)user_data;

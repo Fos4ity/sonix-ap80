@@ -171,6 +171,10 @@ void input_set_volume_step(int percent);
 // to the ten-second default.
 void input_set_seek_steps(int back, int forward);
 
+// What the volume wheel is set to do, for a notch the interface had nothing to
+// scroll with (gui_notify_wheel()).
+void input_wheel_action(bool up);
+
 #ifdef HOST_BUILD
 // Feeds one key press or release to the button thread, as if it had come off
 // an evdev node. `code` is a KEY_* from linux/input.h.

@@ -111,6 +111,11 @@ typedef enum {
 
 void gui_notify_key(gui_key_t key);
 
+// The volume wheel turned by a notch while it scrolls lists
+// (keymap_wheel_scrolls()). When nothing on screen scrolls it comes back to
+// input_wheel_action().
+void gui_notify_wheel(bool up);
+
 // Whether a held skip key may seek right now. The input thread calls this
 // before starting a scrub: it covers only the modes that hold the output (USB
 // DAC, Wi-Fi transfer, metronome), not receiver/DLNA ownership, which is

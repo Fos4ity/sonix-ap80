@@ -203,6 +203,7 @@ static library_index_t *albums;
 static int album_count;
 static int32_t scroll;
 static int32_t scroll_max;
+static int32_t glide_target; // where the glide in progress will stop
 static int centre;
 static int mid_x;
 static int mid_y;
@@ -1614,6 +1615,40 @@ void coverflow_open(void) {
 // the gesture on the column
 // ---------------------------------------------------------------------------
 
+// Glides the column from where it is to `target`, a whole place.
+static void column_glide_to(int32_t target, uint32_t ms) {
+	glide_target = target;
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, &scroll);
+	lv_anim_set_exec_cb(&a, scroll_anim_cb);
+	lv_anim_set_values(&a, scroll, target);
+	lv_anim_set_duration(&a, ms);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, scroll_anim_done_cb);
+	lv_anim_start(&a);
+}
+
+bool coverflow_owns(const lv_obj_t *obj) { return obj && obj == sheet; }
+
+void coverflow_step(int places) {
+	if (!sheet_open || album_count <= 0 || flipped || flipping) {
+		return;
+	}
+	// Counted from where a glide in progress is going, so quick steps add up.
+	int32_t from = lv_anim_get(&scroll, scroll_anim_cb) ? glide_target : scroll;
+	int32_t target = (((from + CF_ONE / 2) >> 16) + places) * CF_ONE;
+	if (target < 0) {
+		target = 0;
+	}
+	if (target > scroll_max) {
+		target = scroll_max;
+	}
+	if (target != scroll) {
+		column_glide_to(target, CF_SETTLE_MS);
+	}
+}
+
 static void column_drag_cb(lv_event_t *e) {
 	static lv_point_t start;
 	static int32_t start_scroll;
@@ -1723,15 +1758,7 @@ static void column_drag_cb(lv_event_t *e) {
 			ms = 700;
 		}
 
-		lv_anim_t a;
-		lv_anim_init(&a);
-		lv_anim_set_var(&a, &scroll);
-		lv_anim_set_exec_cb(&a, scroll_anim_cb);
-		lv_anim_set_values(&a, scroll, rounded);
-		lv_anim_set_duration(&a, ms);
-		lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-		lv_anim_set_completed_cb(&a, scroll_anim_done_cb);
-		lv_anim_start(&a);
+		column_glide_to(rounded, ms);
 	}
 }
 

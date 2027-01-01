@@ -65,4 +65,11 @@ void coverflow_attach_edge(lv_obj_t *grid, gui_config_t *cfg);
 // comes up with Generi or Esplora opened behind it.
 bool coverflow_drag_active(void);
 
+// Whether `obj` is the carousel's sheet.
+bool coverflow_owns(const lv_obj_t *obj);
+
+// Moves the column by `places` records, down the crate for a positive number,
+// and lets it settle on one. Nothing while a record is turned round.
+void coverflow_step(int places);
+
 #endif /* COVERFLOW_H */

@@ -28,6 +28,7 @@
 #include "src/system/device/power.h"
 #include "src/system/device/screenshot.h"
 #include "src/system/device/system.h"
+#include "src/system/device/sysinfo.h"
 #include "src/system/input/keymap.h"
 #include "src/system/input/seekpolicy.h"
 #include "src/system/playback/device_state.h"
@@ -580,6 +581,37 @@ static void seek_step_cb(lv_event_t *e) {
 	refresh_seek_pills();
 }
 
+// What turning the volume wheel does, on a player that has one.
+static lv_obj_t *wheel_volume_pill;
+static lv_obj_t *wheel_scroll_pill;
+
+static void refresh_wheel_pills(void) {
+	settingsrow_pill_active(wheel_volume_pill, !keymap_wheel_scrolls());
+	settingsrow_pill_active(wheel_scroll_pill, keymap_wheel_scrolls());
+}
+
+static void wheel_mode_cb(lv_event_t *e) {
+	keymap_set_wheel_scrolls(lv_event_get_user_data(e) != NULL);
+	refresh_wheel_pills();
+}
+
+static void build_wheel_card(lv_obj_t *container) {
+	lv_obj_t *pills = NULL;
+	lv_obj_t *card = settingsrow_pills(container, "settings_wheel", &pills);
+	wheel_volume_pill = settingsrow_pill(pills, "settings_wheel_volume", 0, wheel_mode_cb);
+	wheel_scroll_pill = settingsrow_pill(pills, "settings_wheel_scroll", 1, wheel_mode_cb);
+
+	lv_obj_t *note = lv_label_create(card);
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(note, lv_pct(100));
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_label_set_text(note, tr("settings_wheel_note"));
+
+	refresh_wheel_pills();
+	theme_register_refresh(refresh_wheel_pills);
+}
+
 static void build_other_page(gui_config_t *cfg) {
 	othersettings_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(othersettings_screen, cfg, "settings_keys");
@@ -590,6 +622,14 @@ static void build_other_page(gui_config_t *cfg) {
 	}
 
 	settingsrow_add(container, "remap_buttons", NULL, switch_screen_cb, remap_screen);
+
+	const sysinfo_model_t *model = sysinfo_model();
+	if (!model) {
+		model = sysinfo_model_by_panel(cfg->screen_width, cfg->screen_height);
+	}
+	if (model && model->volume_wheel) {
+		build_wheel_card(container);
+	}
 
 	// What a skip gesture means, and how far one step goes. The two settings
 	// live beside the remap row because they describe the buttons, not the
